@@ -367,14 +367,14 @@ jobs:
 
   mirror:
     name: Mirror installers to COS
-    # 跨境上传很慢（GitHub 美国 runner → 腾讯云 ap-nanjing，实测约 0.2MB/s），
-    # 一个版本要占用 runner 近一小时，因此默认关闭；需要时把仓库变量
-    # COS_MIRROR 设为 true 再重跑，或按 RELEASING.md 在本地补发镜像。
+    # 跨境上传受单连接限速影响（实测约 0.2MB/s），脚本已改为分片并发 + 三平台
+    # 并行；仍默认关闭以免占用 runner，需要时把仓库变量 COS_MIRROR 设为 true
+    # 再重跑，或按 RELEASING.md 在本地补发镜像。
     # 预发布（tag 含 `-`）不进镜像，与 GitHub 的 latest 语义一致。
     if: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && vars.COS_MIRROR == 'true' }}
     needs: [publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -416,7 +416,20 @@ jobs:
             echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过 COS 镜像上传。"
             exit 0
           fi
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform mac --files dist/*.dmg
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform win --files dist/*.exe
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform linux --files dist/*.AppImage
+          # 三平台并行上传，避免串行叠加时长；任一失败即整体失败。
+          pids=()
+          node scripts/cos-release.mjs upload --tag "$TAG" --platform mac --files dist/*.dmg &
+          pids+=($!)
+          node scripts/cos-release.mjs upload --tag "$TAG" --platform win --files dist/*.exe &
+          pids+=($!)
+          node scripts/cos-release.mjs upload --tag "$TAG" --platform linux --files dist/*.AppImage &
+          pids+=($!)
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::COS 镜像上传失败。"
+            exit 1
+          fi
           node scripts/cos-release.mjs manifest --tag "$TAG"

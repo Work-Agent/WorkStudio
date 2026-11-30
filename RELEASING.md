@@ -34,7 +34,7 @@
 
 客户端可在设置页切换更新源（海外 GitHub / 中国大陆 COS）。
 
-镜像默认关闭：跨境上传很慢（GitHub 美国 runner → `ap-nanjing` 实测约 0.2MB/s，一个版本要占用 runner 近一小时），会拖住其他 workflow。需要时可二选一：
+镜像默认关闭：跨境单连接上传被限速（GitHub 美国 runner → `ap-nanjing` 实测约 0.2MB/s），脚本用 8MB 分片、8 路并发并以三平台并行方式上传，实际吞吐取决于并发数，但仍会占用 runner 较长时间。需要时可二选一：
 
 - 把仓库变量 `COS_MIRROR` 设为 `true` 后重跑该 tag 的 workflow；
 - 或用下面的手动命令在本地补发（国内网络上传更快）。

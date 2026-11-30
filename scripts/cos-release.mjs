@@ -11,7 +11,8 @@
 
 import COS from 'cos-nodejs-sdk-v5';
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const BUCKET = 'ai-1301618848';
@@ -24,6 +25,15 @@ const PLATFORMS = Object.keys(PLATFORM_KEYS);
 /** 每个平台供应用内更新的安装包格式。 */
 const INSTALLER_EXT = { mac: '.dmg', win: '.exe', linux: '.AppImage' };
 const ARCHES = { arm64: 'arm64', x64: 'x64', x86_64: 'x64', ia32: 'ia32' };
+
+/**
+ * 分片大小与并发数。
+ *
+ * 跨境链路按单条 TCP 连接限速（实测约 0.2MB/s），单流 putObject 传一个大包
+ * 要半小时以上；拆成 8MB 分片、8 路并发后，吞吐由并发数决定而不是单连接上限。
+ */
+const SLICE_SIZE = 8 * 1024 * 1024;
+const UPLOAD_CONCURRENCY = Number(process.env.COS_UPLOAD_CONCURRENCY ?? 8);
 
 const secretId = process.env.COS_SECRET_ID;
 const secretKey = process.env.COS_SECRET_KEY;
@@ -56,7 +66,8 @@ function client() {
     console.error('缺少 COS_SECRET_ID / COS_SECRET_KEY');
     process.exit(1);
   }
-  return new COS({ SecretId: secretId, SecretKey: secretKey });
+  // 跨境单请求可能长时间无响应；给显式超时，失败交给 SDK 的分片重试兜底。
+  return new COS({ SecretId: secretId, SecretKey: secretKey, Timeout: 300000 });
 }
 
 function put(cos, key, body, contentType, cacheControl) {
@@ -91,6 +102,45 @@ function get(cos, key) {
   });
 }
 
+/** 大文件走分片并发上传，SDK 自带单分片失败重试。 */
+function putFile(cos, key, filePath) {
+  let lastLog = 0;
+  return new Promise((resolve, reject) => {
+    cos.uploadFile(
+      {
+        Bucket: BUCKET,
+        Region: REGION,
+        Key: key,
+        FilePath: filePath,
+        ACL: 'public-read',
+        ContentType: 'application/octet-stream',
+        SliceSize: SLICE_SIZE,
+        AsyncLimit: UPLOAD_CONCURRENCY,
+        onProgress({ percent, speed }) {
+          const now = Date.now();
+          if (now - lastLog < 10000) return;
+          lastLog = now;
+          console.log(
+            `  ${key} ${(percent * 100).toFixed(0)}% ${(speed / 1048576).toFixed(1)}MB/s`,
+          );
+        },
+      },
+      (error, data) => (error ? reject(error) : resolve(data)),
+    );
+  });
+}
+
+/** 流式计算 sha256，避免把上百 MB 的安装包整个读进内存。 */
+function sha256Of(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(filePath)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject);
+  });
+}
+
 /** 从安装包文件名解析架构：WorkStudio-mac-arm64.dmg → arm64。 */
 function archOf(name) {
   const match = /^WorkStudio-[a-z]+-(.+)\.(?:dmg|exe|AppImage)$/.exec(name);
@@ -106,6 +156,7 @@ async function upload(cos, options) {
   }
   const ext = INSTALLER_EXT[platform];
   const assets = {};
+  const tasks = [];
   for (const file of options.files) {
     const name = basename(file);
     const arch = archOf(name);
@@ -113,19 +164,26 @@ async function upload(cos, options) {
       console.log(`跳过 ${name}`);
       continue;
     }
-    const body = await readFile(file);
-    const key = `${PREFIX}/${tag}/${name}`;
-    // 跨境上传可能持续很久，先打印开始行，避免看起来像卡住。
-    console.log(`开始上传 ${key}（${(body.length / 1048576).toFixed(1)} MB）`);
-    await put(cos, key, body, 'application/octet-stream');
-    const info = await stat(file);
-    assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
-      name,
-      size: info.size,
-      sha256: createHash('sha256').update(body).digest('hex'),
-    };
-    console.log(`上传 ${key}（${info.size} 字节）`);
+    tasks.push(
+      (async () => {
+        const info = await stat(file);
+        const key = `${PREFIX}/${tag}/${name}`;
+        // 跨境上传可能持续很久，先打印开始行，避免看起来像卡住。
+        console.log(
+          `开始上传 ${key}（${(info.size / 1048576).toFixed(1)} MB）`,
+        );
+        await putFile(cos, key, file);
+        assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
+          name,
+          size: info.size,
+          sha256: await sha256Of(file),
+        };
+        console.log(`上传完成 ${key}`);
+      })(),
+    );
   }
+  // macOS 的 arm64 / x64 两个包并行上传，压缩总时长。
+  await Promise.all(tasks);
   if (Object.keys(assets).length === 0) {
     console.error(`没有匹配 ${platform} ${ext} 的安装包`);
     process.exit(1);
