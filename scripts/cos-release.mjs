@@ -39,13 +39,17 @@ const ARCHES = { arm64: 'arm64', x64: 'x64', x86_64: 'x64', ia32: 'ia32' };
  * 分片大小与并发数。
  *
  * 跨境链路按单条 TCP 连接限速（实测约 0.2MB/s），单流 putObject 传一个大包
- * 要半小时以上；拆成 4MB 分片、8 路并发后，吞吐由并发数决定而不是单连接上限。
+ * 要半小时以上；拆成 4MB 分片、多路并发后，吞吐由并发数决定而不是单连接上限。
+ *
+ * 并发数不是越大越好：分片失败时 SDK 会把进度回滚并重传，流数一多每条的可用
+ * 带宽就被摊薄，4MB 分片迟迟传不完触发超时，表现为进度在 95% 附近反复跳动、
+ * 速度长期 0.0MB/s。4 路是实测能稳定走完的取值。
  *
  * 分片不能开太大：链路抖动时限速会跌到 0.05MB/s 量级，分片越大单次传输越容易
  * 超过请求超时，导致反复重传却永远传不完。
  */
 const SLICE_SIZE = 4 * 1024 * 1024;
-const UPLOAD_CONCURRENCY = Number(process.env.COS_UPLOAD_CONCURRENCY ?? 8);
+const UPLOAD_CONCURRENCY = Number(process.env.COS_UPLOAD_CONCURRENCY ?? 4);
 
 const secretId = process.env.COS_SECRET_ID;
 const secretKey = process.env.COS_SECRET_KEY;
@@ -76,20 +80,21 @@ function parseArgs(argv) {
 /**
  * 单请求超时（毫秒）。
  *
- * 必须给链路留足余量：限速跌到 0.05MB/s 时，4MB 分片要 80 秒，8MB 要 160 秒。
- * 超时设得过短会让分片刚传完大半就被掐断、重试仍然超时，形成「进度停在 90%
- * 不动」的死循环；300 秒是实测能稳定跑完的取值。
+ * 必须给链路留足余量：限速跌到 0.05MB/s 时，4MB 分片要 80 秒；并发被摊薄后
+ * 单条流的瞬时速度还会更低。超时设得过短会让分片刚传完大半就被掐断、重试仍然
+ * 超时，形成「进度停在 90% 不动」的死循环。
  */
-const REQUEST_TIMEOUT = 300 * 1000;
+const REQUEST_TIMEOUT = 600 * 1000;
 /** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境抖动时由它扛住单次断连。 */
-const CHUNK_RETRY_TIMES = 3;
+const CHUNK_RETRY_TIMES = 4;
 /**
  * 无进展多久后放弃当前进程（毫秒）。
  *
- * 单个分片在 300 秒超时内必定有结果，所以十分钟毫无进度只能说明链路已经废了；
- * 主动退出交给上层换新进程续传，比一直干等到 job 超时更可控。
+ * 必须大于单请求超时：一个分片最迟在超时后重试，进度迟早会动；超过这个窗口
+ * 仍未前进，说明链路已经废了，主动退出交给上层换新进程续传，比干等到 job
+ * 超时更可控。
  */
-const STALL_TIMEOUT = 10 * 60 * 1000;
+const STALL_TIMEOUT = 15 * 60 * 1000;
 
 function client() {
   if (!secretId || !secretKey) {
@@ -223,26 +228,22 @@ async function upload(cos, options) {
       console.log(`跳过 ${name}`);
       continue;
     }
-    tasks.push(
-      (async () => {
-        const info = await stat(file);
-        const key = `${PREFIX}/${tag}/${name}`;
-        // 跨境上传可能持续很久，先打印开始行，避免看起来像卡住。
-        console.log(
-          `开始上传 ${key}（${(info.size / 1048576).toFixed(1)} MB）`,
-        );
-        await putFile(cos, key, file);
-        assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
-          name,
-          size: info.size,
-          sha256: await sha256Of(file),
-        };
-        console.log(`上传完成 ${key}`);
-      })(),
-    );
+    tasks.push(async () => {
+      const info = await stat(file);
+      const key = `${PREFIX}/${tag}/${name}`;
+      // 跨境上传可能持续很久，先打印开始行，避免看起来像卡住。
+      console.log(`开始上传 ${key}（${(info.size / 1048576).toFixed(1)} MB）`);
+      await putFile(cos, key, file);
+      assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
+        name,
+        size: info.size,
+        sha256: await sha256Of(file),
+      };
+      console.log(`上传完成 ${key}`);
+    });
   }
-  // macOS 的 arm64 / x64 两个包并行上传，压缩总时长。
-  await Promise.all(tasks);
+  // 逐个上传：同一时刻只保留一份文件的分片流，避免多文件抢带宽把每一条都拖到超时。
+  for (const task of tasks) await task();
   if (Object.keys(assets).length === 0) {
     console.error(`没有匹配 ${platform} ${ext} 的安装包`);
     process.exit(1);
