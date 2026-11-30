@@ -159,7 +159,7 @@ function NodeRow({
             : 'hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]'
         }`}
         style={{ paddingLeft: indent }}
-        title={node.title}
+        title={node.subtitle ? `${node.title}\n${node.subtitle}` : node.title}
       >
         {active && (
           <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-[#4F6BED] rounded-r" />
