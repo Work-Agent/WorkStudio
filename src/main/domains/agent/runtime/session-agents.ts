@@ -59,6 +59,14 @@ export class SessionAgents {
       const existing = agents.get(input.draftKey);
       if (existing) return existing;
     }
+    // 同一会话文件已经在跑：复用，别重建（重建会丢流式/队列，旧 agent 也不 dispose）。
+    if (input.sessionFile) {
+      for (const agent of agents.values()) {
+        if (agent.getSnapshot().sessionFile === input.sessionFile) {
+          return agent;
+        }
+      }
+    }
     const agent = await this.create(input);
     agents.set(agent.sessionKey, agent);
     return agent;
