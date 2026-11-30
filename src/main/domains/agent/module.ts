@@ -75,6 +75,7 @@ export class AgentModule implements DomainModule {
     ) => void;
     stateOf: (workspaceId: string) => SessionsState;
     rekey: (workspaceId: string, from: string, to: string) => void;
+    absorb: (workspaceId: string, key: string) => void;
   } | null = null;
   private readonly agentKeys = new Map<SessionAgent, string>();
   private readonly registeredWorkspaces = new Set<string>();
@@ -377,6 +378,8 @@ export class AgentModule implements DomainModule {
       this.sessionResources?.rekey(workspaceId, previous, key);
     }
     this.agentKeys.set(agent, key);
+    // 会话一落盘就登记为标签：草稿期还没有文件，登记了也会被 prune。
+    this.sessionResources?.absorb(workspaceId, key);
     const entry = sessionEntryOf(state, key);
     const changed = reduceSessionFrame(entry, frame, agent, () =>
       this.sessionResources?.publish(workspaceId, key),

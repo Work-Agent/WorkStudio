@@ -222,6 +222,7 @@ export function defineSessionsResources(
   ) => void;
   stateOf: (workspaceId: string) => SessionsState;
   rekey: (workspaceId: string, from: string, to: string) => void;
+  absorb: (workspaceId: string, key: string) => void;
 } {
   const domain = registry.define('agent');
   const registered = new Set<string>();
@@ -754,6 +755,26 @@ export function defineSessionsResources(
     });
   };
 
+  /**
+   * 会话首次落盘即固化为标签：草稿期标签只由 activePath 撑着，切走就消失。
+   * 只在文件真的存在时登记，否则会被 pruneOpened 清掉并把 current 弹走。
+   */
+  const absorb = (workspaceId: string, key: string): void => {
+    const state = stateOf(workspaceId);
+    const file = resolveAgent(workspaceId, key)?.getSnapshot().sessionFile;
+    if (!file || !existsSync(file) || state.opened.includes(file)) return;
+    state.opened = [...state.opened, file];
+    publish(workspaceId, key);
+    // 顺带刷新列表：标签名才会从「新任务」变成真实会话名。
+    void port
+      .listItems(workspaceId)
+      .then((items) => {
+        state.items = items;
+        publish(workspaceId);
+      })
+      .catch(() => undefined);
+  };
+
   const rekey = (workspaceId: string, from: string, to: string): void => {
     const state = stateOf(workspaceId);
     const entry = state.sessions.get(from);
@@ -763,10 +784,7 @@ export function defineSessionsResources(
       state.sessions.set(to, entry);
     }
     if (state.current === from) state.current = to;
-    const file = resolveAgent(workspaceId, to)?.getSnapshot().sessionFile;
-    if (file && !state.opened.includes(file)) {
-      state.opened = [...state.opened, file];
-    }
+    absorb(workspaceId, to);
     domain.remove(`${workspaceId}/session/${from}`);
     defineSession(workspaceId, to);
     publish(workspaceId, to);
@@ -774,6 +792,7 @@ export function defineSessionsResources(
 
   return {
     rekey,
+    absorb,
     ensure: (workspaceId: string) => {
       const created = !registered.has(workspaceId);
       registered.add(workspaceId);
