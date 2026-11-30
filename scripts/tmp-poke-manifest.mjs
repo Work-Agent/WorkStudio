@@ -28,6 +28,7 @@ const write = (body) =>
         Key,
         Body: body,
         ContentType: 'application/json',
+        ACL: 'public-read',
         Headers: { 'Cache-Control': 'no-store' },
       },
       (err) => (err ? reject(err) : resolve()),
