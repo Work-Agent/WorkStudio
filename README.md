@@ -582,7 +582,7 @@ SDK 发布走 npm Trusted Publisher（OIDC），不需要 `NPM_TOKEN` 之类的 
 
 CI 在打包之后会验证签名身份（Developer ID Application）与 Gatekeeper 放行结果：公证凭据缺失或签名回退为 ad-hoc 时构建直接失败，避免发出无法静默更新的安装包。本地手动打包不注入公证凭据，因此只完成签名、不做公证。
 
-应用内更新在设置页「关于与更新」检查版本并下载安装包，更新源可在 GitHub Releases 与腾讯云 COS 镜像之间切换：海外走 GitHub，中国大陆走 COS。COS 镜像以 `data/latest.json` 为清单，按平台与架构定位安装包，安装包与清单均为公有读。首次从 ad-hoc 版本升级需手动安装一次签名版。
+应用内更新在设置页「关于与更新」检查版本并安装，更新源可在 GitHub Releases 与腾讯云 COS 镜像之间切换：海外走 GitHub，中国大陆走 COS。两个源都由 electron-updater 完成静默替换（macOS zip、Windows exe、Linux AppImage）；COS 镜像以 `data/latest.json` 定位版本目录，同目录提供 `latest*.yml` 与安装包，均为公有读。Linux 以 deb / rpm 安装时不支持自更新。首次从 ad-hoc 版本升级需手动安装一次签名版。
 
 ### 7.5 技术栈
 

@@ -1660,9 +1660,8 @@ function UpdatesCard() {
     proxy: null,
     updateSource: 'github',
   });
-  // macOS 安装版且来源为 GitHub 时走静默更新（electron-updater / Squirrel）：
-  // 就绪后重启即替换。是否静默由主进程判定（silent 字段），避免 dev 模式
-  // 与主进程行为不一致。
+  // 安装版走 electron-updater 静默替换（两个更新源一致）：就绪后重启即替换。
+  // 是否静默由主进程判定（silent 字段），避免 dev 模式与主进程行为不一致。
   const silentUpdate = status.silent;
   const [source, setSource] = useState<UpdateSource>('github');
   const [busy, setBusy] = useState(false);

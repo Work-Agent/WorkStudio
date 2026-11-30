@@ -46,21 +46,22 @@
 | 对象                                | 内容                                                          |
 | ----------------------------------- | ------------------------------------------------------------- |
 | `data/latest.json`                  | 最新版本清单：`version` / `tag` / `assets[<platform>-<arch>]` |
-| `data/<tag>/<安装包>`               | 该版本安装包（mac dmg、win exe、linux AppImage）              |
+| `data/<tag>/<安装包>`               | 该版本安装包（mac zip、win exe、linux AppImage）              |
+| `data/<tag>/latest*.yml`            | electron-updater feed，客户端据此下载并静默替换               |
 | `data/<tag>/assets-<platform>.json` | 各平台构建 job 写入的片段，供清单汇总                         |
 
 仓库需要配置 Actions secrets `COS_SECRET_ID`、`COS_SECRET_KEY`；缺失时 workflow 跳过镜像上传，只发布 GitHub Release。
 
-镜像只提供安装包下载，不包含 `latest-mac.yml`；因此 macOS 已签名安装版的静默替换仍只在 GitHub 源下可用，切换 COS 时走下载 dmg 后打开的流程。
+feed 与安装包同时进镜像，客户端切到 COS 后与 GitHub 源一样由 electron-updater 完成「重启并安装」；macOS 的静默替换使用 zip（Squirrel 只认 zip），dmg 只随 GitHub Release 提供。
 
 手动补发或重跑：
 
 ```bash
 export COS_SECRET_ID=...
 export COS_SECRET_KEY=...
-node scripts/cos-release.mjs upload --tag v0.3.5 --platform mac --files dist/*.dmg
-node scripts/cos-release.mjs upload --tag v0.3.5 --platform win --files dist/*.exe
-node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*.AppImage
+node scripts/cos-release.mjs upload --tag v0.3.5 --platform mac --files dist/*.zip dist/latest-mac.yml
+node scripts/cos-release.mjs upload --tag v0.3.5 --platform win --files dist/*.exe dist/latest.yml
+node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*.AppImage dist/latest-linux.yml
 node scripts/cos-release.mjs manifest --tag v0.3.5
 ```
 

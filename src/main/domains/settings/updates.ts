@@ -1,15 +1,14 @@
 /**
  * 应用更新：按用户选择的来源检查 / 下载 / 安装。
  *
- * 来源两种：
- * - github：GitHub Releases。macOS 已签名安装版（electron-updater / Squirrel.Mac）
- *   静默更新——读 GitHub feed（latest-mac.yml），下载本架构 zip，退出应用时自动
- *   静默替换，或点「重启并安装」立即替换；dev 模式与其他平台走 HTTP 管线。
- * - cos：腾讯云 COS 镜像——读 latest.json 清单，所有平台统一走 HTTP 下载，
- *   下载完成后交给系统打开安装包（不走 Squirrel 静默替换）。
+ * 安装版统一走 electron-updater 静默替换（macOS / Windows 直接替换，Linux 仅以
+ * AppImage 运行时支持；其余情况回退到 HTTP 下载 + 打开安装包）：
+ * - github：GitHub Releases，用内置 provider 读 latest*.yml。
+ * - cos：腾讯云 COS 镜像，读 latest.json 定位 <tag> 目录，再用 generic provider
+ *   读同目录的 latest*.yml 与安装包。
  *
- * 仓库公开：两条链路都匿名访问；HTTP 链路统一走默认 session 的 fetch
- * 以复用用户代理设置。
+ * 开发模式（未打包）走 HTTP 管线，便于调试。仓库公开：两条链路都匿名访问；
+ * HTTP 链路统一走默认 session 的 fetch 以复用用户代理设置。
  */
 
 import { app, session, shell } from 'electron';
@@ -33,8 +32,13 @@ const RELEASES_API =
 /** 镜像布局：<base>/latest.json 与 <base>/<tag>/<安装包>。 */
 const COS_BASE_URL = 'https://ai-1301618848.cos.ap-nanjing.myqcloud.com/data';
 
-/** macOS 已签名安装版具备静默更新能力；是否启用还取决于更新源。 */
-const SILENT_CAPABLE = process.platform === 'darwin' && app.isPackaged;
+/**
+ * 安装版具备静默更新能力：macOS / Windows 由 electron-updater 直接替换，
+ * Linux 只有以 AppImage 运行时才能自更新（deb / rpm 没有升级入口）。
+ */
+const SILENT_CAPABLE =
+  app.isPackaged &&
+  (process.platform !== 'linux' || Boolean(process.env.APPIMAGE));
 
 export type Phase =
   | 'idle'
@@ -58,7 +62,7 @@ export interface UpdateAsset {
 
 export interface UpdateStatus {
   phase: Phase;
-  /** 是否走静默替换链路（macOS 安装版且来源为 GitHub）。 */
+  /** 是否走 electron-updater 静默替换链路（开发模式与 Linux 非 AppImage 为 false）。 */
   silent: boolean;
   source: UpdateSource;
   /** 当前安装版本（app.getVersion）。 */
@@ -99,17 +103,17 @@ function apiErrorMessage(status: number): string {
 /** 静默链路错误转译（electron-updater 错误消息较底层）。 */
 function autoErrorMessage(message: string): string {
   if (message.includes('404') || message.includes('ENOTFOUND')) {
-    return '拉取更新失败：Release 可能缺少 latest-mac.yml';
+    return '拉取更新失败：更新源可能缺少 latest*.yml';
   }
   if (message.includes('401') || message.includes('403')) {
-    return 'GitHub 拒绝访问或限流，稍后再试';
+    return '更新源拒绝访问或限流，稍后再试';
   }
   if (
     message.includes('EPERM') ||
     message.includes('EACCES') ||
     message.includes('ERR_UPDATER')
   ) {
-    return `无法应用更新（应用需位于「应用程序」文件夹且已签名安装）：${message}`;
+    return `无法应用更新（应用需安装在可写位置且为已签名安装版）：${message}`;
   }
   return message;
 }
@@ -148,22 +152,30 @@ async function sessionFetch(
   )) as unknown as Response;
 }
 
-/** feed 内挑出当前架构的 zip 条目（产物名含 arch，见 electron-builder.yml）。 */
-function pickMacAsset(info: UpdateInfo | null | undefined): UpdateAsset | null {
-  const zips = (info?.files ?? []).filter(
-    (file) =>
-      typeof file.url === 'string' && file.url.toLowerCase().endsWith('.zip'),
+/** feed 内挑出当前平台的更新包（mac zip / win exe / linux AppImage）。 */
+function pickFeedAsset(
+  info: UpdateInfo | null | undefined,
+  source: UpdateSource,
+): UpdateAsset | null {
+  const expected = feedFileName();
+  if (!expected) return null;
+  const ext = expected.slice(expected.lastIndexOf('.'));
+  const files = (info?.files ?? []).filter(
+    (file) => typeof file.url === 'string',
   );
-  const expected = `WorkStudio-mac-${process.arch}.zip`;
+  const nameOf = (url: string): string => url.split('/').pop() ?? url;
   const chosen =
-    zips.find((file) => (file.url.split('/').pop() ?? '') === expected) ??
-    zips.find((file) => file.url.includes(process.arch));
+    files.find((file) => nameOf(file.url) === expected) ??
+    files.find(
+      (file) =>
+        nameOf(file.url).endsWith(ext) &&
+        nameOf(file.url).includes(artifactArch()),
+    );
   if (!chosen) return null;
-  const url = chosen.url;
   return {
-    source: 'github',
-    name: url.split('/').pop() ?? url,
-    url,
+    source,
+    name: nameOf(chosen.url),
+    url: chosen.url,
     size: typeof chosen.size === 'number' ? chosen.size : 0,
   };
 }
@@ -212,21 +224,16 @@ export class UpdatesService {
   }
 
   check(): Promise<UpdateStatus> {
-    // 只有 GitHub 源支持 macOS 静默替换；COS 镜像一律走 HTTP 下载。
-    return SILENT_CAPABLE && this.source() === 'github'
-      ? this.checkAuto()
-      : this.checkHttp();
+    return SILENT_CAPABLE ? this.checkAuto() : this.checkHttp();
   }
 
   download(): Promise<UpdateStatus> {
-    return this.status.silent && this.source() === 'github'
-      ? this.downloadAuto()
-      : this.downloadHttp();
+    return this.status.silent ? this.downloadAuto() : this.downloadHttp();
   }
 
   cancel(): UpdateStatus {
     if (this.status.silent) {
-      // Squirrel 下载不可中止；mac 设置页不展示取消入口。
+      // electron-updater 的下载不可中止；静默链路不展示取消入口。
       return this.current();
     }
     this.controller?.abort();
@@ -236,12 +243,12 @@ export class UpdatesService {
     return this.current();
   }
 
-  /** 应用更新：静默链路重启并替换（Squirrel）；其他平台打开安装包。 */
+  /** 应用更新：静默链路重启并替换；HTTP 管线打开安装包。 */
   install(): UpdateStatus {
     if (this.status.silent) {
-      // 未下载完成时调用 quitAndInstall 会让 Squirrel 拿到空缓存直接失败
+      // 未下载完成时调用 quitAndInstall 会让更新器拿到空缓存直接失败
       if (this.status.phase !== 'ready') throw new Error('更新尚未下载完成');
-      log.info('quit and install mac update');
+      log.info('quit and install update');
       autoUpdater.quitAndInstall();
       return this.current();
     }
@@ -256,19 +263,20 @@ export class UpdatesService {
   }
 
   /**
-   * 静默检查：session 代理就位后查 feed；semver 比对落 available / current。
+   * 静默检查：按来源切换 feed 后查询；semver 比对落 available / current。
    */
   private async checkAuto(): Promise<UpdateStatus> {
     if (this.busy) return this.current();
     this.busy = true;
+    const source = this.source();
     const previousPhase = this.status.phase;
-    const sourceChanged = this.status.source !== 'github';
+    const sourceChanged = this.status.source !== source;
     this.patch({
       phase: 'checking',
       silent: true,
-      source: 'github',
+      source,
       message: null,
-      // 从 COS 切回 GitHub 时清掉旧来源的版本与资产，避免失败后误报「有新版本」。
+      // 切换来源时清掉旧来源的版本与资产，避免失败后误报「有新版本」。
       ...(sourceChanged
         ? { latest: null, asset: null, received: 0, total: 0, file: null }
         : {}),
@@ -277,12 +285,15 @@ export class UpdatesService {
       await applySessionProxy(this.layout);
       autoUpdater.autoDownload = false;
       autoUpdater.autoInstallOnAppQuit = true;
+      await this.configureFeed(source);
       const result = await autoUpdater.checkForUpdates();
       const latest = result?.updateInfo.version ?? null;
       if (!latest) throw new Error('更新数据不完整（缺少版本号）');
-      const asset = pickMacAsset(result?.updateInfo);
+      const asset = pickFeedAsset(result?.updateInfo, source);
       if (!asset) {
-        throw new Error('Release 里没有本平台的更新包（WorkStudio-mac-*.zip）');
+        throw new Error(
+          `更新源里没有本平台的更新包（${feedFileName() ?? '未知平台'}）`,
+        );
       }
       this.patch({
         phase: isNewer(latest, this.status.current) ? 'available' : 'current',
@@ -293,7 +304,7 @@ export class UpdatesService {
       return this.current();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      log.warn(`mac update check failed: ${message}`);
+      log.warn(`update check failed (${source}): ${message}`);
       // 已下载就绪的更新不能被一次失败的复检降级，否则「重启并安装」入口消失
       this.patch({
         phase:
@@ -310,7 +321,29 @@ export class UpdatesService {
     }
   }
 
-  /** 静默下载：进度映射到状态；完成后 Squirrel 已就位，退出即替换。 */
+  /**
+   * 按来源切换 electron-updater 的 feed。
+   *
+   * COS 用 generic provider：镜像目录里同时有 latest*.yml 与安装包，
+   * 客户端不需要自己下载再打开安装包。
+   */
+  private async configureFeed(source: UpdateSource): Promise<void> {
+    if (source === 'cos') {
+      const manifest = await this.fetchManifest();
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: `${COS_BASE_URL}/${encodeURIComponent(manifest.tag)}/`,
+      });
+      return;
+    }
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'Work-Agent',
+      repo: 'WorkStudio',
+    });
+  }
+
+  /** 静默下载：进度映射到状态；完成后更新器已就位，退出即替换。 */
   private async downloadAuto(): Promise<UpdateStatus> {
     if (this.busy) return this.current();
     if (this.status.phase !== 'available') throw new Error('请先检查更新');
@@ -331,7 +364,7 @@ export class UpdatesService {
       } finally {
         autoUpdater.removeListener('download-progress', onProgress);
       }
-      log.info('mac update downloaded, install on quit or via install');
+      log.info('update downloaded, install on quit or via install');
       this.patch({
         phase: 'ready',
         total,
@@ -342,7 +375,7 @@ export class UpdatesService {
       return this.current();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      log.warn(`mac update download failed: ${message}`);
+      log.warn(`update download failed (silent): ${message}`);
       this.patch({ phase: 'error', message: autoErrorMessage(message) });
       throw error;
     } finally {
@@ -453,7 +486,7 @@ export class UpdatesService {
       if (process.platform === 'linux') await chmod(target, 0o755);
       log.info(`update downloaded: ${target}`);
       this.patch({ phase: 'ready', received, total, file: target });
-      // 下载完打开安装包（win 运行安装器 / linux 运行 AppImage / mac 挂载 dmg）
+      // 下载完打开安装包（win 运行安装器 / linux 运行 AppImage / mac 解压 zip）
       void shell.openPath(target).then((openError) => {
         if (openError) {
           log.warn(`update auto open failed: ${openError}`);
@@ -522,7 +555,15 @@ export class UpdatesService {
     return { version, asset };
   }
 
-  private async resolveCos(): Promise<ResolvedUpdate> {
+  /** 读取 COS 清单；tag 决定 feed 目录与安装包目录。 */
+  private async fetchManifest(): Promise<{
+    version: string;
+    tag: string;
+    assets: Record<
+      string,
+      { name?: unknown; size?: unknown; sha256?: unknown }
+    >;
+  }> {
     const response = await sessionFetch(
       this.layout,
       `${COS_BASE_URL}/latest.json?t=${Date.now()}`,
@@ -550,22 +591,27 @@ export class UpdatesService {
         ? manifest.version.trim()
         : null;
     if (!version) throw new Error('镜像清单缺少 version');
-    const dir =
+    const tag =
       typeof manifest.tag === 'string' && manifest.tag.trim()
         ? manifest.tag.trim()
         : version;
-    const entry = manifest.assets?.[assetKey()];
+    return { version, tag, assets: manifest.assets ?? {} };
+  }
+
+  private async resolveCos(): Promise<ResolvedUpdate> {
+    const manifest = await this.fetchManifest();
+    const entry = manifest.assets[assetKey()];
     const name =
       entry && typeof entry.name === 'string' && entry.name.trim()
         ? entry.name
         : null;
     if (!name) throw new Error('镜像缺少当前平台安装包');
     return {
-      version,
+      version: manifest.version,
       asset: {
         source: 'cos',
         name,
-        url: `${COS_BASE_URL}/${encodeURIComponent(dir)}/${encodeURIComponent(name)}`,
+        url: `${COS_BASE_URL}/${encodeURIComponent(manifest.tag)}/${encodeURIComponent(name)}`,
         size: typeof entry?.size === 'number' ? entry.size : 0,
         sha256:
           typeof entry?.sha256 === 'string' && entry.sha256.trim()
@@ -610,21 +656,39 @@ function assetKey(): string {
   return `${process.platform}-${process.arch}`;
 }
 
+/** GitHub 手动下载用的安装包名（macOS 是 dmg）。 */
 function assetSuffix(): string | null {
   switch (process.platform) {
     case 'darwin':
       return `WorkStudio-mac-${process.arch}.dmg`;
     case 'win32':
       return `WorkStudio-win-${process.arch}.exe`;
-    case 'linux': {
-      // electron-builder 的 ${arch} 在 Linux 上渲染为 x86_64（AppImage），
-      // 与 Node 的 process.arch（x64）不同，需映射。
-      const arch = process.arch === 'x64' ? 'x86_64' : process.arch;
-      return `WorkStudio-linux-${arch}.AppImage`;
-    }
+    case 'linux':
+      return `WorkStudio-linux-${artifactArch()}.AppImage`;
     default:
       return null;
   }
+}
+
+/** electron-updater feed 里的产物名（macOS 是 zip，Squirrel 只认 zip）。 */
+function feedFileName(): string | null {
+  switch (process.platform) {
+    case 'darwin':
+      return `WorkStudio-mac-${process.arch}.zip`;
+    case 'win32':
+      return `WorkStudio-win-${process.arch}.exe`;
+    case 'linux':
+      return `WorkStudio-linux-${artifactArch()}.AppImage`;
+    default:
+      return null;
+  }
+}
+
+/** electron-builder 的 ${arch} 在 Linux 上渲染为 x86_64，与 Node 的 x64 不同。 */
+function artifactArch(): string {
+  return process.platform === 'linux' && process.arch === 'x64'
+    ? 'x86_64'
+    : process.arch;
 }
 
 function isNewer(latest: string, current: string): boolean {

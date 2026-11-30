@@ -392,8 +392,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          # zip 与 latest*.yml 是 electron-updater 的更新 feed（mac 用 zip，
+          # Windows/Linux 的 yml 只有几 KB）；dmg 不需要进镜像。
           gh release download "$TAG" --dir dist \
-            --pattern '*.dmg' --pattern '*.exe' --pattern '*.AppImage'
+            --pattern '*.zip' --pattern '*.exe' --pattern '*.AppImage' \
+            --pattern 'latest*.yml'
 
       - name: Install COS client
         # 仓库 package.json 含 workspace:* 协议，npm 无法在根目录安装；
@@ -433,11 +436,11 @@ jobs:
             return 1
           }
           pids=()
-          upload_platform mac dist/*.dmg &
+          upload_platform mac dist/*.zip dist/latest-mac.yml &
           pids+=($!)
-          upload_platform win dist/*.exe &
+          upload_platform win dist/*.exe dist/latest.yml &
           pids+=($!)
-          upload_platform linux dist/*.AppImage &
+          upload_platform linux dist/*.AppImage dist/latest-linux.yml &
           pids+=($!)
           status=0
           for pid in "${pids[@]}"; do

@@ -578,7 +578,7 @@ After packaging, CI verifies the signing identity (Developer ID Application) and
 
 The mainland-China mirror is optional: configure `COS_SECRET_ID` / `COS_SECRET_KEY` (Tencent Cloud COS credentials). Without them the mirror upload is skipped and only the GitHub Release is published.
 
-In-app updates check for versions and download installers from the settings page, with the source switchable between GitHub Releases and the Tencent Cloud COS mirror: GitHub overseas, COS in mainland China. The COS mirror uses `data/latest.json` as its manifest and resolves installers by platform and architecture; both installers and the manifest are publicly readable. The first upgrade from an ad-hoc build requires installing a signed build manually once.
+In-app updates check for and install versions from the settings page, with the source switchable between GitHub Releases and the Tencent Cloud COS mirror: GitHub overseas, COS in mainland China. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
 
 ### 7.5 Stack
 

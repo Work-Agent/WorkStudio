@@ -2,8 +2,12 @@
 /**
  * 腾讯云 COS 更新镜像发布。
  *
- * upload   上传某平台安装包到 data/<tag>/，并写 data/<tag>/assets-<platform>.json
+ * upload   上传某平台安装包与 electron-updater feed（latest*.yml）到 data/<tag>/，
+ *          并写 data/<tag>/assets-<platform>.json
  * manifest 汇总各平台片段，生成 data/latest.json（客户端检查更新的入口）
+ *
+ * 安装包与 feed 一起发布：客户端用 generic provider 指向 data/<tag>/，
+ * 由 electron-updater 直接下载并静默替换，与 GitHub 源的更新方式一致。
  *
  * 需要环境变量 COS_SECRET_ID / COS_SECRET_KEY。对象以公有读写入，
  * 客户端无需签名即可下载。
@@ -12,7 +16,7 @@
 import COS from 'cos-nodejs-sdk-v5';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const BUCKET = 'ai-1301618848';
@@ -22,8 +26,13 @@ const PREFIX = 'data';
 /** 构建平台目录名 → 清单键前缀（与客户端 process.platform 对齐）。 */
 const PLATFORM_KEYS = { mac: 'darwin', win: 'win32', linux: 'linux' };
 const PLATFORMS = Object.keys(PLATFORM_KEYS);
-/** 每个平台供应用内更新的安装包格式。 */
-const INSTALLER_EXT = { mac: '.dmg', win: '.exe', linux: '.AppImage' };
+/**
+ * 每个平台供应用内更新的安装包格式。
+ *
+ * macOS 用 zip 而不是 dmg：Squirrel.Mac 只认 electron-updater 的 zip 更新包，
+ * dmg 无法静默替换。dmg 仍随 GitHub Release 提供，供手动首次安装。
+ */
+const INSTALLER_EXT = { mac: '.zip', win: '.exe', linux: '.AppImage' };
 const ARCHES = { arm64: 'arm64', x64: 'x64', x86_64: 'x64', ia32: 'ia32' };
 
 /**
@@ -191,9 +200,9 @@ function sha256Of(filePath) {
   });
 }
 
-/** 从安装包文件名解析架构：WorkStudio-mac-arm64.dmg → arm64。 */
+/** 从安装包文件名解析架构：WorkStudio-mac-arm64.zip → arm64。 */
 function archOf(name) {
-  const match = /^WorkStudio-[a-z]+-(.+)\.(?:dmg|exe|AppImage)$/.exec(name);
+  const match = /^WorkStudio-[a-z]+-(.+)\.(?:zip|exe|AppImage)$/.exec(name);
   return match ? (ARCHES[match[1]] ?? null) : null;
 }
 
@@ -237,6 +246,18 @@ async function upload(cos, options) {
   if (Object.keys(assets).length === 0) {
     console.error(`没有匹配 ${platform} ${ext} 的安装包`);
     process.exit(1);
+  }
+  // feed 必须晚于安装包写入：electron-updater 看到 yml 就会去下载其中的文件。
+  for (const file of options.files) {
+    const name = basename(file);
+    if (!/^latest(-[a-z]+)?\.yml$/.test(name)) continue;
+    await put(
+      cos,
+      `${PREFIX}/${tag}/${name}`,
+      await readFile(file),
+      'application/yaml',
+    );
+    console.log(`写入 ${PREFIX}/${tag}/${name}`);
   }
   const fragment = { tag, version: tag.replace(/^v/, ''), assets };
   await put(
