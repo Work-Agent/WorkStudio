@@ -13,6 +13,7 @@ import type { UpdateSource } from '../../platform/preferences.ts';
 import type { UpdatesService } from './updates.ts';
 import { pending } from '../../registry/command.ts';
 import { CallFailure } from '../../contract.ts';
+import type { Origin } from '../../contract.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 
 // ─── settings ────────────────────────────────────────────────
@@ -38,7 +39,7 @@ export function createSettingsState(pages: SettingsPage[]): SettingsState {
 export function definePagesResource(
   registry: DomainRegistry,
   state: SettingsState,
-  openPage?: (pageId: string) => Promise<unknown>,
+  openPage?: (pageId: string, origin?: Origin) => Promise<unknown>,
 ): void {
   const resource = registry.define('settings').resource('pages');
   resource.snapshot(() => [...state.pages.values()]);
@@ -49,7 +50,8 @@ export function definePagesResource(
       id: { type: 'string' },
     },
     run: openPage
-      ? (input) => openPage(String(input.pageId ?? input.id ?? ''))
+      ? (input, ctx) =>
+          openPage(String(input.pageId ?? input.id ?? ''), ctx.origin)
       : pending('settings/open'),
   });
 }

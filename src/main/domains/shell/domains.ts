@@ -30,6 +30,7 @@ import {
   type NativeScene,
 } from './interaction.ts';
 import { DEFAULT_UI } from './layout.ts';
+import type { Origin } from '../../contract.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 
 // ─── window ──────────────────────────────────────────────────
@@ -112,8 +113,17 @@ export function defineWindowsResource(
 
 // ─── view ────────────────────────────────────────────────────
 
-/** 当前活动窗口：跨域打开页面时用它定位 `<wsId>/views`。 */
-export function activeWindowId(registry: DomainRegistry): string | null {
+/**
+ * 该在哪个窗口打开视图：发起方有工作区就用它（窗口与工作区 1:1），
+ * 没有来源（服务命令、托盘等）才回落到当前活动窗口。
+ */
+export function activeWindowId(
+  registry: DomainRegistry,
+  origin?: Origin,
+): string | null {
+  const fromOrigin =
+    origin && 'workspaceId' in origin ? origin.workspaceId : undefined;
+  if (fromOrigin) return fromOrigin;
   const state = registry.snapshot({
     domain: 'shell',
     resource: 'windows',

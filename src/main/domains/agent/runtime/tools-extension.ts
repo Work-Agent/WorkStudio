@@ -16,6 +16,8 @@ import type { BrowserCapability } from '../../browser/capability.ts';
 export function createAgentToolsExtension(
   tools: ToolSurface,
   browser: BrowserCapability,
+  /** 会话绑定的工作区：工具打开的页面/网页落在它自己的窗口里。 */
+  workspaceId: string,
 ): InlineExtension {
   const definitions: ToolDefinition[] = [
     defineTool({
@@ -82,7 +84,7 @@ export function createAgentToolsExtension(
         locator: Type.Optional(Type.String()),
       }),
       execute: async (_id, input) =>
-        text(await tools.open(input.ref, input.locator)),
+        text(await tools.open(input.ref, input.locator, workspaceId)),
     }),
     defineTool({
       name: 'bash',
@@ -93,7 +95,7 @@ export function createAgentToolsExtension(
         argv: Type.Array(Type.String()),
       }),
       execute: async (_id, input) => {
-        const result = await tools.bash(input.argv);
+        const result = await tools.bash(input.argv, workspaceId);
         return text(result.stdout, {
           exitCode: result.exitCode,
           ...(result.data === undefined ? {} : { data: result.data }),
@@ -106,7 +108,7 @@ export function createAgentToolsExtension(
       description: 'Open a URL in the browser panel.',
       parameters: Type.Object({ url: Type.String() }),
       execute: async (_id, input) => {
-        const tab = await tools.browserOpen(input.url);
+        const tab = await tools.browserOpen(workspaceId, input.url);
         return text(
           `opened id=${tab.id} url=${tab.url} title=${tab.title}`,
           tab,
@@ -122,7 +124,7 @@ export function createAgentToolsExtension(
         selector: Type.String(),
       }),
       execute: async (_id, input) => {
-        await tools.browserClick(input.id, input.selector);
+        await tools.browserClick(workspaceId, input.id, input.selector);
         return text(`clicked: ${input.selector}`);
       },
     }),
@@ -136,7 +138,12 @@ export function createAgentToolsExtension(
         text: Type.String(),
       }),
       execute: async (_id, input) => {
-        await tools.browserType(input.id, input.selector, input.text);
+        await tools.browserType(
+          workspaceId,
+          input.id,
+          input.selector,
+          input.text,
+        );
         return text(`typed: ${input.selector}`);
       },
     }),
@@ -146,7 +153,7 @@ export function createAgentToolsExtension(
       description: 'Capture the current browser view as PNG base64.',
       parameters: Type.Object({ id: Type.String() }),
       execute: async (_id, input) => {
-        const bytes = await browser.screenshot(input.id);
+        const bytes = await browser.screenshotIn(workspaceId, input.id);
         return text(
           `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`,
         );
@@ -159,7 +166,7 @@ export function createAgentToolsExtension(
         'Read the current page as Markdown (body + accessibility index). Read-only: it does not create a site snapshot; snapshots come from the capture flow (web/web capture or crawl).',
       parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input) => {
-        const page = await tools.browserReadPage(input.id);
+        const page = await tools.browserReadPage(workspaceId, input.id);
         return text(
           [
             `url: ${page.url}`,

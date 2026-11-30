@@ -73,6 +73,7 @@ export class ToolSurface implements ResourceAccess {
     private readonly openLocation?: (
       ref: string,
       locator?: string,
+      workspaceId?: string,
     ) => Promise<unknown>,
   ) {
     this.access = new TransportAccess(transport);
@@ -92,10 +93,17 @@ export class ToolSurface implements ResourceAccess {
     return this.transport.resourceRoots();
   }
 
-  /** 打开：人看到的就是助手打开的那个页面，两种交互共用同一入口。 */
-  async open(ref: string, locator?: string): Promise<unknown> {
+  /**
+   * 打开：人看到的就是助手打开的那个页面，两种交互共用同一入口。
+   * `workspaceId` 是发起会话的工作区——窗口与工作区 1:1，不能用「当前焦点窗口」猜。
+   */
+  async open(
+    ref: string,
+    locator?: string,
+    workspaceId?: string,
+  ): Promise<unknown> {
     if (!this.openLocation) throw new CallFailure('failed', '打开能力未接入');
-    return this.openLocation(ref, locator);
+    return this.openLocation(ref, locator, workspaceId);
   }
 
   ls(ref: string, options?: ListOptions): Promise<Entry[]> {
@@ -146,7 +154,10 @@ export class ToolSurface implements ResourceAccess {
     );
   }
 
-  async bash(argv: readonly string[]): Promise<CommandOutcome> {
+  async bash(
+    argv: readonly string[],
+    workspaceId?: string,
+  ): Promise<CommandOutcome> {
     const target = argv[1];
     if (argv[0] === 'ws' && (target === '--help' || target === 'help')) {
       return { stdout: this.helpLines(argv[2]), exitCode: 0 };
@@ -163,6 +174,7 @@ export class ToolSurface implements ResourceAccess {
       parsed.action,
       parsed.input,
       'bash',
+      workspaceId,
     );
   }
 
@@ -202,12 +214,14 @@ export class ToolSurface implements ResourceAccess {
     action: string,
     input: CommandInput,
     tool: 'bash',
+    workspaceId?: string,
   ): Promise<CommandOutcome> {
     const result = await this.registry.dispatchCommand(address, action, input, {
       origin: {
         type: 'tool',
         name: tool,
         skills: this.skillOwners(),
+        ...(workspaceId ? { workspaceId } : {}),
       },
       changed: (ref, type) => this.registry.changed(ref, type),
       log: createLog(`tool:${tool}:${address.domain}`),
@@ -235,20 +249,33 @@ export class ToolSurface implements ResourceAccess {
     return `可用域：${shown}${domains.length > 24 ? ' …' : ''}；命令形如 <domain>/<domain>/<action>，具体用法见对应技能`;
   }
 
-  async browserOpen(url: string): Promise<BrowserTab> {
-    return this.browser.open(url);
+  /** 浏览器工具同样落在会话所属窗口，不跟随焦点。 */
+  async browserOpen(workspaceId: string, url: string): Promise<BrowserTab> {
+    return this.browser.openIn(workspaceId, url);
   }
 
-  async browserClick(id: string, selector: string): Promise<void> {
-    return this.browser.click(id, selector);
+  async browserClick(
+    workspaceId: string,
+    id: string,
+    selector: string,
+  ): Promise<void> {
+    return this.browser.clickIn(workspaceId, id, selector);
   }
 
-  async browserType(id: string, selector: string, text: string): Promise<void> {
-    return this.browser.type(id, selector, text);
+  async browserType(
+    workspaceId: string,
+    id: string,
+    selector: string,
+    text: string,
+  ): Promise<void> {
+    return this.browser.typeIn(workspaceId, id, selector, text);
   }
 
-  async browserScreenshot(id: string): Promise<Uint8Array> {
-    return this.browser.screenshot(id);
+  async browserScreenshot(
+    workspaceId: string,
+    id: string,
+  ): Promise<Uint8Array> {
+    return this.browser.screenshotIn(workspaceId, id);
   }
 
   /**
@@ -256,12 +283,18 @@ export class ToolSurface implements ResourceAccess {
    * 快照只从采集入口（侧栏「新增采集」/ 显式 capture 命令）产生，
    * 临时浏览过的页面不应该进站点树。
    */
-  async browserReadPage(id?: string): Promise<BrowserCaptureView> {
-    return this.browser.capture(id);
+  async browserReadPage(
+    workspaceId: string,
+    id?: string,
+  ): Promise<BrowserCaptureView> {
+    return this.browser.captureIn(workspaceId, id);
   }
 
-  async browserRead(id?: string): Promise<BrowserPageView> {
-    return this.browser.read(id);
+  async browserRead(
+    workspaceId: string,
+    id?: string,
+  ): Promise<BrowserPageView> {
+    return this.browser.readIn(workspaceId, id);
   }
 }
 

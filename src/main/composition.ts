@@ -58,7 +58,11 @@ export interface SystemModulesOptions {
   appearance: AppearanceStore;
   shellHost?: ShellHost;
   openNode?: (node: ResourceNode, workspaceId: string) => Promise<unknown>;
-  openLocation?: (ref: string, locator?: string) => Promise<unknown>;
+  openLocation?: (
+    ref: string,
+    locator?: string,
+    workspaceId?: string,
+  ) => Promise<unknown>;
   /** 首次启动选目录（原生面板，顺带完成目录授权）。 */
   pickWorkspace?: () => Promise<string | null>;
   settingsPages?: SettingsPage[];

@@ -15,6 +15,7 @@ import type { CatalogEntry } from '../../plugin/catalog.ts';
 import { compareVersions } from '../../plugin/catalog.ts';
 import type { PluginStore } from '../../plugin/store.ts';
 import { CallFailure } from '../../contract.ts';
+import type { Origin } from '../../contract.ts';
 import { activeWindowId, type ViewRecord } from '../shell/domains.ts';
 import type { CommandContext } from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
@@ -114,7 +115,8 @@ export function definePluginResources(
   installed.command('open', {
     summary: '打开插件设置页',
     args: { id: { type: 'string', required: true } },
-    run: (input) => openPluginHome(registry, store, String(input.id)),
+    run: (input, ctx) =>
+      openPluginHome(registry, store, String(input.id), ctx.origin),
   });
   installed.command('reveal', {
     summary: '在文件管理器中打开插件目录',
@@ -266,7 +268,8 @@ export function definePluginResources(
   pluginRegistry.command('open', {
     summary: '打开插件设置页',
     args: { id: { type: 'string', required: true } },
-    run: (input) => openPluginHome(registry, store, String(input.id)),
+    run: (input, ctx) =>
+      openPluginHome(registry, store, String(input.id), ctx.origin),
   });
 
   service.onChange((type) => {
@@ -397,12 +400,13 @@ async function openPluginHome(
   registry: DomainRegistry,
   store: PluginStore,
   id: string,
+  origin?: Origin,
 ): Promise<unknown> {
   const pkg = store.read(id);
   if (!pkg) throw new CallFailure('not_found', `插件不存在或已损坏：${id}`);
   const label = pkg.manifest.label ?? id;
   const surface = pkg.settingsPage ? 'settings' : 'content';
-  const windowId = activeWindowId(registry);
+  const windowId = activeWindowId(registry, origin);
   if (!windowId) throw new CallFailure('failed', '没有活动窗口');
   const result = await registry.dispatchCommand(
     { domain: 'shell', resource: `${windowId}/views` },

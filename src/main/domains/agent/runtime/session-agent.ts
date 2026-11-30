@@ -601,7 +601,7 @@ export class SessionAgent {
     return async ({ cwd, sessionManager }) => {
       const workspaceId = this.options.workspaceId ?? workspaceIdOf(cwd);
       const settingsManager = this.app.settingsManagerFor(workspaceId);
-      const extensionFactories = this.app.extensionFactories;
+      const extensionFactories = this.app.extensionFactoriesFor(workspaceId);
       const additionalSkillPaths = this.app.additionalSkillPaths();
       const session = await WorkAgentSession.assemble({
         cwd,

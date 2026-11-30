@@ -9,6 +9,7 @@ import { app, dialog, shell } from 'electron';
 import { workUrl } from '../../../shared/pages.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import { CallFailure } from '../../contract.ts';
+import type { Origin } from '../../contract.ts';
 import { createLog } from '../../log.ts';
 import { activeWindowId } from '../shell/domains.ts';
 import { UpdatesService } from './updates.ts';
@@ -73,8 +74,8 @@ export class SettingsModule implements DomainModule {
 
   attach(registry: DomainRegistry): void {
     this.registry = registry;
-    definePagesResource(registry, this.settings, (pageId) =>
-      this.openPage(registry, pageId),
+    definePagesResource(registry, this.settings, (pageId, origin) =>
+      this.openPage(registry, pageId, origin),
     );
     definePreferencesResource(registry, this.preferences, (values) =>
       writeUserPreferences(this.options.layout, values),
@@ -172,11 +173,12 @@ export class SettingsModule implements DomainModule {
   private async openPage(
     registry: Parameters<typeof definePagesResource>[0],
     pageId: string,
+    origin?: Origin,
   ): Promise<unknown> {
     const page = this.settings.pages.get(pageId);
     if (!page) throw new CallFailure('not_found', `设置页不存在：${pageId}`);
     const welcome = pageId === 'welcome';
-    const windowId = activeWindowId(registry);
+    const windowId = activeWindowId(registry, origin);
     if (!windowId) throw new CallFailure('failed', '没有活动窗口');
     const result = await registry.dispatchCommand(
       { domain: 'shell', resource: `${windowId}/views` },

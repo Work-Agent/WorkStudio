@@ -42,6 +42,8 @@ export type Origin =
       name: string;
       /** 已激活的插件技能所属插件：引擎命令的开关。 */
       skills?: readonly string[];
+      /** 发起调用的会话属于哪个工作区：工具没有页面，由会话注入。 */
+      workspaceId?: string;
     };
 
 export interface ChangeEvent {

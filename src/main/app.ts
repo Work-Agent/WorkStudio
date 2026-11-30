@@ -192,7 +192,8 @@ export class NextApp {
       profileDir: options.profileDir,
       ...(this.shellHost ? { shellHost: this.shellHost } : {}),
       openNode: (node, workspaceId) => this.openResourceNode(node, workspaceId),
-      openLocation: (ref, locator) => this.openLocation(ref, locator),
+      openLocation: (ref, locator, workspaceId) =>
+        this.openLocation(ref, locator, workspaceId),
       ...(options.pickWorkspace
         ? { pickWorkspace: options.pickWorkspace }
         : {}),
@@ -212,9 +213,16 @@ export class NextApp {
     this.ipc = ipc;
   }
 
-  /** GUI 与助手共用的定位打开入口：窗口与工作区 1:1。 */
-  async openLocation(ref: string, locator?: string): Promise<unknown> {
-    const workspaceId = this.shellHost?.activeWindow();
+  /**
+   * GUI 与助手共用的定位打开入口：窗口与工作区 1:1。
+   * 助手发起时必须传入会话的工作区，否则会打开到当时拥有焦点的另一个窗口。
+   */
+  async openLocation(
+    ref: string,
+    locator?: string,
+    fromWorkspaceId?: string,
+  ): Promise<unknown> {
+    const workspaceId = fromWorkspaceId ?? this.shellHost?.activeWindow();
     if (!workspaceId) throw new Error('没有活动窗口');
     return this.openResourceNode(
       {

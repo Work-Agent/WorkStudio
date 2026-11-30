@@ -87,7 +87,8 @@ export interface AgentAppOptions {
   /** App 级密钥库；供应商凭证落在 `agent` 域。 */
   vault: SecretVault;
   skills?: SkillsManager;
-  extensionFactories?: InlineExtension[];
+  /** 按会话装配内联扩展：工具要拿会话绑定的工作区，不能做成 App 级单例。 */
+  extensionFactories?: (scope: { workspaceId: string }) => InlineExtension[];
   additionalSkillPaths?: () => string[];
   skillOwner?: (source: string) => { id: string; label: string } | null;
   /** 打开 OAuth 授权页；由宿主接到内置标签页。 */
@@ -161,8 +162,8 @@ export class AgentApp {
     return app;
   }
 
-  get extensionFactories(): InlineExtension[] {
-    return this.options.extensionFactories ?? [];
+  extensionFactoriesFor(workspaceId: string): InlineExtension[] {
+    return this.options.extensionFactories?.({ workspaceId }) ?? [];
   }
 
   additionalSkillPaths(): string[] {

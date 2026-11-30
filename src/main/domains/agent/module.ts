@@ -227,7 +227,9 @@ export class AgentModule implements DomainModule {
     this.app = await AgentApp.create({
       storage: this.storage,
       vault: this.vault,
-      extensionFactories: [createAgentToolsExtension(this.tools, this.browser)],
+      extensionFactories: ({ workspaceId }) => [
+        createAgentToolsExtension(this.tools, this.browser, workspaceId),
+      ],
       additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
       skillOwner: (source) => this.plugins?.skillOwner(source) ?? null,
       ...(this.openUrl ? { openUrl: this.openUrl } : {}),
