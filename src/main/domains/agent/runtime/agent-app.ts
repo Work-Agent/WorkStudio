@@ -297,6 +297,8 @@ export class AgentApp {
    * 全程主进程完成，页面只负责完成登录并跳回。
    */
   async loginViaPage(providerId: string): Promise<void> {
+    // 账号入口是宿主界面上固定的一项，配置被删掉也要能登回来：缺了先补预置配置。
+    await this.ensureDefaultProvider(providerId);
     const config = this.modelStore.readView();
     const provider = this.getProviderCatalog(
       Object.keys(config.providers),
@@ -450,5 +452,14 @@ export class AgentApp {
   private async refreshModels(): Promise<void> {
     await this.modelRuntime.refresh({ allowNetwork: false }).catch(() => null);
     this.onChanged?.();
+  }
+
+  /** 预置供应商的配置被删掉时按内置声明补回（登录入口不依赖用户手写配置）。 */
+  private async ensureDefaultProvider(providerId: string): Promise<void> {
+    const defaults = DEFAULT_PROVIDERS[providerId];
+    if (!defaults) return;
+    if (this.modelStore.readView().providers[providerId]) return;
+    await this.modelStore.saveProvider(providerId, defaults);
+    await this.refreshModels();
   }
 }

@@ -2,8 +2,20 @@
 import { createRoot } from 'react-dom/client';
 import { FolderOpen, KeyRound, Settings, Sparkles } from 'lucide-react';
 import { command } from '../../shared/api/bridge.ts';
+import { notifyError } from '../../shared/domains/notices.ts';
+import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import { useWorkspaces } from '../../shared/domains/workspaces.ts';
 import '../../shared/styles/index.css';
+
+/** 入口按钮失败要说出来：静默失败等于按钮坏了。 */
+function run(task: () => Promise<unknown>): void {
+  void task().catch((error: unknown) =>
+    notifyError(
+      error instanceof Error ? error.message : String(error),
+      'welcome',
+    ),
+  );
+}
 
 function Welcome() {
   const { list, current, open } = useWorkspaces();
@@ -38,7 +50,7 @@ function Welcome() {
           <button
             type="button"
             data-testid="welcome-open-workspace"
-            onClick={() => void pickWorkspace()}
+            onClick={() => run(pickWorkspace)}
             className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
           >
             <FolderOpen className="mb-3 h-5 w-5 text-[#4F6BED]" />
@@ -51,9 +63,11 @@ function Welcome() {
             type="button"
             data-testid="welcome-login-simbalink"
             onClick={() =>
-              void command('agent', 'providers', 'openLogin', {
-                providerId: 'simbalink',
-              })
+              run(() =>
+                command('agent', 'providers', 'openLogin', {
+                  providerId: 'simbalink',
+                }),
+              )
             }
             className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
           >
@@ -67,9 +81,11 @@ function Welcome() {
             type="button"
             data-testid="welcome-open-settings"
             onClick={() =>
-              void command('settings', 'pages', 'open', {
-                pageId: 'appearance',
-              })
+              run(() =>
+                command('settings', 'pages', 'open', {
+                  pageId: 'appearance',
+                }),
+              )
             }
             className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
           >
@@ -116,4 +132,9 @@ function Welcome() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Welcome />);
+createRoot(document.getElementById('root')!).render(
+  <>
+    <Welcome />
+    <ToastHost />
+  </>,
+);

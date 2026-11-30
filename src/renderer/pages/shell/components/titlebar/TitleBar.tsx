@@ -123,8 +123,18 @@ export function TitleBar() {
               : '登录 Simbalink'
           }
           onClick={() => {
-            // 已登录：暂时不响应；未登录：直接打开供应商登录页。
-            if (signedIn) return;
+            // 已登录：进模型连接页看状态 / 退出；未登录：直接打开供应商登录页。
+            if (signedIn) {
+              void command('settings', 'pages', 'open', {
+                pageId: 'models',
+              }).catch((error: unknown) =>
+                notifyError(
+                  error instanceof Error ? error.message : String(error),
+                  'account',
+                ),
+              );
+              return;
+            }
             void command('agent', 'providers', 'openLogin', {
               providerId: ACCOUNT_PROVIDER,
             }).catch((error: unknown) =>
