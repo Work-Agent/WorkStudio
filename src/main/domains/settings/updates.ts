@@ -13,7 +13,8 @@
  */
 
 import { app, session, shell } from 'electron';
-import { createWriteStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { autoUpdater } from 'electron-updater';
@@ -51,6 +52,8 @@ export interface UpdateAsset {
   /** 资产来源（HTTP 管线为 API 端点 / COS 直链；静默链路为 feed 内文件名）。 */
   url: string;
   size: number;
+  /** COS 清单提供的 sha256；GitHub 资产没有该字段，下载后跳过校验。 */
+  sha256?: string;
 }
 
 export interface UpdateStatus {
@@ -163,6 +166,17 @@ function pickMacAsset(info: UpdateInfo | null | undefined): UpdateAsset | null {
     url,
     size: typeof chosen.size === 'number' ? chosen.size : 0,
   };
+}
+
+/** 流式计算安装包 sha256，用于校验镜像下载是否完整。 */
+function sha256OfFile(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(file)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject);
+  });
 }
 
 export class UpdatesService {
@@ -427,6 +441,13 @@ export class UpdatesService {
       await new Promise<void>((resolve, reject) =>
         file.end((error: Error | null) => (error ? reject(error) : resolve())),
       );
+      // COS 清单带 sha256，落盘前校验，避免半截或损坏的安装包被当成更新。
+      if (asset.sha256) {
+        const digest = await sha256OfFile(part);
+        if (digest !== asset.sha256) {
+          throw new Error('安装包校验失败（sha256 不匹配），请重新下载');
+        }
+      }
       await rename(part, target);
       // AppImage 需要可执行位才能运行（下载落盘默认 0644）
       if (process.platform === 'linux') await chmod(target, 0o755);
@@ -443,6 +464,8 @@ export class UpdatesService {
       });
       return this.current();
     } catch (error) {
+      // 失败或取消都清掉半成品，避免坏文件留在 updates 目录。
+      await rm(part, { force: true });
       if (this.controller?.signal.aborted) {
         this.patch({ phase: 'idle', message: '下载已取消' });
         return this.current();
@@ -517,7 +540,10 @@ export class UpdatesService {
     const manifest = (await response.json()) as {
       version?: unknown;
       tag?: unknown;
-      assets?: Record<string, { name?: unknown; size?: unknown }>;
+      assets?: Record<
+        string,
+        { name?: unknown; size?: unknown; sha256?: unknown }
+      >;
     };
     const version =
       typeof manifest.version === 'string' && manifest.version.trim()
@@ -541,6 +567,10 @@ export class UpdatesService {
         name,
         url: `${COS_BASE_URL}/${encodeURIComponent(dir)}/${encodeURIComponent(name)}`,
         size: typeof entry?.size === 'number' ? entry.size : 0,
+        sha256:
+          typeof entry?.sha256 === 'string' && entry.sha256.trim()
+            ? entry.sha256.trim()
+            : undefined,
       },
     };
   }

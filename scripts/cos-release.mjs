@@ -201,9 +201,24 @@ async function upload(cos, options) {
   }
 }
 
+/** 版本比较：a 高于 b 返回正数；无法解析时视为可覆盖。 */
+function compareVersion(a, b) {
+  const parse = (text) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(text).trim());
+    return match
+      ? [Number(match[1]), Number(match[2]), Number(match[3])]
+      : null;
+  };
+  const left = parse(a);
+  const right = parse(b);
+  if (!left || !right) return 1;
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+
 async function manifest(cos, options) {
   const { tag } = options;
   if (!tag) usage();
+  const version = tag.replace(/^v/, '');
   const assets = {};
   for (const platform of PLATFORMS) {
     const body = await get(cos, `${PREFIX}/${tag}/assets-${platform}.json`);
@@ -214,8 +229,26 @@ async function manifest(cos, options) {
     const fragment = JSON.parse(body.toString());
     Object.assign(assets, fragment.assets ?? {});
   }
+  // 补发旧 tag 时不能把最新清单指回旧版本，否则镜像用户收不到新版本。
+  const existing = await get(cos, `${PREFIX}/latest.json`);
+  if (existing) {
+    try {
+      const current = JSON.parse(existing.toString());
+      if (
+        typeof current.version === 'string' &&
+        compareVersion(version, current.version) < 0
+      ) {
+        console.log(
+          `最新清单已是 ${current.version}，跳过写入 ${PREFIX}/latest.json`,
+        );
+        return;
+      }
+    } catch {
+      // 旧清单损坏时直接覆盖。
+    }
+  }
   const value = {
-    version: tag.replace(/^v/, ''),
+    version,
     tag,
     publishedAt: new Date().toISOString(),
     assets,
