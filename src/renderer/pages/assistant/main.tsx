@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import type { ResizeDirection, ThinkingLevel } from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
+import { notifyError } from '../../shared/domains/notices.ts';
+import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import '../../shared/styles/index.css';
 import { bridge } from './bridge.ts';
 import { matchCommands, runBuiltinCommand, useCommands } from './commands.ts';
@@ -979,10 +981,16 @@ function Assistant() {
                         }`}
                         onClick={() => {
                           setMenu(null);
-                          void bridge?.cmd('agent.setModel', {
-                            provider: m.provider,
-                            modelId: m.modelId,
-                          });
+                          // 切换是主进程写盘，失败必须回给用户（如模型已被供应商下线）。
+                          void bridge
+                            ?.cmd('agent.setModel', {
+                              provider: m.provider,
+                              modelId: m.modelId,
+                            })
+                            .then((response) => {
+                              if (response.ok) return;
+                              notifyError(response.error.message, 'model');
+                            });
                         }}
                       >
                         {m.label}
@@ -1026,7 +1034,12 @@ function Assistant() {
 
 /** 浮动面板八向缩放把手：四边 8px 带 + 四角 16px（右下角常显抓手，便于发现）。 */
 function Root() {
-  return <Assistant />;
+  return (
+    <>
+      <Assistant />
+      <ToastHost />
+    </>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(<Root />);

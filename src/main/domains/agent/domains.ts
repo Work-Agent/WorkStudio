@@ -435,11 +435,11 @@ export function defineSessionsResources(
       summary: '切换该会话模型',
       args: {
         provider: { type: 'string', required: true },
-        model: { type: 'string', required: true },
+        modelId: { type: 'string', required: true },
       },
       run: (input) => {
         const agent = guard();
-        void agent.setModel(String(input.provider), String(input.model));
+        void agent.setModel(String(input.provider), String(input.modelId));
         publish(workspaceId, key);
         return entrySnapshot(state, key);
       },
@@ -601,12 +601,12 @@ export function defineSessionsResources(
       summary: '切换当前会话模型',
       args: {
         provider: { type: 'string', required: true },
-        model: { type: 'string', required: true },
+        modelId: { type: 'string', required: true },
       },
       run: async (input) => {
         await agentFor(currentKey()).setModel(
           String(input.provider),
-          String(input.model),
+          String(input.modelId),
         );
         publish(workspaceId, state.current ?? undefined);
         return aggregateSnapshot(workspaceId);
