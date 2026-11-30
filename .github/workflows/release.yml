@@ -416,13 +416,28 @@ jobs:
             echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过 COS 镜像上传。"
             exit 0
           fi
-          # 三平台并行上传，避免串行叠加时长；任一失败即整体失败。
+          # 三平台并行上传；单个平台失败后换新进程重试。新进程会读取 SDK
+          # 持久化的 UploadId 缓存，列出已上传分片、只补剩余的（断点续传）；
+          # 同一进程内重试反而会从头开始。
+          upload_platform() {
+            local platform="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if node scripts/cos-release.mjs upload --tag "$TAG" --platform "$platform" --files "$@"; then
+                return 0
+              fi
+              echo "::warning::${platform} 第 ${attempt} 次上传失败，10 秒后重试（复用已上传分片）"
+              sleep 10
+            done
+            return 1
+          }
           pids=()
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform mac --files dist/*.dmg &
+          upload_platform mac dist/*.dmg &
           pids+=($!)
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform win --files dist/*.exe &
+          upload_platform win dist/*.exe &
           pids+=($!)
-          node scripts/cos-release.mjs upload --tag "$TAG" --platform linux --files dist/*.AppImage &
+          upload_platform linux dist/*.AppImage &
           pids+=($!)
           status=0
           for pid in "${pids[@]}"; do

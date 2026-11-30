@@ -61,13 +61,28 @@ function parseArgs(argv) {
   return { command, options };
 }
 
+/**
+ * 单请求超时（毫秒）。
+ *
+ * 一个 8MB 分片在正常跨境速度下约 40 秒完成；120 秒足以覆盖慢速但存活的连接，
+ * 又能让断掉的链路在两分钟内失败并转入重试。超时给到 300 秒时，一条死连接会
+ * 把单个分片卡上五分钟，表现为进度停在 90% 附近长时间不动。
+ */
+const REQUEST_TIMEOUT = 120 * 1000;
+/** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境链路抖动频繁，给足余量。 */
+const CHUNK_RETRY_TIMES = 5;
+
 function client() {
   if (!secretId || !secretKey) {
     console.error('缺少 COS_SECRET_ID / COS_SECRET_KEY');
     process.exit(1);
   }
-  // 跨境单请求可能长时间无响应；给显式超时，失败交给 SDK 的分片重试兜底。
-  return new COS({ SecretId: secretId, SecretKey: secretKey, Timeout: 300000 });
+  return new COS({
+    SecretId: secretId,
+    SecretKey: secretKey,
+    Timeout: REQUEST_TIMEOUT,
+    ChunkRetryTimes: CHUNK_RETRY_TIMES,
+  });
 }
 
 function put(cos, key, body, contentType, cacheControl) {
@@ -102,7 +117,13 @@ function get(cos, key) {
   });
 }
 
-/** 大文件走分片并发上传，SDK 自带单分片失败重试。 */
+/**
+ * 大文件走分片并发上传，单分片失败由 SDK 按 ChunkRetryTimes 重试。
+ *
+ * 整个文件失败后的重试放在调用方：每次重试都是新进程，SDK 从本地缓存读取
+ * UploadId、列出已上传分片、只补剩余的，等同于断点续传；同一进程内重试则
+ * 因 UploadId 仍被标记为占用而会从头开始。
+ */
 function putFile(cos, key, filePath) {
   let lastLog = 0;
   return new Promise((resolve, reject) => {
