@@ -4,7 +4,10 @@ import { FolderOpen, KeyRound, Settings, Sparkles } from 'lucide-react';
 import { command } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
-import { useWorkspaces } from '../../shared/domains/workspaces.ts';
+import {
+  useWindowWorkspaceId,
+  useWorkspaces,
+} from '../../shared/domains/workspaces.ts';
 import '../../shared/styles/index.css';
 
 /** 入口按钮失败要说出来：静默失败等于按钮坏了。 */
@@ -18,7 +21,12 @@ function run(task: () => Promise<unknown>): void {
 }
 
 function Welcome() {
-  const { list, current, open } = useWorkspaces();
+  const { list, current: registryCurrent, open } = useWorkspaces();
+  // 本窗口名下的工作区：最近激活的那个可能属于另一个窗口。
+  const windowWorkspaceId = useWindowWorkspaceId();
+  const current =
+    list.find((workspace) => workspace.id === windowWorkspaceId) ??
+    registryCurrent;
   const pickWorkspace = async (): Promise<void> => {
     const path = await command<string | null>(
       'shell',

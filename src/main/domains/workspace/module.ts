@@ -159,20 +159,23 @@ export class WorkspaceModule implements DomainModule {
     }
   }
 
-  /** 注册表变化：补齐 / 回收每个工作区的资源森林与搜索资源。 */
+  /** 注册表变化：补齐 / 回收每个工作区的资源森林、搜索资源与窗口。 */
   private async syncWorkspaceResources(): Promise<void> {
     const registry = this.registry;
     if (!registry) return;
     const workspaces = this.scope.snapshot().workspaces;
     const known = new Set(workspaces.map((meta) => meta.id));
+    const removed = new Set<string>();
     for (const workspaceId of Array.from(this.resourceWorkspaces)) {
       if (known.has(workspaceId)) continue;
+      removed.add(workspaceId);
       this.resourceWorkspaces.delete(workspaceId);
       this.resources.forget(workspaceId);
       this.scope.releaseRefs(workspaceId);
       registry.define('workspace').remove(resourcesResourceName(workspaceId));
       registry.define('workspace').remove(searchResourceName(workspaceId));
     }
+    await this.closeRemovedWindows(removed);
     await Promise.all(
       workspaces.map(async (meta) => {
         this.resourceWorkspaces.add(meta.id);
@@ -181,6 +184,29 @@ export class WorkspaceModule implements DomainModule {
         await this.refreshResources(meta.id, meta.path);
       }),
     );
+  }
+
+  /** 工作区被移除 / 关闭后，它名下的窗口跟着关：窗口与工作区 1:1，留着也没有可显示的东西。 */
+  private async closeRemovedWindows(removed: Set<string>): Promise<void> {
+    const registry = this.registry;
+    if (!registry || removed.size === 0) return;
+    const state = registry.snapshot({
+      domain: 'shell',
+      resource: 'windows',
+    }) as { windows?: Array<{ id: string; workspaceId: string }> } | null;
+    for (const record of state?.windows ?? []) {
+      if (!removed.has(record.workspaceId)) continue;
+      await registry.dispatchCommand(
+        { domain: 'shell', resource: 'windows' },
+        'close',
+        { id: record.id },
+        {
+          origin: { type: 'service', id: 'workspace' },
+          changed: (ref, type) => registry.changed(ref, type),
+          log: this.log,
+        },
+      );
+    }
   }
 
   private ensureSearch(workspaceId: string): void {

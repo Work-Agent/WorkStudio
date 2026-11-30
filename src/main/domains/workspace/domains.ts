@@ -105,11 +105,7 @@ export class WorkspaceScope {
   }
 
   close(id: string): void {
-    if (this.current?.id === id) {
-      this.release();
-    } else {
-      this.publish();
-    }
+    this.dropCurrent(id);
     this.repo.writeCurrent(this.current?.id ?? null);
   }
 
@@ -125,8 +121,24 @@ export class WorkspaceScope {
   remove(id: string): void {
     this.repo.remove(id);
     this.known.delete(id);
-    if (this.current?.id === id) this.release();
-    else this.publish();
+    this.dropCurrent(id);
+  }
+
+  /**
+   * 当前工作区被关掉 / 移除后：把「当前」交给剩下的第一个工作区。
+   * 留空会让无窗口的页面（设置、欢迎）没有寻址目标，传输根也停在已删的目录上。
+   */
+  private dropCurrent(id: string): void {
+    if (this.current?.id !== id) {
+      this.publish();
+      return;
+    }
+    const next = [...this.known.values()][0];
+    if (next) {
+      this.activate(next);
+      return;
+    }
+    this.release();
   }
 
   /** `workspace/<wsId>/<ref>`：打开的资源才建立订阅地址。 */

@@ -784,6 +784,8 @@ export class ShellHost {
   }
 
   private activateWindow(id: string): void {
+    // 已销毁窗口的迟到 focus / 打开事件不能把活着的窗口全清成 inactive。
+    if (!this.windows.has(id)) return;
     for (const [key, entry] of this.windows) {
       entry.record.active = key === id;
     }
@@ -798,9 +800,20 @@ export class ShellHost {
     this.byWorkspace.delete(entry.record.workspaceId);
     this.layouts.delete(id);
     for (const [key, view] of this.views) {
-      if (view.windowId === id) this.views.delete(key);
+      if (view.windowId !== id) continue;
+      this.views.delete(key);
+      // 窗口没了，WebContentsView 的 webContents 不会自己结束：不显式关掉就留下
+      // 还在跑、还在订阅资源的僵尸渲染进程。
+      this.options.origins.remove(view.senderId);
+      if (!view.view.webContents.isDestroyed()) view.view.webContents.close();
     }
     for (const listener of this.windowClosedListeners) listener(id);
+    // 关掉的是活动窗口时把活动标记交给剩下的窗口：否则壳层记录里全是
+    // active=false，跨域开视图（设置页、插件页）会一直报「没有活动窗口」。
+    const rest = [...this.windows.values()];
+    if (rest.length > 0 && !rest.some((item) => item.record.active)) {
+      this.activateWindow(rest[0]!.record.id);
+    }
   }
 
   private registerShellOrigin(senderId: string, workspaceId: string): void {

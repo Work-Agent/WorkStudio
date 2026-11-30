@@ -88,7 +88,10 @@ export default defineCase({
           ].map((node) => node.getAttribute('data-group') ?? ''),
           items: [
             ...tree.querySelectorAll('[data-testid="sidebar-tree-item"]'),
-          ].map((node) => node.getAttribute('title') ?? ''),
+            // 条目的 title 属性带副标题（站点是 URL），对比只取第一行。
+          ].map(
+            (node) => (node.getAttribute('title') ?? '').split('\n')[0] ?? '',
+          ),
           text: tree.textContent?.slice(0, 160) ?? '',
         };
       })) as TreeView | null;

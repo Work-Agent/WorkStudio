@@ -177,6 +177,14 @@ export class ShellModule implements DomainModule {
             active: key === id,
           });
         }
+        // 始终留一个活动窗口：没有它，开设置页 / 插件页这类跳窗口的命令无所适从。
+        if (
+          ![...this.windows.records.values()].some((record) => record.active)
+        ) {
+          const first = this.windows.records.values().next().value;
+          if (first)
+            this.windows.records.set(first.id, { ...first, active: true });
+        }
         this.registry?.define('shell').resource('windows').publish();
       }),
       host.onViewClosed((windowId, viewId) => {

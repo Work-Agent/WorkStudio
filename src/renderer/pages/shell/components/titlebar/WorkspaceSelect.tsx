@@ -10,13 +10,21 @@ import { ChevronDown, FolderOpen } from 'lucide-react';
 import type { PopupMenuItem } from '../../../../../shared/types.ts';
 import { command } from '../../../../shared/api/bridge.ts';
 import { electronAPI, popupMenu } from '../../../../shared/api/runtime.ts';
-import { useWorkspaces } from '../../../../shared/domains/workspaces.ts';
+import {
+  useWorkspaces,
+  useWindowWorkspaceId,
+} from '../../../../shared/domains/workspaces.ts';
 
 /** popup 菜单 source 标识（路由回本组件处理器）。 */
 const MENU_SOURCE = 'workspace';
 
 export function WorkspaceSelect() {
-  const { list, current, open } = useWorkspaces();
+  const { list, current: registryCurrent, open } = useWorkspaces();
+  // 标题栏显示本窗口绑定的工作区：选一个工作区是切到（或新建）它的窗口，
+  // 不是把当前窗口改绑——用 registry.current 会让所有窗口都显示最近激活的那个。
+  const windowWorkspaceId = useWindowWorkspaceId();
+  const current =
+    list.find((ws) => ws.id === windowWorkspaceId) ?? registryCurrent;
   const workspacePath = current?.path ?? '';
   const workspaceName = workspacePath
     ? (workspacePath.split(/[\\/]/).filter(Boolean).pop() ?? workspacePath)
