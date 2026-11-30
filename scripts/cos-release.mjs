@@ -30,9 +30,12 @@ const ARCHES = { arm64: 'arm64', x64: 'x64', x86_64: 'x64', ia32: 'ia32' };
  * 分片大小与并发数。
  *
  * 跨境链路按单条 TCP 连接限速（实测约 0.2MB/s），单流 putObject 传一个大包
- * 要半小时以上；拆成 8MB 分片、8 路并发后，吞吐由并发数决定而不是单连接上限。
+ * 要半小时以上；拆成 4MB 分片、8 路并发后，吞吐由并发数决定而不是单连接上限。
+ *
+ * 分片不能开太大：链路抖动时限速会跌到 0.05MB/s 量级，分片越大单次传输越容易
+ * 超过请求超时，导致反复重传却永远传不完。
  */
-const SLICE_SIZE = 8 * 1024 * 1024;
+const SLICE_SIZE = 4 * 1024 * 1024;
 const UPLOAD_CONCURRENCY = Number(process.env.COS_UPLOAD_CONCURRENCY ?? 8);
 
 const secretId = process.env.COS_SECRET_ID;
@@ -64,13 +67,20 @@ function parseArgs(argv) {
 /**
  * 单请求超时（毫秒）。
  *
- * 一个 8MB 分片在正常跨境速度下约 40 秒完成；120 秒足以覆盖慢速但存活的连接，
- * 又能让断掉的链路在两分钟内失败并转入重试。超时给到 300 秒时，一条死连接会
- * 把单个分片卡上五分钟，表现为进度停在 90% 附近长时间不动。
+ * 必须给链路留足余量：限速跌到 0.05MB/s 时，4MB 分片要 80 秒，8MB 要 160 秒。
+ * 超时设得过短会让分片刚传完大半就被掐断、重试仍然超时，形成「进度停在 90%
+ * 不动」的死循环；300 秒是实测能稳定跑完的取值。
  */
-const REQUEST_TIMEOUT = 120 * 1000;
-/** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境链路抖动频繁，给足余量。 */
-const CHUNK_RETRY_TIMES = 5;
+const REQUEST_TIMEOUT = 300 * 1000;
+/** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境抖动时由它扛住单次断连。 */
+const CHUNK_RETRY_TIMES = 3;
+/**
+ * 无进展多久后放弃当前进程（毫秒）。
+ *
+ * 单个分片在 300 秒超时内必定有结果，所以十分钟毫无进度只能说明链路已经废了；
+ * 主动退出交给上层换新进程续传，比一直干等到 job 超时更可控。
+ */
+const STALL_TIMEOUT = 10 * 60 * 1000;
 
 function client() {
   if (!secretId || !secretKey) {
@@ -126,7 +136,19 @@ function get(cos, key) {
  */
 function putFile(cos, key, filePath) {
   let lastLog = 0;
+  let lastPercent = -1;
+  let lastAdvance = Date.now();
   return new Promise((resolve, reject) => {
+    // 看门狗：跨境链路半死不活时 SDK 可能长时间原地重传而不报错，
+    // 表现为进度停在 90% 以上几十分钟。这里直接退出进程，
+    // 由上层的平台级重试换新进程续传，避免整个 job 被拖到超时。
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastAdvance < STALL_TIMEOUT) return;
+      console.error(
+        `  ${key} 超过 ${STALL_TIMEOUT / 60000} 分钟无进展，退出等待重试`,
+      );
+      process.exit(2);
+    }, 30000);
     cos.uploadFile(
       {
         Bucket: BUCKET,
@@ -138,6 +160,10 @@ function putFile(cos, key, filePath) {
         SliceSize: SLICE_SIZE,
         AsyncLimit: UPLOAD_CONCURRENCY,
         onProgress({ percent, speed }) {
+          if (percent > lastPercent) {
+            lastPercent = percent;
+            lastAdvance = Date.now();
+          }
           const now = Date.now();
           if (now - lastLog < 10000) return;
           lastLog = now;
@@ -146,7 +172,10 @@ function putFile(cos, key, filePath) {
           );
         },
       },
-      (error, data) => (error ? reject(error) : resolve(data)),
+      (error, data) => {
+        clearInterval(watchdog);
+        return error ? reject(error) : resolve(data);
+      },
     );
   });
 }
