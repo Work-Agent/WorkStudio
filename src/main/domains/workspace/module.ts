@@ -5,7 +5,7 @@
  * 域只声明资源与命令，切换 / 释放由模块生命周期驱动。
  */
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DomainModule } from '../../registry/module.ts';
@@ -38,6 +38,9 @@ export class WorkspaceModule implements DomainModule {
   private offResources: (() => void) | null = null;
   private offResourceDefs: (() => void) | null = null;
   private resourceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 工作区目录的 fs 监听：文件系统变化没有任何 IPC 来源，只能靠它。 */
+  private readonly watchers = new Map<string, FSWatcher>();
+  private fsTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingResources = new Set<string>();
   private readonly log = createLog('workspace');
 
@@ -113,6 +116,10 @@ export class WorkspaceModule implements DomainModule {
     this.offResourceDefs = null;
     if (this.resourceTimer) clearTimeout(this.resourceTimer);
     this.resourceTimer = null;
+    if (this.fsTimer) clearTimeout(this.fsTimer);
+    this.fsTimer = null;
+    for (const id of Array.from(this.watchers.keys()))
+      this.unwatchWorkspace(id);
     this.pendingResources.clear();
     this.scope.dispose();
     for (const workspaceId of this.resourceWorkspaces)
@@ -170,6 +177,7 @@ export class WorkspaceModule implements DomainModule {
       if (known.has(workspaceId)) continue;
       removed.add(workspaceId);
       this.resourceWorkspaces.delete(workspaceId);
+      this.unwatchWorkspace(workspaceId);
       this.resources.forget(workspaceId);
       this.scope.releaseRefs(workspaceId);
       registry.define('workspace').remove(resourcesResourceName(workspaceId));
@@ -181,6 +189,7 @@ export class WorkspaceModule implements DomainModule {
         this.resourceWorkspaces.add(meta.id);
         this.ensureResources(meta.id);
         this.ensureSearch(meta.id);
+        this.watchWorkspace(meta.id, meta.path);
         await this.refreshResources(meta.id, meta.path);
       }),
     );
@@ -246,6 +255,44 @@ export class WorkspaceModule implements DomainModule {
     );
   }
 
+  /**
+   * 监听工作区目录：新建 / 删除 / 改名都会改变「本地文档」树，而这类变化
+   * 不经过命令通道，没有 changed 事件可挂。合并成一次重算，忽略构建产物噪声。
+   */
+  private watchWorkspace(workspaceId: string, path: string): void {
+    if (!path || this.watchers.has(workspaceId)) return;
+    try {
+      const watcher = watch(
+        path,
+        { recursive: true, persistent: false },
+        (_event, filename) => {
+          if (filename && isIgnoredPath(String(filename))) return;
+          if (this.fsTimer) return;
+          this.fsTimer = setTimeout(() => {
+            this.fsTimer = null;
+            this.scheduleResourceRefresh(['docs']);
+          }, 150);
+        },
+      );
+      watcher.on('error', () => this.unwatchWorkspace(workspaceId));
+      this.watchers.set(workspaceId, watcher);
+    } catch (error) {
+      // 平台不支持递归监听就退回到手动刷新，不影响其它能力。
+      this.log.warn(`工作区监听失败：${path} ${String(error)}`);
+    }
+  }
+
+  private unwatchWorkspace(workspaceId: string): void {
+    const watcher = this.watchers.get(workspaceId);
+    if (!watcher) return;
+    this.watchers.delete(workspaceId);
+    try {
+      watcher.close();
+    } catch {
+      /* 已关闭 */
+    }
+  }
+
   private async refreshResources(
     workspaceId: string,
     path: string,
@@ -288,4 +335,17 @@ export class WorkspaceModule implements DomainModule {
       }),
     );
   }
+}
+
+/** 构建产物与版本库目录的变化不值得重算资源树。 */
+function isIgnoredPath(relative: string): boolean {
+  return relative
+    .split(/[\\/]/)
+    .some(
+      (part) =>
+        part === 'node_modules' ||
+        part === '.git' ||
+        part === '.DS_Store' ||
+        part === '.cache',
+    );
 }
