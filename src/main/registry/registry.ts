@@ -281,7 +281,7 @@ export class DomainRegistry {
       };
     }
 
-    const denial = commandDenialOf(ctx.origin, entry);
+    const denial = commandDenialOf(ctx.origin, entry, input);
     if (denial) return failure('denied', denial);
 
     const coerced = coerceCommandInput(entry.decl, input);

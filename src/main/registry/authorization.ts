@@ -6,8 +6,9 @@
  * 助手只能看到明确暴露的命令；插件命令默认对助手关闭。
  */
 
+import { parsePluginUrl } from '../../shared/pages.ts';
 import type { Origin } from '../contract.ts';
-import type { CommandEntry } from './command.ts';
+import type { CommandEntry, CommandInput } from './command.ts';
 
 const NATIVE_ALLOW = new Set(['saveFile', 'openExternal']);
 function pluginIdOf(origin: Origin): string | null {
@@ -17,6 +18,7 @@ function pluginIdOf(origin: Origin): string | null {
 export function commandDenialOf(
   origin: Origin,
   entry: CommandEntry,
+  input?: CommandInput,
 ): string | null {
   if (origin.type === 'tool') {
     // 插件引擎命令随技能开启：选中技能 = 授权它的域给助手。
@@ -50,6 +52,16 @@ export function commandDenialOf(
     entry.address.resource === `${origin.workspaceId}/resources`
   ) {
     return null;
+  }
+  // 插件可以在本窗口开自己的页面（编辑器的新窗口预览走这条）：目标地址仍限在同一插件域。
+  if (
+    origin.workspaceId &&
+    entry.address.domain === 'shell' &&
+    entry.action === 'open' &&
+    entry.address.resource === `${origin.workspaceId}/views`
+  ) {
+    const target = typeof input?.['url'] === 'string' ? input['url'] : '';
+    if (parsePluginUrl(target)?.id === pluginId) return null;
   }
   return `插件视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`;
 }

@@ -18,7 +18,15 @@ export function hardenWebContents(
   options: HardenOptions = {},
 ): void {
   const allow = options.allowNavigation ?? defaultNavigation;
-  const guard = (event: { preventDefault(): void }, url: string): void => {
+  // 导航策略只管主文档：子框架（如编辑器预览的 loopback 页面）的导航与重定向
+  // 不该被这层拦掉——拦了会在 302 处中止请求，页面永远停在「加载中」。
+  const guard = (
+    event: { preventDefault(): void },
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ): void => {
+    if (isMainFrame === false) return;
     if (!allow(url)) event.preventDefault();
   };
   wc.on('will-navigate', guard);
