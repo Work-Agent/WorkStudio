@@ -19,8 +19,8 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 
-const BUCKET = 'ai-1301618848';
-const REGION = 'ap-nanjing';
+const BUCKET = 'proxy-1301618848';
+const REGION = 'ap-hongkong';
 const PREFIX = 'data';
 
 /** 构建平台目录名 → 清单键前缀（与客户端 process.platform 对齐）。 */

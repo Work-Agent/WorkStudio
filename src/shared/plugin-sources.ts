@@ -6,7 +6,7 @@
 
 /** 国内镜像根：与安装包更新共用同一个 COS 存储桶。 */
 export const DOMESTIC_BASE_URL =
-  'https://ai-1301618848.cos.ap-nanjing.myqcloud.com/data/';
+  'https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/';
 
 export const PLUGIN_CATALOG_SOURCES = {
   github:
