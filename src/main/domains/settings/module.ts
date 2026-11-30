@@ -141,7 +141,7 @@ export class SettingsModule implements DomainModule {
     this.settings.pages.clear();
     this.preferences.locale = null;
     this.preferences.proxy = null;
-    this.preferences.updateSource = 'github';
+    this.preferences.updateSource = 'cos';
     this.updates.status = 'idle';
     this.updates.version = null;
     this.updates.progress = 0;

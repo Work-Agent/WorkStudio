@@ -74,7 +74,7 @@ export function createPreferencesState(): PreferencesState {
   return {
     locale: null,
     proxy: null,
-    updateSource: 'github',
+    updateSource: 'cos',
   };
 }
 
@@ -242,7 +242,7 @@ export function defineUpdatesResource(
       : {
           phase: state.status,
           silent: false,
-          source: 'github',
+          source: 'cos',
           current: '',
           latest: state.version,
           asset: null,

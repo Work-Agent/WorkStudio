@@ -14,7 +14,20 @@
 
 [![Download](https://img.shields.io/badge/Download-Releases-2ea44f?style=for-the-badge)](https://github.com/Work-Agent/WorkStudio/releases/latest)
 
-The button opens the Releases page; pick the asset for your platform from the latest release: `WorkStudio-mac-arm64.dmg` (Apple Silicon) or `WorkStudio-mac-x64.dmg` (Intel) for macOS, `WorkStudio-win-x64.exe` for Windows, `WorkStudio-linux-x64.AppImage` for Linux.
+The button opens the Releases page; pick the asset for your platform from the latest release: `WorkStudio-mac-arm64.dmg` (Apple Silicon) or `WorkStudio-mac-x64.dmg` (Intel) for macOS, `WorkStudio-win-x64.exe` for Windows, `WorkStudio-linux-x86_64.AppImage` for Linux.
+
+Users in mainland China can download from the Tencent Cloud COS mirror instead; the URLs are permanent and track each release:
+
+| Platform              | Installer                          | Download                                                                                                       |
+| --------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| macOS (Apple silicon) | `WorkStudio-mac-arm64.dmg`         | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
+| macOS (Intel)         | `WorkStudio-mac-x64.dmg`           | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
+| Windows (x64)         | `WorkStudio-win-x64.exe`           | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
+| Linux (AppImage)      | `WorkStudio-linux-x86_64.AppImage` | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
+| Linux (deb)           | `WorkStudio-linux-amd64.deb`       | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
+| Linux (rpm)           | `WorkStudio-linux-x86_64.rpm`      | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
+
+After installing, check for new versions under Settings → About & Updates; the update source defaults to the COS mirror and can be switched to GitHub Releases.
 
 ## 1. Where we are
 
@@ -578,7 +591,7 @@ After packaging, CI verifies the signing identity (Developer ID Application) and
 
 The mainland-China mirror is optional: configure `COS_SECRET_ID` / `COS_SECRET_KEY` (Tencent Cloud COS credentials). Without them the mirror upload is skipped and only the GitHub Release is published.
 
-In-app updates check for and install versions from the settings page, with the source switchable between GitHub Releases and the Tencent Cloud COS mirror: GitHub overseas, COS in mainland China. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
+In-app updates check for and install versions from the settings page; the source defaults to the Tencent Cloud COS mirror and can be switched to GitHub Releases — COS in mainland China, GitHub overseas. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable, with permanent download URLs under `data/latest/`. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
 
 ### 7.5 Stack
 

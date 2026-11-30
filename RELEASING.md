@@ -32,7 +32,7 @@
 
 ## 腾讯云 COS 镜像
 
-客户端可在设置页切换更新源（海外 GitHub / 中国大陆 COS）。
+客户端默认使用 COS 镜像，可在设置页切到 GitHub（海外网络）。
 
 镜像默认关闭。上传耗时取决于 runner 到桶的链路：脚本用 4MB 分片、4 路并发，三平台按顺序上传、单平台内再逐个文件上传，同一时刻只有 4 条分片流。单请求超时 600 秒、单分片重试 4 次；某个平台整体失败时换新进程重试 3 次，SDK 复用本地 UploadId 缓存只补未完成分片。需要时三选一：
 
@@ -44,25 +44,26 @@
 - 对象以公有读写入，客户端无需签名即可下载；
 - 布局：
 
-| 对象                                | 内容                                                          |
-| ----------------------------------- | ------------------------------------------------------------- |
-| `data/latest.json`                  | 最新版本清单：`version` / `tag` / `assets[<platform>-<arch>]` |
-| `data/<tag>/<安装包>`               | 该版本安装包（mac zip、win exe、linux AppImage）              |
-| `data/<tag>/latest*.yml`            | electron-updater feed，客户端据此下载并静默替换               |
-| `data/<tag>/assets-<platform>.json` | 各平台构建 job 写入的片段，供清单汇总                         |
+| 对象                                | 内容                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| `data/latest.json`                  | 最新版本清单：`version` / `tag` / `assets[<platform>-<arch>]` / `downloads` |
+| `data/<tag>/<安装包>`               | 该版本安装包（mac zip + dmg、win exe、linux AppImage + deb + rpm）          |
+| `data/<tag>/latest*.yml`            | electron-updater feed，客户端据此下载并静默替换                             |
+| `data/<tag>/assets-<platform>.json` | 各平台构建 job 写入的片段，供清单汇总                                       |
+| `data/latest/<安装包>`              | 安装包的固定地址，随发版覆盖，供首次下载引用                                |
 
 仓库需要配置 Actions secrets `COS_SECRET_ID`、`COS_SECRET_KEY`；缺失时 workflow 跳过镜像上传，只发布 GitHub Release。
 
-feed 与安装包同时进镜像，客户端切到 COS 后与 GitHub 源一样由 electron-updater 完成「重启并安装」；macOS 的静默替换使用 zip（Squirrel 只认 zip），dmg 只随 GitHub Release 提供。
+feed 与安装包同时进镜像，客户端切到 COS 后与 GitHub 源一样由 electron-updater 完成「重启并安装」；macOS 的静默替换使用 zip（Squirrel 只认 zip），dmg 与 linux 的 deb / rpm 供首次手动安装，同样进镜像。`manifest` 汇总清单后会把安装包复制到 `data/latest/`，README 的下载表因此不需要随版本修改。
 
 手动补发或重跑：
 
 ```bash
 export COS_SECRET_ID=...
 export COS_SECRET_KEY=...
-node scripts/cos-release.mjs upload --tag v0.3.5 --platform mac --files dist/*.zip dist/latest-mac.yml
+node scripts/cos-release.mjs upload --tag v0.3.5 --platform mac --files dist/*.zip dist/*.dmg dist/latest-mac.yml
 node scripts/cos-release.mjs upload --tag v0.3.5 --platform win --files dist/*.exe dist/latest.yml
-node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*.AppImage dist/latest-linux.yml
+node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*.AppImage dist/*.deb dist/*.rpm dist/latest-linux.yml
 node scripts/cos-release.mjs manifest --tag v0.3.5
 ```
 

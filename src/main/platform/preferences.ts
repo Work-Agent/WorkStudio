@@ -33,7 +33,7 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
       typeof raw['proxy'] === 'string' && raw['proxy'].trim()
         ? raw['proxy'].trim()
         : null,
-    updateSource: raw['updateSource'] === 'cos' ? 'cos' : 'github',
+    updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
   };
 }
 

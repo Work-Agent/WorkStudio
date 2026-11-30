@@ -4,10 +4,14 @@
  *
  * upload   上传某平台安装包与 electron-updater feed（latest*.yml）到 data/<tag>/，
  *          并写 data/<tag>/assets-<platform>.json
- * manifest 汇总各平台片段，生成 data/latest.json（客户端检查更新的入口）
+ * manifest 汇总各平台片段，生成 data/latest.json（客户端检查更新的入口），
+ *          并把安装包复制到 data/latest/ 供首次下载使用固定地址
  *
  * 安装包与 feed 一起发布：客户端用 generic provider 指向 data/<tag>/，
  * 由 electron-updater 直接下载并静默替换，与 GitHub 源的更新方式一致。
+ *
+ * 除自更新用的格式外，同时镜像手动安装用的包（mac dmg、linux deb/rpm），
+ * 让中国大陆用户首次下载不必访问 GitHub。
  *
  * 需要环境变量 COS_SECRET_ID / COS_SECRET_KEY。对象以公有读写入，
  * 客户端无需签名即可下载。
@@ -27,13 +31,23 @@ const PREFIX = 'data';
 const PLATFORM_KEYS = { mac: 'darwin', win: 'win32', linux: 'linux' };
 const PLATFORMS = Object.keys(PLATFORM_KEYS);
 /**
- * 每个平台供应用内更新的安装包格式。
+ * 每个平台要镜像的安装包格式，第 0 项是应用内更新用的（写入清单 assets）。
  *
- * macOS 用 zip 而不是 dmg：Squirrel.Mac 只认 electron-updater 的 zip 更新包，
- * dmg 无法静默替换。dmg 仍随 GitHub Release 提供，供手动首次安装。
+ * macOS 用 zip：Squirrel.Mac 只认 zip，dmg 供手动首次安装；
+ * Linux 用 AppImage：deb / rpm 没有自更新入口，同样只供手动安装。
  */
-const INSTALLER_EXT = { mac: '.zip', win: '.exe', linux: '.AppImage' };
-const ARCHES = { arm64: 'arm64', x64: 'x64', x86_64: 'x64', ia32: 'ia32' };
+const INSTALLER_EXT = {
+  mac: ['.zip', '.dmg'],
+  win: ['.exe'],
+  linux: ['.AppImage', '.deb', '.rpm'],
+};
+const ARCHES = {
+  arm64: 'arm64',
+  x64: 'x64',
+  x86_64: 'x64',
+  amd64: 'x64',
+  ia32: 'ia32',
+};
 
 /**
  * 分片大小与并发数。
@@ -207,7 +221,8 @@ function sha256Of(filePath) {
 
 /** 从安装包文件名解析架构：WorkStudio-mac-arm64.zip → arm64。 */
 function archOf(name) {
-  const match = /^WorkStudio-[a-z]+-(.+)\.(?:zip|exe|AppImage)$/.exec(name);
+  const match =
+    /^WorkStudio-[a-z]+-(.+)\.(?:zip|dmg|exe|AppImage|deb|rpm)$/.exec(name);
   return match ? (ARCHES[match[1]] ?? null) : null;
 }
 
@@ -218,13 +233,15 @@ async function upload(cos, options) {
     console.error('没有可上传的安装包');
     process.exit(1);
   }
-  const ext = INSTALLER_EXT[platform];
+  const exts = INSTALLER_EXT[platform];
+  const updateExt = exts[0];
   const assets = {};
+  const downloads = [];
   const tasks = [];
   for (const file of options.files) {
     const name = basename(file);
     const arch = archOf(name);
-    if (!name.endsWith(ext) || !arch) {
+    if (!exts.some((ext) => name.endsWith(ext)) || !arch) {
       console.log(`跳过 ${name}`);
       continue;
     }
@@ -234,18 +251,23 @@ async function upload(cos, options) {
       // 跨境上传可能持续很久，先打印开始行，避免看起来像卡住。
       console.log(`开始上传 ${key}（${(info.size / 1048576).toFixed(1)} MB）`);
       await putFile(cos, key, file);
-      assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
-        name,
-        size: info.size,
-        sha256: await sha256Of(file),
-      };
+      const sha256 = await sha256Of(file);
+      downloads.push({ name, size: info.size, sha256 });
+      // 清单里的 assets 只放自更新用的格式，重复的 dmg / deb 覆盖同一架构会串味。
+      if (name.endsWith(updateExt)) {
+        assets[`${PLATFORM_KEYS[platform]}-${arch}`] = {
+          name,
+          size: info.size,
+          sha256,
+        };
+      }
       console.log(`上传完成 ${key}`);
     });
   }
   // 逐个上传：同一时刻只保留一份文件的分片流，避免多文件抢带宽把每一条都拖到超时。
   for (const task of tasks) await task();
   if (Object.keys(assets).length === 0) {
-    console.error(`没有匹配 ${platform} ${ext} 的安装包`);
+    console.error(`没有匹配 ${platform} ${exts.join(' / ')} 的安装包`);
     process.exit(1);
   }
   // feed 必须晚于安装包写入：electron-updater 看到 yml 就会去下载其中的文件。
@@ -260,7 +282,7 @@ async function upload(cos, options) {
     );
     console.log(`写入 ${PREFIX}/${tag}/${name}`);
   }
-  const fragment = { tag, version: tag.replace(/^v/, ''), assets };
+  const fragment = { tag, version: tag.replace(/^v/, ''), assets, downloads };
   await put(
     cos,
     `${PREFIX}/${tag}/assets-${platform}.json`,
@@ -292,6 +314,7 @@ async function manifest(cos, options) {
   if (!tag) usage();
   const version = tag.replace(/^v/, '');
   const assets = {};
+  const downloads = [];
   for (const platform of PLATFORMS) {
     const body = await get(cos, `${PREFIX}/${tag}/assets-${platform}.json`);
     if (!body) {
@@ -300,7 +323,9 @@ async function manifest(cos, options) {
     }
     const fragment = JSON.parse(body.toString());
     Object.assign(assets, fragment.assets ?? {});
+    downloads.push(...(fragment.downloads ?? []));
   }
+  downloads.sort((a, b) => a.name.localeCompare(b.name));
   // 补发旧 tag 时不能把最新清单指回旧版本，否则镜像用户收不到新版本。
   const existing = await get(cos, `${PREFIX}/latest.json`);
   if (existing) {
@@ -324,6 +349,7 @@ async function manifest(cos, options) {
     tag,
     publishedAt: new Date().toISOString(),
     assets,
+    downloads,
   };
   await put(
     cos,
@@ -333,7 +359,32 @@ async function manifest(cos, options) {
     'no-store',
   );
   console.log(`写入 ${PREFIX}/latest.json`);
+  // 首次安装用的固定地址：内容随每次发版覆盖，文档与下载页不必跟着 tag 改。
+  for (const file of downloads) {
+    await copyTo(
+      cos,
+      `${PREFIX}/${tag}/${file.name}`,
+      `${PREFIX}/latest/${file.name}`,
+    );
+    console.log(`更新固定地址 ${PREFIX}/latest/${file.name}`);
+  }
   console.log(JSON.stringify(value, null, 2));
+}
+
+/** 桶内复制，避免把安装包再传一遍；目标保持公有读。 */
+function copyTo(cos, source, key) {
+  return new Promise((resolve, reject) => {
+    cos.putObjectCopy(
+      {
+        Bucket: BUCKET,
+        Region: REGION,
+        Key: key,
+        CopySource: `${BUCKET}.cos.${REGION}.myqcloud.com/${source}`,
+        ACL: 'public-read',
+      },
+      (error) => (error ? reject(error) : resolve()),
+    );
+  });
 }
 
 const { command, options } = parseArgs(process.argv.slice(2));

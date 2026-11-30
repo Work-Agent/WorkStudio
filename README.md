@@ -14,7 +14,20 @@
 
 [![Download](https://img.shields.io/badge/Download-Releases-2ea44f?style=for-the-badge)](https://github.com/Work-Agent/WorkStudio/releases/latest)
 
-按钮进入 Releases 页面，在最新版本的 Assets 里按平台选择：macOS 选 `WorkStudio-mac-arm64.dmg`（Apple Silicon）或 `WorkStudio-mac-x64.dmg`（Intel），Windows 选 `WorkStudio-win-x64.exe`，Linux 选 `WorkStudio-linux-x64.AppImage`。
+按钮进入 Releases 页面，在最新版本的 Assets 里按平台选择：macOS 选 `WorkStudio-mac-arm64.dmg`（Apple Silicon）或 `WorkStudio-mac-x64.dmg`（Intel），Windows 选 `WorkStudio-win-x64.exe`，Linux 选 `WorkStudio-linux-x86_64.AppImage`。
+
+中国大陆用户可直接用腾讯云 COS 镜像，地址固定、随发版更新：
+
+| 平台                | 安装包                             | 下载                                                                                                       |
+| ------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| macOS（Apple 芯片） | `WorkStudio-mac-arm64.dmg`         | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
+| macOS（Intel）      | `WorkStudio-mac-x64.dmg`           | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
+| Windows（x64）      | `WorkStudio-win-x64.exe`           | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
+| Linux（AppImage）   | `WorkStudio-linux-x86_64.AppImage` | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
+| Linux（deb）        | `WorkStudio-linux-amd64.deb`       | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
+| Linux（rpm）        | `WorkStudio-linux-x86_64.rpm`      | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
+
+装好后在设置页「关于与更新」检查新版本：更新源默认是 COS 镜像，可切到 GitHub Releases。
 
 ## 一、现状
 
@@ -582,7 +595,7 @@ SDK 发布走 npm Trusted Publisher（OIDC），不需要 `NPM_TOKEN` 之类的 
 
 CI 在打包之后会验证签名身份（Developer ID Application）与 Gatekeeper 放行结果：公证凭据缺失或签名回退为 ad-hoc 时构建直接失败，避免发出无法静默更新的安装包。本地手动打包不注入公证凭据，因此只完成签名、不做公证。
 
-应用内更新在设置页「关于与更新」检查版本并安装，更新源可在 GitHub Releases 与腾讯云 COS 镜像之间切换：海外走 GitHub，中国大陆走 COS。两个源都由 electron-updater 完成静默替换（macOS zip、Windows exe、Linux AppImage）；COS 镜像以 `data/latest.json` 定位版本目录，同目录提供 `latest*.yml` 与安装包，均为公有读。Linux 以 deb / rpm 安装时不支持自更新。首次从 ad-hoc 版本升级需手动安装一次签名版。
+应用内更新在设置页「关于与更新」检查版本并安装，更新源默认是腾讯云 COS 镜像，可切到 GitHub Releases：中国大陆走 COS，海外走 GitHub。两个源都由 electron-updater 完成静默替换（macOS zip、Windows exe、Linux AppImage）；COS 镜像以 `data/latest.json` 定位版本目录，同目录提供 `latest*.yml` 与安装包，均为公有读，安装包另在 `data/latest/` 提供固定下载地址。Linux 以 deb / rpm 安装时不支持自更新。首次从 ad-hoc 版本升级需手动安装一次签名版。
 
 ### 7.5 技术栈
 

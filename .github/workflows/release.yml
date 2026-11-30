@@ -404,9 +404,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           # zip 与 latest*.yml 是 electron-updater 的更新 feed（mac 用 zip，
-          # Windows/Linux 的 yml 只有几 KB）；dmg 不需要进镜像。
+          # Windows/Linux 的 yml 只有几 KB）；dmg / deb / rpm 供首次下载。
           gh release download "$TAG" --dir dist \
-            --pattern '*.zip' --pattern '*.exe' --pattern '*.AppImage' \
+            --pattern '*.zip' --pattern '*.dmg' --pattern '*.exe' \
+            --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm' \
             --pattern 'latest*.yml'
 
       - name: Install COS client
@@ -447,9 +448,9 @@ jobs:
             return 1
           }
           status=0
-          upload_platform mac dist/*.zip dist/latest-mac.yml || status=1
+          upload_platform mac dist/*.zip dist/*.dmg dist/latest-mac.yml || status=1
           upload_platform win dist/*.exe dist/latest.yml || status=1
-          upload_platform linux dist/*.AppImage dist/latest-linux.yml || status=1
+          upload_platform linux dist/*.AppImage dist/*.deb dist/*.rpm dist/latest-linux.yml || status=1
           if [ "$status" -ne 0 ]; then
             echo "::error::COS 镜像上传失败。"
             exit 1

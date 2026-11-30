@@ -1424,7 +1424,7 @@ function PreferencesCard() {
     theme: 'dark',
     locale: null,
     proxy: null,
-    updateSource: 'github',
+    updateSource: 'cos',
   });
   const [locale, setLocale] = useState('');
   const [proxy, setProxy] = useState('');
@@ -1658,12 +1658,12 @@ function UpdatesCard() {
     theme: 'dark',
     locale: null,
     proxy: null,
-    updateSource: 'github',
+    updateSource: 'cos',
   });
   // 安装版走 electron-updater 静默替换（两个更新源一致）：就绪后重启即替换。
   // 是否静默由主进程判定（silent 字段），避免 dev 模式与主进程行为不一致。
   const silentUpdate = status.silent;
-  const [source, setSource] = useState<UpdateSource>('github');
+  const [source, setSource] = useState<UpdateSource>('cos');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setSource(preferences.updateSource);
@@ -1695,21 +1695,21 @@ function UpdatesCard() {
       <Section title="更新源">
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            active={source === 'github'}
-            disabled={busy}
-            onClick={() => changeSource('github')}
-          >
-            GitHub Releases
-          </Button>
-          <Button
             active={source === 'cos'}
             disabled={busy}
             onClick={() => changeSource('cos')}
           >
             腾讯云 COS
           </Button>
+          <Button
+            active={source === 'github'}
+            disabled={busy}
+            onClick={() => changeSource('github')}
+          >
+            GitHub Releases
+          </Button>
           <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            海外推荐 GitHub，中国大陆推荐 COS 镜像
+            默认 COS 镜像，海外网络可切 GitHub
           </span>
         </div>
       </Section>
