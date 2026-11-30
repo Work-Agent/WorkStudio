@@ -183,6 +183,8 @@ interface WorkStudioBridge {
 
 工具面和页面共用同一地址空间：助手 `read` 一个 `ref` 与页面 `subscribe` 同一个 `ref`，指向同一份数据。
 
+工作区寻址由发起方决定：页面用宿主注入的 `workspaceId`，主进程命令用 `ctx.origin.workspaceId`（视图来源按窗口登记，页面不能声明）。`workspace/registry` 的 `current` 只表示启动恢复与非窗口上下文（助手工具、服务命令）的默认工作区，不作为寻址来源——窗口与工作区 1:1，用「最近激活」寻址会写到别的窗口的工作区。
+
 ### 3.3 三类例外
 
 统一协议不覆盖三类通讯，它们各有物理通道：

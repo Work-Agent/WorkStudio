@@ -10,6 +10,7 @@ import { CallFailure } from '../../contract.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import type { ResourceAdapter } from '../../transport/resource.ts';
 import type { WebCache } from '../../transport/web-cache.ts';
+import type { CommandContext } from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { BrowserCapability } from './capability.ts';
 
@@ -234,10 +235,18 @@ export function defineWebResource(
   registry: DomainRegistry,
   cache: WebCache,
   browser?: BrowserCapability,
-  save?: (url: string, ref?: string) => Promise<{ ref: string }>,
+  save?: (
+    url: string,
+    ref?: string,
+    /** 发起方窗口的工作区；缺省（助手 / 服务发起）由调用方落默认工作区。 */
+    workspaceId?: string,
+  ) => Promise<{ ref: string }>,
   removeSite?: (domain: string) => Promise<void>,
 ): void {
   const resource = registry.define('web').resource('web');
+  /** 快照落到发起窗口的工作区：多窗口下不能用「最近激活」猜。 */
+  const writerOf = (ctx: CommandContext): string | undefined =>
+    ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined;
   /** 站点采集的进行中状态：清单与面板都从快照里读。 */
   let crawl: { url: string; done: number; total: number } | null = null;
   resource.snapshot(() => ({
@@ -247,13 +256,13 @@ export function defineWebResource(
   resource.command('list', {
     summary: '列出网页快照缓存',
     args: {},
-    run: async () => {
+    run: async (_input, ctx) => {
       // 老缓存只有 JSON：清单一律补写成工作区里的 .md，打开即 markdown。
       if (save) {
         for (const doc of cache.list()) {
           if (doc.fileRef) continue;
           try {
-            const file = await save(doc.url);
+            const file = await save(doc.url, undefined, writerOf(ctx));
             cache.attachFile(doc.url, file.ref);
           } catch {
             /* 写不进去就保留旧地址，读取不受影响 */
@@ -293,10 +302,11 @@ export function defineWebResource(
       url: { type: 'string', required: true },
       max: { type: 'number' },
     },
-    run: async (input) => {
+    run: async (input, ctx) => {
       if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
       if (!save) throw new CallFailure('failed', '工作区写入未接入');
       if (crawl) throw new CallFailure('failed', '已有采集任务在运行');
+      const writer = writerOf(ctx);
       const url = String(input.url);
       const max = Math.min(Math.max(Number(input.max) || 50, 1), 200);
       crawl = { url, done: 0, total: 0 };
@@ -314,7 +324,7 @@ export function defineWebResource(
               capturedAt: Date.now(),
               ...(page.icon ? { icon: page.icon } : {}),
             });
-            const file = await save(page.url);
+            const file = await save(page.url, undefined, writer);
             cache.attachFile(page.url, file.ref);
             crawl = { url, done, total };
             resource.publish();
@@ -341,7 +351,7 @@ export function defineWebResource(
   resource.command('capture', {
     summary: '采集网页为快照',
     args: { url: { type: 'string', required: true } },
-    run: async (_input) => {
+    run: async (_input, ctx) => {
       if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
       const page = await browser.capture();
       const saved = await cache.save({
@@ -354,7 +364,7 @@ export function defineWebResource(
       });
       // 同时落成工作区里的 Markdown：清单条目打开时走 markdown 编辑器。
       if (save) {
-        const file = await save(page.url);
+        const file = await save(page.url, undefined, writerOf(ctx));
         cache.attachFile(page.url, file.ref);
         resource.publish();
         const doc = await cache.get(page.url);
@@ -370,11 +380,12 @@ export function defineWebResource(
       url: { type: 'string', required: true },
       ref: { type: 'string' },
     },
-    run: async (input) => {
+    run: async (input, ctx) => {
       if (!save) throw new CallFailure('failed', '工作区写入未接入');
       const result = await save(
         String(input.url),
         typeof input.ref === 'string' ? input.ref : undefined,
+        writerOf(ctx),
       );
       resource.publish();
       return result;

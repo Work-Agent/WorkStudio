@@ -78,7 +78,7 @@ export class BrowserModule implements DomainModule {
       registry,
       this.cache,
       this.capability,
-      (url, ref) => this.saveSnapshot(url, ref),
+      (url, ref, workspaceId) => this.saveSnapshot(url, ref, workspaceId),
       (domain) => this.removeSite(domain),
     );
   }
@@ -172,9 +172,14 @@ export class BrowserModule implements DomainModule {
     }
   }
 
+  /**
+   * 快照写成工作区里的 Markdown。发起窗口的工作区由命令来源给出；
+   * 助手 / 服务发起的采集没有窗口归属，才回落到默认工作区。
+   */
   private async saveSnapshot(
     url: string,
     ref?: string,
+    fromWorkspaceId?: string,
   ): Promise<{ ref: string }> {
     const doc = await this.cache.get(url);
     if (!doc) throw new Error(`没有网页快照：${url}`);
@@ -182,9 +187,9 @@ export class BrowserModule implements DomainModule {
       domain: 'workspace',
       resource: 'registry',
     }) as { current?: { id?: string } | null } | null;
-    const workspaceId = snapshot?.current?.id;
+    const workspaceId = fromWorkspaceId ?? snapshot?.current?.id;
     if (!workspaceId || !this.layout) {
-      throw new Error('没有当前工作区');
+      throw new Error('没有可用工作区');
     }
     const target =
       ref ??
@@ -202,18 +207,14 @@ export class BrowserModule implements DomainModule {
   private async removeSite(domain: string): Promise<void> {
     const layout = this.layout;
     if (!layout) return;
+    // 缓存是 App 级的，站点删掉就要在所有工作区里一起清，不留孤儿 .md。
     const snapshot = this.registry?.snapshot({
       domain: 'workspace',
       resource: 'registry',
-    }) as {
-      current?: { id?: string } | null;
-      workspaces?: Array<{ id: string }>;
-    } | null;
+    }) as { workspaces?: Array<{ id: string }> } | null;
     const ids = new Set(
       (snapshot?.workspaces ?? []).map((workspace) => workspace.id),
     );
-    const current = snapshot?.current?.id;
-    if (current) ids.add(current);
     for (const id of ids) {
       await rm(join(layout.sitesDir(id), domain), {
         recursive: true,
