@@ -8,7 +8,11 @@
 import { session, type Session } from 'electron';
 import { createLog } from '../log.ts';
 import type { StorageLayout } from '../platform/paths.ts';
-import { readUserPreferences } from '../platform/preferences.ts';
+import {
+  proxyConfig,
+  proxyKey,
+  readUserPreferences,
+} from '../platform/preferences.ts';
 
 const log = createLog('plugin-network');
 
@@ -31,12 +35,13 @@ export async function pluginFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   const proxy = readUserPreferences(layout).proxy;
-  // 本地 registry fixture / 开发服务永远直连，避免代理环路。
-  if (!proxy || isLoopbackHost(url)) return fetch(url, init);
+  // 直接连接与本地 fixture / 开发服务不走代理，避免代理环路。
+  if (proxy.type === 'direct' || isLoopbackHost(url)) return fetch(url, init);
   try {
-    if (proxy !== appliedProxy) {
-      await sessionForPlugins().setProxy({ proxyRules: proxy });
-      appliedProxy = proxy;
+    const key = proxyKey(proxy);
+    if (key !== appliedProxy) {
+      await sessionForPlugins().setProxy(proxyConfig(proxy));
+      appliedProxy = key;
     }
     return (await sessionForPlugins().fetch(
       url,
@@ -44,7 +49,7 @@ export async function pluginFetch(
     )) as unknown as Response;
   } catch (error) {
     log.warn(
-      `代理请求失败：${proxy} ${error instanceof Error ? error.message : String(error)}`,
+      `代理请求失败：${proxyKey(proxy)} ${error instanceof Error ? error.message : String(error)}`,
     );
     throw error;
   }

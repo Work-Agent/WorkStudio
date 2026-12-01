@@ -140,7 +140,7 @@ export class SettingsModule implements DomainModule {
     this.offUpdates = null;
     this.settings.pages.clear();
     this.preferences.locale = null;
-    this.preferences.proxy = null;
+    this.preferences.proxy = { type: 'direct' };
     this.preferences.updateSource = 'cos';
     this.updates.status = 'idle';
     this.updates.version = null;

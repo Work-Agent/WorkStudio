@@ -14,7 +14,12 @@ import { session } from 'electron';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readUserPreferences } from '../../platform/preferences.ts';
+import {
+  proxyConfig,
+  proxyKey,
+  readUserPreferences,
+  type ProxySetting,
+} from '../../platform/preferences.ts';
 import { BrowserCapability } from './capability.ts';
 import {
   snapshotFileName,
@@ -113,22 +118,22 @@ export class BrowserModule implements DomainModule {
         if (update.domain !== 'settings' || update.resource !== 'preferences') {
           return;
         }
-        const proxy = (update.data as { proxy?: string | null } | null)?.proxy;
-        this.applyProxy(typeof proxy === 'string' ? proxy : null);
+        const proxy = (update.data as { proxy?: ProxySetting } | null)?.proxy;
+        if (proxy) this.applyProxy(proxy);
       });
     }
   }
 
-  /** 内置浏览器跟随全局代理偏好；未配置时用系统代理。 */
-  private applyProxy(value: string | null): void {
+  /** 内置浏览器跟随全局代理偏好（默认直接连接）。 */
+  private applyProxy(setting: ProxySetting): void {
     if (!this.layout) return;
-    const proxy = value?.trim() ? value.trim() : null;
-    if (proxy === this.appliedProxy) return;
-    this.appliedProxy = proxy;
+    const key = proxyKey(setting);
+    if (key === this.appliedProxy) return;
+    this.appliedProxy = key;
     void session.defaultSession
-      .setProxy(proxy ? { proxyRules: proxy } : { mode: 'system' })
+      .setProxy(proxyConfig(setting))
       .catch((error: unknown) => {
-        console.warn('[browser] 代理设置失败', proxy, error);
+        console.warn('[browser] 代理设置失败', key, error);
       });
   }
 

@@ -138,10 +138,15 @@ interface ResourceInfo {
 
 type UpdateSource = 'github' | 'cos';
 
+type ProxySetting =
+  | { type: 'direct' }
+  | { type: 'system' }
+  | { type: 'manual'; url: string };
+
 interface PreferencesView {
   theme: 'light' | 'dark';
   locale: string | null;
-  proxy: string | null;
+  proxy: ProxySetting;
   updateSource: UpdateSource;
 }
 
@@ -1423,19 +1428,26 @@ function PreferencesCard() {
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
     locale: null,
-    proxy: null,
+    proxy: { type: 'direct' },
     updateSource: 'cos',
   });
   const [locale, setLocale] = useState('');
-  const [proxy, setProxy] = useState('');
+  const [proxyType, setProxyType] = useState<ProxySetting['type']>('direct');
+  const [proxyUrl, setProxyUrl] = useState('');
   useEffect(() => {
     setLocale(preferences.locale ?? '');
-    setProxy(preferences.proxy ?? '');
+    setProxyType(preferences.proxy.type);
+    setProxyUrl(
+      preferences.proxy.type === 'manual' ? preferences.proxy.url : '',
+    );
   }, [preferences]);
+  const manual = proxyType === 'manual';
   const save = (): void => {
+    if (manual && !proxyUrl.trim()) return;
     void run('settings', 'preferences', 'set', {
       ...(locale.trim() ? { locale: locale.trim() } : {}),
-      ...(proxy.trim() ? { proxy: proxy.trim() } : {}),
+      proxyMode: proxyType,
+      ...(manual ? { proxyUrl: proxyUrl.trim() } : {}),
     });
   };
   return (
@@ -1450,17 +1462,42 @@ function PreferencesCard() {
             className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
           />
         </div>
-        <div className="mt-2 flex items-center gap-2 text-[12px]">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
           代理
-          <input
-            value={proxy}
-            onChange={(event) => setProxy(event.target.value)}
-            placeholder="http://127.0.0.1:7890"
-            className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
-          />
+          <Button
+            active={proxyType === 'direct'}
+            onClick={() => setProxyType('direct')}
+          >
+            直接连接
+          </Button>
+          <Button
+            active={proxyType === 'system'}
+            onClick={() => setProxyType('system')}
+          >
+            跟随系统
+          </Button>
+          <Button active={manual} onClick={() => setProxyType('manual')}>
+            手动配置
+          </Button>
         </div>
+        {manual && (
+          <div className="mt-2 flex items-center gap-2 text-[12px]">
+            地址
+            <input
+              value={proxyUrl}
+              onChange={(event) => setProxyUrl(event.target.value)}
+              placeholder="http://127.0.0.1:7890"
+              className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
+            />
+          </div>
+        )}
+        <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+          默认直接连接，不经过任何代理；手动配置会同时作用于网页标签、插件与更新下载。
+        </p>
         <div className="mt-3 flex justify-end">
-          <Button onClick={save}>保存 App 默认</Button>
+          <Button onClick={save} disabled={manual && !proxyUrl.trim()}>
+            保存 App 默认
+          </Button>
         </div>
       </Section>
       <p className="text-[12px] text-zinc-500 dark:text-zinc-400"></p>
@@ -1657,7 +1694,7 @@ function UpdatesCard() {
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
     locale: null,
-    proxy: null,
+    proxy: { type: 'direct' },
     updateSource: 'cos',
   });
   // 安装版走 electron-updater 静默替换（两个更新源一致）：就绪后重启即替换。

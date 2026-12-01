@@ -19,20 +19,58 @@ export const SETTINGS_NAMESPACE = 'workspaceStudio';
 /** 更新包来源：GitHub Releases 或腾讯云 COS 镜像。 */
 export type UpdateSource = 'github' | 'cos';
 
+/** 代理策略：直接连接 / 跟随系统 / 手动填写代理地址。 */
+export type ProxySetting =
+  | { type: 'direct' }
+  | { type: 'system' }
+  | { type: 'manual'; url: string };
+
 export interface UserPreferences {
   locale: string | null;
-  proxy: string | null;
+  proxy: ProxySetting;
   updateSource: UpdateSource;
+}
+
+/**
+ * 兼容旧版 `proxy: string`：非空字符串视为手动代理，缺省或空串视为直接连接。
+ */
+function parseProxySetting(value: unknown): ProxySetting {
+  if (isRecord(value)) {
+    if (value['type'] === 'system') return { type: 'system' };
+    if (value['type'] === 'manual') {
+      const url = typeof value['url'] === 'string' ? value['url'].trim() : '';
+      if (url) return { type: 'manual', url };
+    }
+    return { type: 'direct' };
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return { type: 'manual', url: value.trim() };
+  }
+  return { type: 'direct' };
+}
+
+/** 偏好代理 → Electron session 代理配置；手动模式未填地址时退化为直接连接。 */
+export function proxyConfig(setting: ProxySetting): {
+  mode?: 'direct' | 'system';
+  proxyRules?: string;
+} {
+  if (setting.type === 'manual' && setting.url) {
+    return { proxyRules: setting.url };
+  }
+  return { mode: setting.type === 'system' ? 'system' : 'direct' };
+}
+
+/** 代理缓存键：值不变时不重复调用 setProxy。 */
+export function proxyKey(setting: ProxySetting): string {
+  const config = proxyConfig(setting);
+  return config.proxyRules ?? config.mode ?? 'direct';
 }
 
 export function readUserPreferences(layout: StorageLayout): UserPreferences {
   const raw = readNamespace(layout.userSettingsFile, SETTINGS_NAMESPACE);
   return {
     locale: typeof raw['locale'] === 'string' ? raw['locale'] : null,
-    proxy:
-      typeof raw['proxy'] === 'string' && raw['proxy'].trim()
-        ? raw['proxy'].trim()
-        : null,
+    proxy: parseProxySetting(raw['proxy']),
     updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
   };
 }

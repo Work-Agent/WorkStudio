@@ -20,6 +20,8 @@ import { autoUpdater } from 'electron-updater';
 import type { UpdateInfo } from 'electron-updater';
 import type { StorageLayout } from '../../platform/paths.ts';
 import {
+  proxyConfig,
+  proxyKey,
   readUserPreferences,
   type UpdateSource,
 } from '../../platform/preferences.ts';
@@ -123,12 +125,11 @@ function autoErrorMessage(message: string): string {
 let appliedProxy: string | null = null;
 async function applySessionProxy(layout: StorageLayout): Promise<void> {
   const proxy = readUserPreferences(layout).proxy;
-  if (proxy === appliedProxy) return;
+  const key = proxyKey(proxy);
+  if (key === appliedProxy) return;
   try {
-    await session.defaultSession.setProxy(
-      proxy ? { proxyRules: proxy } : { mode: 'system' },
-    );
-    appliedProxy = proxy;
+    await session.defaultSession.setProxy(proxyConfig(proxy));
+    appliedProxy = key;
   } catch (error) {
     log.warn(
       `session proxy apply failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -139,7 +140,7 @@ async function applySessionProxy(layout: StorageLayout): Promise<void> {
 /**
  * HTTP 管线统一走默认 session 的 fetch：Node 原生 fetch 不读任何代理，
  * 大陆网络直连 GitHub 会极慢甚至超时；session fetch 经 applySessionProxy
- * 注入用户偏好代理（未配置时跟随系统），与静默链路行为一致。
+ * 注入用户偏好代理（默认直接连接），与静默链路行为一致。
  */
 async function sessionFetch(
   layout: StorageLayout,

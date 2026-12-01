@@ -9,7 +9,7 @@
 import { join } from 'node:path';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
-import type { UpdateSource } from '../../platform/preferences.ts';
+import type { ProxySetting, UpdateSource } from '../../platform/preferences.ts';
 import type { UpdatesService } from './updates.ts';
 import { pending } from '../../registry/command.ts';
 import { CallFailure } from '../../contract.ts';
@@ -60,20 +60,20 @@ export function definePagesResource(
 
 export interface PreferencesState {
   locale: string | null;
-  proxy: string | null;
+  proxy: ProxySetting;
   updateSource: UpdateSource;
 }
 
 export interface PreferenceValues {
   locale: string | null;
-  proxy: string | null;
+  proxy: ProxySetting;
   updateSource: UpdateSource;
 }
 
 export function createPreferencesState(): PreferencesState {
   return {
     locale: null,
-    proxy: null,
+    proxy: { type: 'direct' },
     updateSource: 'cos',
   };
 }
@@ -94,12 +94,21 @@ export function definePreferencesResource(
     summary: '更新全局偏好',
     args: {
       locale: { type: 'string' },
-      proxy: { type: 'string' },
+      proxyMode: { enum: ['direct', 'system', 'manual'] },
+      proxyUrl: { type: 'string' },
       updateSource: { type: 'string' },
     },
     run: (input) => {
       if (typeof input.locale === 'string') state.locale = input.locale;
-      if (typeof input.proxy === 'string') state.proxy = input.proxy;
+      if (input.proxyMode === 'direct' || input.proxyMode === 'system') {
+        state.proxy = { type: input.proxyMode };
+      }
+      if (input.proxyMode === 'manual') {
+        const url =
+          typeof input.proxyUrl === 'string' ? input.proxyUrl.trim() : '';
+        // 手动模式留空等同直接连接，避免保存一个无效代理。
+        state.proxy = url ? { type: 'manual', url } : { type: 'direct' };
+      }
       if (input.updateSource === 'github' || input.updateSource === 'cos') {
         state.updateSource = input.updateSource;
       }
