@@ -106,9 +106,15 @@ export class Dispatcher {
     const snapshot = target.resource.subscribe(viewId);
     // 只记大小：快照本身已经在页面里了，日志里再存一份没有意义。
     const size = describeValue(snapshot)?.length;
-    this.write('watch', senderId, addr, '', started, 'ok', {
-      ...(size === undefined ? {} : { result: `snapshot ${size} 字符` }),
-    });
+    this.write(
+      'watch',
+      senderId,
+      addr,
+      '',
+      started,
+      'ok',
+      size === undefined ? {} : { result: `snapshot ${size} 字符` },
+    );
     return { ok: true, data: snapshot };
   }
 

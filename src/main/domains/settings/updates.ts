@@ -31,9 +31,9 @@ const log = createLog('updates');
 
 const RELEASES_API =
   'https://api.github.com/repos/Work-Agent/WorkStudio/releases/latest';
-/** 镜像布局：<base>/latest.json 与 <base>/<tag>/<安装包>。 */
+/** 镜像布局：<base>/latest.json 与 <base>/<tag>/<安装包>；下载走全球加速域名。 */
 const COS_BASE_URL =
-  'https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data';
+  'https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data';
 
 /**
  * 安装版具备静默更新能力：macOS / Windows 由 electron-updater 直接替换，

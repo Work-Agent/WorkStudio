@@ -18,14 +18,14 @@
 
 中国大陆用户可直接用腾讯云 COS 镜像，地址固定、随发版更新：
 
-| 平台                | 安装包                             | 下载                                                                                                       |
-| ------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| macOS（Apple 芯片） | `WorkStudio-mac-arm64.dmg`         | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
-| macOS（Intel）      | `WorkStudio-mac-x64.dmg`           | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
-| Windows（x64）      | `WorkStudio-win-x64.exe`           | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
-| Linux（AppImage）   | `WorkStudio-linux-x86_64.AppImage` | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
-| Linux（deb）        | `WorkStudio-linux-amd64.deb`       | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
-| Linux（rpm）        | `WorkStudio-linux-x86_64.rpm`      | [下载](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
+| 平台                | 安装包                             | 下载                                                                                                                     |
+| ------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| macOS（Apple 芯片） | `WorkStudio-mac-arm64.dmg`         | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
+| macOS（Intel）      | `WorkStudio-mac-x64.dmg`           | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
+| Windows（x64）      | `WorkStudio-win-x64.exe`           | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
+| Linux（AppImage）   | `WorkStudio-linux-x86_64.AppImage` | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
+| Linux（deb）        | `WorkStudio-linux-amd64.deb`       | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
+| Linux（rpm）        | `WorkStudio-linux-x86_64.rpm`      | [下载](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
 
 装好后在设置页「关于与更新」检查新版本：更新源默认是 COS 镜像，可切到 GitHub Releases。
 

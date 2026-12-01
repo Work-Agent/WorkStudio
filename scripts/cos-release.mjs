@@ -10,6 +10,10 @@
  * 安装包与 feed 一起发布：客户端用 generic provider 指向 data/<tag>/，
  * 由 electron-updater 直接下载并静默替换，与 GitHub 源的更新方式一致。
  *
+ * 桶放在美西：GitHub runner 也在美西，上传是同区域短链路，不会像跨境链路
+ * 那样因为丢包把分片卡在 99%。国内用户下载改走该桶的全球加速域名
+ * （客户端里的地址），由加速 POP 经腾讯骨干回源。
+ *
  * 除自更新用的格式外，同时镜像手动安装用的包（mac dmg、linux deb/rpm），
  * 让中国大陆用户首次下载不必访问 GitHub。
  *
@@ -23,17 +27,9 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 
-const BUCKET = 'proxy-1301618848';
-const REGION = 'ap-hongkong';
+const BUCKET = 'esim-sdk-release-usa-1301618848';
+const REGION = 'na-siliconvalley';
 const PREFIX = 'data';
-
-/**
- * 镜像上传走的全球加速域名：跨境分片由就近 POP 经腾讯骨干回源，
- * 绕开公网 transit 的丢包抽签。下载与清单读取仍走默认域名，不产生加速流量费；
- * 客户端 feed 里的文件名不含域名，不受影响。设为空字符串可回退默认域名。
- */
-const UPLOAD_DOMAIN =
-  process.env.COS_UPLOAD_DOMAIN ?? `${BUCKET}.cos.accelerate.myqcloud.com`;
 
 /** 构建平台目录名 → 清单键前缀（与客户端 process.platform 对齐）。 */
 const PLATFORM_KEYS = { mac: 'darwin', win: 'win32', linux: 'linux' };
@@ -60,15 +56,9 @@ const ARCHES = {
 /**
  * 分片大小与并发数。
  *
- * 跨境链路按单条 TCP 连接限速（实测约 0.2MB/s），单流 putObject 传一个大包
- * 要半小时以上；拆成 4MB 分片、多路并发后，吞吐由并发数决定而不是单连接上限。
- *
- * 并发数不是越大越好：分片失败时 SDK 会把进度回滚并重传，流数一多每条的可用
- * 带宽就被摊薄，4MB 分片迟迟传不完触发超时，表现为进度在 95% 附近反复跳动、
- * 速度长期 0.0MB/s。4 路是实测能稳定走完的取值。
- *
- * 分片不能开太大：链路抖动时限速会跌到 0.05MB/s 量级，分片越大单次传输越容易
- * 超过请求超时，导致反复重传却永远传不完。
+ * 4MB 分片 + 4 路并发把单个大包拆成可重试的小请求：中断时只重传少量分片，
+ * 单次请求的耗时也可控。并发不宜再高，否则每条流的可用带宽被摊薄，分片迟迟
+ * 传不完反而触发超时重传。
  */
 const SLICE_SIZE = 4 * 1024 * 1024;
 const UPLOAD_CONCURRENCY = Number(process.env.COS_UPLOAD_CONCURRENCY ?? 4);
@@ -102,13 +92,13 @@ function parseArgs(argv) {
 /**
  * 单请求超时（毫秒）。
  *
- * 跨境链路掉速时连接常常半死：TCP 不回 RST，分片既传不完也不报错。单请求
- * 超时必须短到能及时掐断重试——4MB 分片在 0.05MB/s 下需要 80 秒，120 秒留出
+ * 链路掉速时连接常常半死：TCP 不回 RST，分片既传不完也不报错。单请求超时
+ * 必须短到能及时掐断重试——4MB 分片在 0.05MB/s 下需要 80 秒，120 秒留出
  * 余量；设到十分钟会让每个卡死分片占住一路并发十分钟，表现为进度长期停在
  * 97%~99%、速度 0.0MB/s。
  */
 const REQUEST_TIMEOUT = Number(process.env.COS_REQUEST_TIMEOUT ?? 120 * 1000);
-/** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境抖动时由它扛住单次断连。 */
+/** 单分片重试次数（SDK 默认 2，即最多 3 次）；抖动时由它扛住单次断连。 */
 const CHUNK_RETRY_TIMES = 4;
 /**
  * 无进展多久后放弃当前进程（毫秒）。
@@ -119,7 +109,7 @@ const CHUNK_RETRY_TIMES = 4;
  */
 const STALL_TIMEOUT = Number(process.env.COS_STALL_TIMEOUT ?? 5 * 60 * 1000);
 
-function client(domain) {
+function client() {
   if (!secretId || !secretKey) {
     console.error('缺少 COS_SECRET_ID / COS_SECRET_KEY');
     process.exit(1);
@@ -129,7 +119,6 @@ function client(domain) {
     SecretKey: secretKey,
     Timeout: REQUEST_TIMEOUT,
     ChunkRetryTimes: CHUNK_RETRY_TIMES,
-    ...(domain ? { Domain: domain } : {}),
   });
 }
 
@@ -399,21 +388,9 @@ function copyTo(cos, source, key) {
 
 const { command, options } = parseArgs(process.argv.slice(2));
 const cos = client();
-// 上传（安装包与 feed）走加速域名；清单读取与桶内复制走默认域名。
-const uploadCos = UPLOAD_DOMAIN ? client(UPLOAD_DOMAIN) : cos;
 try {
-  if (command === 'upload') {
-    try {
-      await upload(uploadCos, options);
-    } catch (error) {
-      // 加速域名未开通或刚提交还没生效时，请求会在第一个分片上直接失败，
-      // 没有写入任何对象；回退默认域名重跑即可，不必让整个镜像失败。
-      const code = error?.error?.Code ?? error?.code;
-      if (!UPLOAD_DOMAIN || code !== 'BucketAccelerateNotEnabled') throw error;
-      console.warn('全球加速未生效，回退默认域名上传');
-      await upload(cos, options);
-    }
-  } else if (command === 'manifest') await manifest(cos, options);
+  if (command === 'upload') await upload(cos, options);
+  else if (command === 'manifest') await manifest(cos, options);
   else usage();
 } catch (error) {
   console.error(error?.error?.Message ?? error?.message ?? String(error));

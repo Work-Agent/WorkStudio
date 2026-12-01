@@ -18,14 +18,14 @@ The button opens the Releases page; pick the asset for your platform from the la
 
 Users in mainland China can download from the Tencent Cloud COS mirror instead; the URLs are permanent and track each release:
 
-| Platform              | Installer                          | Download                                                                                                       |
-| --------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| macOS (Apple silicon) | `WorkStudio-mac-arm64.dmg`         | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
-| macOS (Intel)         | `WorkStudio-mac-x64.dmg`           | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
-| Windows (x64)         | `WorkStudio-win-x64.exe`           | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
-| Linux (AppImage)      | `WorkStudio-linux-x86_64.AppImage` | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
-| Linux (deb)           | `WorkStudio-linux-amd64.deb`       | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
-| Linux (rpm)           | `WorkStudio-linux-x86_64.rpm`      | [Download](https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
+| Platform              | Installer                          | Download                                                                                                                     |
+| --------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| macOS (Apple silicon) | `WorkStudio-mac-arm64.dmg`         | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-mac-arm64.dmg)         |
+| macOS (Intel)         | `WorkStudio-mac-x64.dmg`           | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-mac-x64.dmg)           |
+| Windows (x64)         | `WorkStudio-win-x64.exe`           | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-win-x64.exe)           |
+| Linux (AppImage)      | `WorkStudio-linux-x86_64.AppImage` | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.AppImage) |
+| Linux (deb)           | `WorkStudio-linux-amd64.deb`       | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
+| Linux (rpm)           | `WorkStudio-linux-x86_64.rpm`      | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
 
 After installing, check for new versions under Settings → About & Updates; the update source defaults to the COS mirror and can be switched to GitHub Releases.
 

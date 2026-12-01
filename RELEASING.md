@@ -36,15 +36,15 @@
 
 客户端默认使用 COS 镜像，可在设置页切到 GitHub（海外网络）。
 
-镜像由仓库变量 `COS_MIRROR` 控制。三个平台各起一个 job：各自一台 runner、各自出口 IP，单 job 只推约三分之一的字节，避免共享出口被按源 IP 限速；平台内逐个文件上传，脚本用 4MB 分片、4 路并发。单请求超时 120 秒，5 分钟无进展由看门狗结束进程；某个平台失败后换新进程重试 3 次，SDK 复用 UploadId 缓存只补未完成分片。三平台都成功后由单独的 manifest job 汇总清单并刷新固定下载地址。
+镜像由仓库变量 `COS_MIRROR` 控制。三个平台各起一个 job：各自一台 runner、各自出口 IP，单 job 只推约三分之一的字节；平台内逐个文件上传，脚本用 4MB 分片、4 路并发。单请求超时 120 秒，5 分钟无进展由看门狗结束进程；某个平台失败后换新进程重试 3 次，SDK 复用 UploadId 缓存只补未完成分片。三平台都成功后由单独的 manifest job 汇总清单并刷新固定下载地址。
 
-上传走桶的全球加速域名（`<bucket>.cos.accelerate.myqcloud.com`）：跨境分片由就近 POP 经腾讯骨干回源，绕开公网 transit 的丢包抖动；下载与客户端 feed 仍走默认域名，不产生加速流量费。加速域名经环境变量 `COS_UPLOAD_DOMAIN` 覆盖，设为空字符串回退默认域名。需要时三选一：
+桶在美西（`na-siliconvalley`），与 GitHub runner 同区域：上传走默认域名，是同区域短链路；客户端与文档里的下载地址走该桶的全球加速域名（`cos.accelerate.myqcloud.com`），国内用户由就近 POP 经腾讯骨干回源。上传和下载因此各自使用各自的最优路径。需要时三选一：
 
 - 把仓库变量 `COS_MIRROR` 设为 `true` 后重跑该 tag 的 workflow；
 - 在 Actions 里手动运行 `Release` workflow 并填写 tag，只跑镜像、不重新构建；
 - 或用下面的手动命令在本地补发（国内网络上传更快）。
 
-- bucket `proxy-1301618848`，region `ap-hongkong`，对象前缀 `data/`；
+- bucket `esim-sdk-release-usa-1301618848`，region `na-siliconvalley`，对象前缀 `data/`；
 - 对象以公有读写入，客户端无需签名即可下载；
 - 布局：
 

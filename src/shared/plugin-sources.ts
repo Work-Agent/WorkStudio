@@ -4,9 +4,9 @@
  * 主进程用它决定默认地址，设置面板用它渲染下拉框；两边只认这一份常量。
  */
 
-/** 国内镜像根：与安装包更新共用同一个 COS 存储桶。 */
+/** 国内镜像根：与安装包更新共用同一个 COS 存储桶，走全球加速域名。 */
 export const DOMESTIC_BASE_URL =
-  'https://proxy-1301618848.cos.ap-hongkong.myqcloud.com/data/';
+  'https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/';
 
 export const PLUGIN_CATALOG_SOURCES = {
   github:
