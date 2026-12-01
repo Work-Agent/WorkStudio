@@ -94,11 +94,12 @@ function parseArgs(argv) {
 /**
  * 单请求超时（毫秒）。
  *
- * 必须给链路留足余量：限速跌到 0.05MB/s 时，4MB 分片要 80 秒；并发被摊薄后
- * 单条流的瞬时速度还会更低。超时设得过短会让分片刚传完大半就被掐断、重试仍然
- * 超时，形成「进度停在 90% 不动」的死循环。
+ * 跨境链路掉速时连接常常半死：TCP 不回 RST，分片既传不完也不报错。单请求
+ * 超时必须短到能及时掐断重试——4MB 分片在 0.05MB/s 下需要 80 秒，120 秒留出
+ * 余量；设到十分钟会让每个卡死分片占住一路并发十分钟，表现为进度长期停在
+ * 97%~99%、速度 0.0MB/s。
  */
-const REQUEST_TIMEOUT = 600 * 1000;
+const REQUEST_TIMEOUT = Number(process.env.COS_REQUEST_TIMEOUT ?? 120 * 1000);
 /** 单分片重试次数（SDK 默认 2，即最多 3 次）；跨境抖动时由它扛住单次断连。 */
 const CHUNK_RETRY_TIMES = 4;
 /**
@@ -108,7 +109,7 @@ const CHUNK_RETRY_TIMES = 4;
  * 仍未前进，说明链路已经废了，主动退出交给上层换新进程续传，比干等到 job
  * 超时更可控。
  */
-const STALL_TIMEOUT = 15 * 60 * 1000;
+const STALL_TIMEOUT = Number(process.env.COS_STALL_TIMEOUT ?? 5 * 60 * 1000);
 
 function client() {
   if (!secretId || !secretKey) {
