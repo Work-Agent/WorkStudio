@@ -376,16 +376,28 @@ jobs:
             --jq '{tag: .tagName, draft: .isDraft, assets: [.assets[].name]}'
 
   mirror:
-    name: Mirror installers to COS
-    # 三平台安装包按顺序上传、单平台内再逐个文件上传，同一时刻只有 4 条分片流：
-    # 并发一高每条流分到的带宽就少，4MB 分片传不完而超时，进度会在 95% 附近
-    # 反复回滚。正常发版默认关闭，需要时把仓库变量 COS_MIRROR 设为 true 再跑；
-    # 已发布的 tag 也可用手动触发（填 tag 输入框）单独补镜像，不重新构建。
+    # 每个平台一个 job：各自一台 runner、各自出口 IP，单 job 只推约 1/3 的字节，
+    # 不会因为共享出口被 COS 按源 IP 限速而一起卡死。平台内仍逐个文件上传。
+    # 由仓库变量 COS_MIRROR 控制是否随 tag 自动执行；已发布的 tag 也可手动触发
+    # （填 tag 输入框）单独补镜像，不重新构建。
     # 预发布（tag 含 `-`）不进镜像，与 GitHub 的 latest 语义一致。
+    name: Mirror ${{ matrix.platform }} to COS
     if: ${{ !cancelled() && (inputs.tag != '' || (needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && vars.COS_MIRROR == 'true')) }}
     needs: [publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # zip 与 latest*.yml 是 electron-updater 的更新 feed（mac 用 zip）；
+          # dmg / deb / rpm 供首次下载。
+          - platform: mac
+            patterns: '*.zip *.dmg latest-mac.yml'
+          - platform: win
+            patterns: '*.exe latest.yml'
+          - platform: linux
+            patterns: '*.AppImage *.deb *.rpm latest-linux.yml'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -400,15 +412,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          PATTERNS: ${{ matrix.patterns }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          # zip 与 latest*.yml 是 electron-updater 的更新 feed（mac 用 zip，
-          # Windows/Linux 的 yml 只有几 KB）；dmg / deb / rpm 供首次下载。
-          gh release download "$TAG" --dir dist \
-            --pattern '*.zip' --pattern '*.dmg' --pattern '*.exe' \
-            --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm' \
-            --pattern 'latest*.yml'
+          args=()
+          for pattern in $PATTERNS; do args+=(--pattern "$pattern"); done
+          gh release download "$TAG" --dir dist "${args[@]}"
 
       - name: Install COS client
         # 仓库 package.json 含 workspace:* 协议，npm 无法在根目录安装；
@@ -425,34 +435,67 @@ jobs:
           COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
           COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          PLATFORM: ${{ matrix.platform }}
+          PATTERNS: ${{ matrix.patterns }}
         run: |
           set -euo pipefail
           if [[ -z "${COS_SECRET_ID:-}" || -z "${COS_SECRET_KEY:-}" ]]; then
             echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过 COS 镜像上传。"
             exit 0
           fi
-          # 平台按顺序上传，单个平台失败后换新进程重试。新进程会读取 SDK
-          # 持久化的 UploadId 缓存，列出已上传分片、只补剩余的（断点续传）；
-          # 同一进程内重试反而会从头开始。
-          upload_platform() {
-            local platform="$1"
-            shift
-            local attempt
-            for attempt in 1 2 3; do
-              if node scripts/cos-release.mjs upload --tag "$TAG" --platform "$platform" --files "$@"; then
-                return 0
-              fi
-              echo "::warning::${platform} 第 ${attempt} 次上传失败，10 秒后重试（复用已上传分片）"
-              sleep 10
-            done
-            return 1
-          }
-          status=0
-          upload_platform mac dist/*.zip dist/*.dmg dist/latest-mac.yml || status=1
-          upload_platform win dist/*.exe dist/latest.yml || status=1
-          upload_platform linux dist/*.AppImage dist/*.deb dist/*.rpm dist/latest-linux.yml || status=1
-          if [ "$status" -ne 0 ]; then
-            echo "::error::COS 镜像上传失败。"
+          shopt -s nullglob
+          files=()
+          for pattern in $PATTERNS; do files+=(dist/$pattern); done
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::没有匹配 ${PLATFORM} 的安装包。"
             exit 1
+          fi
+          # 失败后换新进程重试。新进程会读取 SDK 持久化的 UploadId 缓存，
+          # 列出已上传分片、只补剩余的（断点续传）；同一进程内重试会从头开始。
+          for attempt in 1 2 3; do
+            if node scripts/cos-release.mjs upload --tag "$TAG" --platform "$PLATFORM" --files "${files[@]}"; then
+              exit 0
+            fi
+            echo "::warning::${PLATFORM} 第 ${attempt} 次上传失败，10 秒后重试（复用已上传分片）"
+            sleep 10
+          done
+          echo "::error::${PLATFORM} COS 镜像上传失败。"
+          exit 1
+
+  mirror-manifest:
+    name: Publish COS manifest
+    # 汇总各平台写入 data/<tag>/assets-<platform>.json 的片段，生成 latest.json，
+    # 并把安装包复制到固定地址 data/latest/。
+    needs: [mirror]
+    if: ${{ !cancelled() && needs.mirror.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install COS client
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/cos-sdk" --no-package-lock --no-audit \
+            --no-fund --ignore-scripts cos-nodejs-sdk-v5
+          mkdir -p "$GITHUB_WORKSPACE/node_modules"
+          cp -R "$RUNNER_TEMP/cos-sdk/node_modules/." "$GITHUB_WORKSPACE/node_modules/"
+
+      - name: Write latest.json
+        env:
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COS_SECRET_ID:-}" || -z "${COS_SECRET_KEY:-}" ]]; then
+            echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过 COS 镜像。"
+            exit 0
           fi
           node scripts/cos-release.mjs manifest --tag "$TAG"
