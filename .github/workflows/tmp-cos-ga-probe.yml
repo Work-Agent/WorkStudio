@@ -4,6 +4,10 @@ name: Probe COS upload path
 
 on:
   workflow_dispatch:
+    inputs:
+      rounds:
+        description: '测试轮数（每轮间隔 10 分钟）'
+        default: '3'
 
 jobs:
   probe:
@@ -108,8 +112,9 @@ jobs:
             }
           })();
           EOF
-          for round in 1 2 3; do
-            echo "===== round $round $(date -u +%H:%M:%SZ) ====="
+          ROUNDS="${{ github.event.inputs.rounds || 3 }}"
+          for round in $(seq 1 "$ROUNDS"); do
+            echo "===== round $round/$(seq 1 "$ROUNDS" | tail -1) $(date -u +%H:%M:%SZ) ====="
             node "$RUNNER_TEMP/probe/probe.cjs"
-            [ "$round" = 3 ] || sleep 600
+            [ "$round" = "$ROUNDS" ] || sleep 600
           done
