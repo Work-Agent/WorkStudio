@@ -85,11 +85,23 @@ function useResource<T>(
         setValue((current) => apply(current, update.data));
       }
     });
-    void bridge.subscribe(domain, resource).then((data) => {
-      if (alive) setValue((current) => apply(current, data));
-    });
+    // 资源按需创建：页面可能比它先就绪。订阅拿不到快照时短暂重试，
+    // 否则面板会永远停在初始的空状态（例如「未配置模型」）。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bind = (attempt: number): void => {
+      void bridge.subscribe(domain, resource).then((data) => {
+        if (!alive) return;
+        if (data === null || data === undefined) {
+          if (attempt < 40) timer = setTimeout(() => bind(attempt + 1), 150);
+          return;
+        }
+        setValue((current) => apply(current, data));
+      });
+    };
+    bind(0);
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
       off();
       bridge.unsubscribe(domain, resource);
     };

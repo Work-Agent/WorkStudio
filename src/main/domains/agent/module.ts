@@ -263,6 +263,8 @@ export class AgentModule implements DomainModule {
       this.syncSkills();
       await this.syncSessionResources();
       await this.ensureCurrentSession(current.id);
+      // 面板可能比会话就绪得更早（订阅到「没有当前会话」的中间态）：建好后补推一次。
+      this.sessionResources?.publish(current.id);
       // 会话创建时 pi 才装载技能；创建完成后再同步一次清单。
       this.syncSkills();
     }
