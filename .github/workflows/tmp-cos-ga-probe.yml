@@ -35,6 +35,7 @@ jobs:
 
           const targets = [
             ['HK default', { bucket: 'proxy-1301618848', region: 'ap-hongkong' }],
+            ['HK accelerate', { bucket: 'proxy-1301618848', region: 'ap-hongkong', domain: 'proxy-1301618848.cos.accelerate.myqcloud.com' }],
             ['NJ accelerate', { bucket: 'ai-1301618848', region: 'ap-nanjing', domain: 'ai-1301618848.cos.accelerate.myqcloud.com' }],
           ];
 

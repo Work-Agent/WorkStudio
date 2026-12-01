@@ -27,6 +27,14 @@ const BUCKET = 'proxy-1301618848';
 const REGION = 'ap-hongkong';
 const PREFIX = 'data';
 
+/**
+ * 镜像上传走的全球加速域名：跨境分片由就近 POP 经腾讯骨干回源，
+ * 绕开公网 transit 的丢包抽签。下载与清单读取仍走默认域名，不产生加速流量费；
+ * 客户端 feed 里的文件名不含域名，不受影响。设为空字符串可回退默认域名。
+ */
+const UPLOAD_DOMAIN =
+  process.env.COS_UPLOAD_DOMAIN ?? `${BUCKET}.cos.accelerate.myqcloud.com`;
+
 /** 构建平台目录名 → 清单键前缀（与客户端 process.platform 对齐）。 */
 const PLATFORM_KEYS = { mac: 'darwin', win: 'win32', linux: 'linux' };
 const PLATFORMS = Object.keys(PLATFORM_KEYS);
@@ -111,7 +119,7 @@ const CHUNK_RETRY_TIMES = 4;
  */
 const STALL_TIMEOUT = Number(process.env.COS_STALL_TIMEOUT ?? 5 * 60 * 1000);
 
-function client() {
+function client(domain) {
   if (!secretId || !secretKey) {
     console.error('缺少 COS_SECRET_ID / COS_SECRET_KEY');
     process.exit(1);
@@ -121,6 +129,7 @@ function client() {
     SecretKey: secretKey,
     Timeout: REQUEST_TIMEOUT,
     ChunkRetryTimes: CHUNK_RETRY_TIMES,
+    ...(domain ? { Domain: domain } : {}),
   });
 }
 
@@ -390,8 +399,10 @@ function copyTo(cos, source, key) {
 
 const { command, options } = parseArgs(process.argv.slice(2));
 const cos = client();
+// 上传（安装包与 feed）走加速域名；清单读取与桶内复制走默认域名。
+const uploadCos = UPLOAD_DOMAIN ? client(UPLOAD_DOMAIN) : cos;
 try {
-  if (command === 'upload') await upload(cos, options);
+  if (command === 'upload') await upload(uploadCos, options);
   else if (command === 'manifest') await manifest(cos, options);
   else usage();
 } catch (error) {
