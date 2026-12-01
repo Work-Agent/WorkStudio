@@ -443,9 +443,11 @@ jobs:
             echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过 COS 镜像上传。"
             exit 0
           fi
-          shopt -s nullglob
           files=()
-          for pattern in $PATTERNS; do files+=(dist/$pattern); done
+          for pattern in $PATTERNS; do
+            while IFS= read -r file; do files+=("$file"); done \
+              < <(compgen -G "dist/$pattern" || true)
+          done
           if (( ${#files[@]} == 0 )); then
             echo "::error::没有匹配 ${PLATFORM} 的安装包。"
             exit 1
