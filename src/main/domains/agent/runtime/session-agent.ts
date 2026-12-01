@@ -122,6 +122,7 @@ export class SessionAgent {
     host.bridge.attach(host.runtime.session);
     host.watchContextUsage(host.runtime.session);
     await host.bindCurrentSessionExtensions();
+    host.adoptAvailableModel();
     return host;
   }
 
@@ -463,7 +464,22 @@ export class SessionAgent {
     } else {
       await this.runtime.newSession();
     }
+    this.adoptAvailableModel();
     this.emitStatus();
+  }
+
+  /**
+   * 会话没有模型时认领一个可用模型。
+   *
+   * 设置里的默认模型可能已被删掉（供应商被移除、模型下线），pi 于是不给会话任何
+   * 模型，界面只能显示「未配置」。登录成功、模型目录变化后都要回到可用状态，
+   * 所以这里退到目录里的第一个可用模型，并把默认值写回去。
+   */
+  private adoptAvailableModel(): void {
+    if (this.session.model) return;
+    const first = this.modelRuntime.getAvailableSnapshot()[0];
+    if (!first) return;
+    void this.setModel(first.provider, first.id).catch(() => undefined);
   }
 
   getLoadedResources(): LoadedResourcesView {
