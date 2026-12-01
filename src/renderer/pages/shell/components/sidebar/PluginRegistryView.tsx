@@ -465,7 +465,10 @@ export function PluginRegistryView({
                   </div>
                   <button
                     type="button"
-                    disabled={locked || entry.builtin}
+                    // 内置插件同样要能升级：只有目录里没有新版本时才禁用。
+                    disabled={
+                      locked || (entry.builtin && entry.state !== 'update')
+                    }
                     className={PRIMARY}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -474,10 +477,10 @@ export function PluginRegistryView({
                         : install(entry));
                     }}
                   >
-                    {entry.builtin
-                      ? '内置'
-                      : entry.state === 'update'
-                        ? '更新'
+                    {entry.state === 'update'
+                      ? '更新'
+                      : entry.builtin
+                        ? '内置'
                         : '安装'}
                   </button>
                 </div>

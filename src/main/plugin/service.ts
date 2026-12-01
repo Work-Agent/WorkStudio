@@ -57,6 +57,8 @@ export interface PluginServiceOptions {
 interface ResolvedSource {
   kind: 'dir' | 'zip' | 'remote';
   label: string;
+  /** 目录条目标记了 builtin：这个 id 的“内置”身份就是它自己的。 */
+  builtin?: boolean;
   path?: string;
   bytes?: Uint8Array;
   url?: string;
@@ -243,7 +245,9 @@ export class PluginService {
           `插件 id 与目录条目不一致：${id} ≠ ${resolved.expectedId}`,
         );
       }
-      if (this.options.isBuiltin?.(id)) {
+      // 内置 id 不许被别的包顶替，但内置插件自己的更新（目录条目声明 builtin）
+      // 必须放行，否则随宿主发布的插件永远升不了级。
+      if (this.options.isBuiltin?.(id) && !resolved.builtin) {
         throw new CallFailure('denied', `内置插件 id 保留：${id}`);
       }
       this.throwIfAborted();
@@ -310,6 +314,7 @@ export class PluginService {
         url: entry.source,
         sha256: entry.sha256,
         expectedId: entry.id,
+        ...(entry.builtin ? { builtin: true } : {}),
       };
     }
 

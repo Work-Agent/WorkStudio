@@ -32,6 +32,8 @@ const FETCH_TIMEOUT = 15_000;
 export interface CatalogEntry {
   id: string;
   name: string;
+  /** 随宿主发布的插件（目录里 builtin: true）：允许以同一 id 更新。 */
+  builtin?: boolean;
   description: string;
   version: string;
   source: string;
@@ -376,6 +378,7 @@ function normalizeEntry(value: unknown): CatalogEntry | string {
   if (category !== undefined && typeof category !== 'string') {
     return 'category 非法';
   }
+  const builtin = value['builtin'] === true;
   const tagsValue = value['tags'];
   if (
     tagsValue !== undefined &&
@@ -391,6 +394,7 @@ function normalizeEntry(value: unknown): CatalogEntry | string {
   return {
     id,
     name,
+    ...(builtin ? { builtin: true } : {}),
     description,
     version,
     source,
