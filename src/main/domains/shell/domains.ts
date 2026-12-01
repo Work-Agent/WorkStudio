@@ -173,6 +173,19 @@ export function defineViewsResources(
   };
 
   /**
+   * 视图资源的发布入口：只发，不建。
+   *
+   * 资源只能由 `ensureViewResource` 登记快照与命令；任何别处 `resource(name)`
+   * 都会先造出一个没有快照、没有命令的空资源，让 ensure 提前短路。
+   */
+  const publishViewResource = (windowId: string, viewId: string): void => {
+    registry
+      .define('shell')
+      .resourceOf(viewResourceName(windowId, viewId))
+      ?.publish();
+  };
+
+  /**
    * 激活且只激活一个：记录、原生视图与订阅者一起切。
    * 关闭与打开都走这里，避免出现「没有 active」或「两个 active」。
    */
@@ -181,10 +194,7 @@ export function defineViewsResources(
     host?.activateView(windowId, id);
     for (const [viewId, record] of recordsOf(windowId)) {
       recordsOf(windowId).set(viewId, { ...record, active: viewId === id });
-      registry
-        .define('shell')
-        .resource(viewResourceName(windowId, viewId))
-        .publish();
+      publishViewResource(windowId, viewId);
     }
   };
 
@@ -275,10 +285,7 @@ export function defineViewsResources(
       if (!record) return;
       records.set(record.id, record);
       ensureViewResource(windowId, record.id);
-      registry
-        .define('shell')
-        .resource(viewResourceName(windowId, record.id))
-        .publish();
+      publishViewResource(windowId, record.id);
     };
 
     list.command('open', {
@@ -293,14 +300,21 @@ export function defineViewsResources(
         const id = String(input.id);
         const existing = records.get(id);
         if (existing) {
-          // 同一 contentPath 再次打开时，用新 URL（如 locator）导航已有页面。
-          if (typeof input.url === 'string' && input.url !== existing.url) {
-            host?.navigateView(windowId, id, input.url);
-            records.set(id, { ...existing, url: input.url });
-            registry
-              .define('shell')
-              .resource(viewResourceName(windowId, id))
-              .publish();
+          // 同一 contentPath 再次打开时，用新 URL（如 locator）导航已有页面，
+          // 并跟上列表标题（重命名 / 列表项名称变化）。
+          const url = typeof input.url === 'string' ? input.url : undefined;
+          const title =
+            typeof input.title === 'string' ? input.title : undefined;
+          const navigates = url !== undefined && url !== existing.url;
+          const renames = title !== undefined && title !== existing.title;
+          if (navigates || renames) {
+            if (navigates) host?.navigateView(windowId, id, url);
+            records.set(id, {
+              ...existing,
+              ...(navigates ? { url } : {}),
+              ...(renames ? { title } : {}),
+            });
+            publishViewResource(windowId, id);
           }
           activate(windowId, id);
           list.publish();
@@ -324,12 +338,9 @@ export function defineViewsResources(
               pinned: false,
             };
         records.set(record.id, record);
-        activate(windowId, record.id);
+        // 先登记快照与命令，再切激活：activate 只发布已有资源，不会建空资源。
         ensureViewResource(windowId, record.id);
-        registry
-          .define('shell')
-          .resource(viewResourceName(windowId, record.id))
-          .publish();
+        activate(windowId, record.id);
         list.publish();
         return record;
       },
@@ -357,8 +368,8 @@ export function defineViewsResources(
         records.set(id, next);
         registry
           .define('shell')
-          .resource(viewResourceName(windowId, id))
-          .patch({ url: next.url, title: next.title });
+          .resourceOf(viewResourceName(windowId, id))
+          ?.patch({ url: next.url, title: next.title });
         list.publish();
         return next;
       },
@@ -409,10 +420,7 @@ export function defineViewsResources(
         }
         const next = { ...record, pinned: !record.pinned };
         records.set(id, next);
-        registry
-          .define('shell')
-          .resource(viewResourceName(windowId, id))
-          .publish();
+        publishViewResource(windowId, id);
         list.publish();
         return next;
       },
@@ -431,10 +439,7 @@ export function defineViewsResources(
         }
         for (const [id, record] of records) {
           records.set(id, { ...record, active: id === keep });
-          registry
-            .define('shell')
-            .resource(viewResourceName(windowId, id))
-            .publish();
+          publishViewResource(windowId, id);
         }
         host?.activateView(windowId, keep);
         list.publish();

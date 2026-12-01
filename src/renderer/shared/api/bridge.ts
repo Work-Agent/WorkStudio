@@ -12,6 +12,88 @@ export function useWorkspaceId(): string | null {
   return workStudio()?.workspaceId ?? null;
 }
 
+/**
+ * 订阅是页面级的（bridge 只按 viewId 记账），同一地址可能被多个组件消费：
+ * 按地址共享一份 watch，最后一个消费者卸载时才真正退订——否则挂载在
+ * 条件分支里的组件一卸载，就会把常驻组件的更新一并掐断。
+ */
+interface ResourceWatch {
+  /** 消费者数量：归零才 release。 */
+  count: number;
+  /** 已合并 patch 的规范值；未收到首次快照时为 undefined。 */
+  value: unknown;
+  /** 值变化时通知各组件重新读取。 */
+  listeners: Set<() => void>;
+  release: () => void;
+}
+
+const watches = new Map<string, ResourceWatch>();
+
+function watchKey(domain: string, resource: string): string {
+  return `${domain}\u0000${resource}`;
+}
+
+/** 数组整体替换，对象浅合并；null / undefined 不覆盖已有值。 */
+function merge(current: unknown, data: unknown): unknown {
+  if (data === null || data === undefined) return current;
+  if (Array.isArray(data)) return data;
+  if (
+    typeof data === 'object' &&
+    typeof current === 'object' &&
+    current !== null
+  ) {
+    return { ...current, ...(data as Record<string, unknown>) };
+  }
+  return data;
+}
+
+function retain(
+  bridge: WorkStudioBridge,
+  domain: string,
+  resource: string,
+): ResourceWatch {
+  const key = watchKey(domain, resource);
+  const existing = watches.get(key);
+  if (existing) return existing;
+
+  const watch: ResourceWatch = {
+    count: 0,
+    value: undefined,
+    listeners: new Set(),
+    release: () => undefined,
+  };
+  const notify = (): void => {
+    for (const listener of watch.listeners) listener();
+  };
+  const apply = (data: unknown): void => {
+    watch.value = merge(watch.value, data);
+    notify();
+  };
+
+  const offUpdate = bridge.onUpdate((update: DomainUpdate) => {
+    if (update.domain !== domain || update.resource !== resource) return;
+    // event 是一次性事件，不进投影。
+    if (update.type === 'event') return;
+    apply(update.data);
+  });
+  watch.release = () => {
+    offUpdate();
+    bridge.unsubscribe(domain, resource);
+    watches.delete(key);
+  };
+  watches.set(key, watch);
+
+  void bridge
+    .subscribe(domain, resource)
+    .then((data) => {
+      // 期间最后一个消费者已退订：不再回写，避免复活半死的 watch。
+      if (watches.get(key) !== watch) return;
+      apply(data);
+    })
+    .catch(() => undefined);
+  return watch;
+}
+
 export function useResource<T>(
   domain: string,
   resource: string | null,
@@ -21,32 +103,18 @@ export function useResource<T>(
   useEffect(() => {
     const bridge = workStudio();
     if (!bridge || !resource) return;
-    const apply = (current: T, data: unknown): T => {
-      if (data === null || data === undefined) return current;
-      if (Array.isArray(data)) return data as T;
-      if (
-        typeof data === 'object' &&
-        typeof current === 'object' &&
-        current !== null
-      ) {
-        return { ...current, ...(data as Record<string, unknown>) } as T;
-      }
-      return data as T;
+    const watch = retain(bridge, domain, resource);
+    watch.count += 1;
+    const sync = (): void => {
+      if (watch.value !== undefined) setValue(watch.value as T);
     };
-    const off = bridge.onUpdate((update: DomainUpdate) => {
-      if (update.domain !== domain || update.resource !== resource) return;
-      if (update.type === 'snapshot') {
-        setValue((current) => apply(current, update.data));
-      } else if (update.type === 'patch') {
-        setValue((current) => apply(current, update.data));
-      }
-    });
-    void bridge
-      .subscribe(domain, resource)
-      .then((data) => setValue((current) => apply(current, data)));
+    watch.listeners.add(sync);
+    // 后来者立刻对齐已有投影，不必等下一次发布。
+    sync();
     return () => {
-      off();
-      bridge.unsubscribe(domain, resource);
+      watch.listeners.delete(sync);
+      watch.count -= 1;
+      if (watch.count <= 0) watch.release();
     };
   }, [domain, resource]);
   return value;

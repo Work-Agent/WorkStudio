@@ -14,6 +14,7 @@ import settingsSidebar from '../cases/settings-sidebar.ts';
 import siteOpen from '../cases/site-open.ts';
 import tabs from '../cases/tabs.ts';
 import tabsIdentity from '../cases/tabs-identity.ts';
+import tabsRail from '../cases/tabs-rail.ts';
 import themeToggle from '../cases/theme-toggle.ts';
 import settingsStorage from '../cases/settings-storage.ts';
 import browserAutomation from '../cases/browser-automation.ts';
@@ -85,6 +86,7 @@ export const cases: readonly E2ECase[] = [
   settingsSidebar,
   tabs,
   tabsIdentity,
+  tabsRail,
   tabsActions,
   viewLifecycle,
   pathDisplay,
