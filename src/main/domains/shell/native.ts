@@ -103,6 +103,7 @@ export class ShellHost {
   private readonly windowActivatedListeners = new Set<(id: string) => void>();
   private readonly windowResizedListeners = new Set<(id: string) => void>();
   private readonly layouts = new Map<string, LayoutSnapshot>();
+  private logWindow: BrowserWindow | null = null;
   private seq = 0;
 
   private static viewKey(windowId: string, viewId: string): string {
@@ -135,6 +136,50 @@ export class ShellHost {
   onWindowActivated(listener: (id: string) => void): () => void {
     this.windowActivatedListeners.add(listener);
     return () => this.windowActivatedListeners.delete(listener);
+  }
+
+  /**
+   * 日志窗：独立 BrowserWindow（不是壳层里的视图）。
+   *
+   * 日志是主进程的：DevTools 里只能看到 renderer 那一层，所以单独开一扇窗，
+   * 页面对 `shell/logs` 订阅就能实时跟着主进程刷新。
+   */
+  openLogsWindow(): void {
+    const existing = this.logWindow;
+    if (existing && !existing.isDestroyed()) {
+      existing.show();
+      existing.focus();
+      return;
+    }
+    const workspaceId = this.activeWindow();
+    const win = new BrowserWindow({
+      width: 1040,
+      height: 660,
+      title: '日志',
+      backgroundColor: this.backgroundColor(),
+      ...(this.options.window?.browserWindow?.titleBarStyle
+        ? { titleBarStyle: this.options.window.browserWindow.titleBarStyle }
+        : {}),
+      webPreferences: {
+        ...(this.options.preload ? { preload: this.options.preload } : {}),
+        contextIsolation: true,
+        sandbox: true,
+        additionalArguments: [`${WORKSPACE_ARG}${workspaceId ?? ''}`],
+      },
+    });
+    hardenWebContents(win.webContents);
+    // 独立窗口同样是视图来源：不登记就没有命令与订阅权限。
+    this.options.origins.register(String(win.webContents.id), {
+      type: 'view',
+      viewId: 'logs',
+      viewType: 'page',
+      ...(workspaceId ? { workspaceId } : {}),
+    });
+    win.on('closed', () => {
+      this.logWindow = null;
+    });
+    this.logWindow = win;
+    void win.loadURL('work://studio/logs');
   }
 
   openWindow(workspaceId: string): WindowRecord {

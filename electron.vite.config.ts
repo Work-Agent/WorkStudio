@@ -148,6 +148,7 @@ export default defineConfig({
             'src/renderer/pages/snapshot/index.html',
           ),
           capture: resolve(__dirname, 'src/renderer/pages/capture/index.html'),
+          logs: resolve(__dirname, 'src/renderer/pages/logs/index.html'),
         },
       },
     },

@@ -15,6 +15,7 @@ import { createLog } from '../../log.ts';
 import { parsePluginUrl } from '../../../shared/pages.ts';
 import type { Protocols } from '../../protocols.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
+import { logBus } from '../../log.ts';
 import type { ShellHost, ViewOpenInput } from './native.ts';
 import type {
   InteractionPreview,
@@ -109,6 +110,51 @@ export function defineWindowsResource(
       return null;
     },
   });
+}
+
+// ─── logs ────────────────────────────────────────────────────
+
+/**
+ * 日志投影：主进程日志的有界环形缓冲 + 打开日志窗。
+ *
+ * 推送按 200ms 合并：日志是高频来源，逐条 publish 会把整个快照推爆。
+ */
+export function defineLogsResource(
+  registry: DomainRegistry,
+  host?: ShellHost,
+): () => void {
+  const resource = registry.define('shell').resource('logs');
+  resource.snapshot(() => ({ entries: logBus.list() }));
+  resource.command('clear', {
+    summary: '清空日志',
+    args: {},
+    run: () => {
+      logBus.clear();
+      resource.publish();
+      return null;
+    },
+  });
+  resource.command('open', {
+    summary: '打开日志窗口',
+    args: {},
+    run: () => {
+      host?.openLogsWindow();
+      return null;
+    },
+  });
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const off = logBus.onRecord(() => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      resource.publish();
+    }, 200);
+  });
+  return () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    off();
+  };
 }
 
 // ─── view ────────────────────────────────────────────────────

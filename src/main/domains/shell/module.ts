@@ -27,6 +27,7 @@ import {
   defineDialogsResources,
   defineInteractionResource,
   defineLayoutResources,
+  defineLogsResource,
   layoutResourceName,
   viewsResourceName,
   defineMenuResource,
@@ -121,6 +122,7 @@ export class ShellModule implements DomainModule {
           }
         : {},
     );
+    defineLogsResource(registry, this.options.host);
     defineNativeResource(registry, this.options.host, this.options.files);
     definePagesResource(registry, this.options.protocols);
     defineAppearanceResource(

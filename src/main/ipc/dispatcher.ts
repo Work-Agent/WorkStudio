@@ -7,7 +7,7 @@
 
 import type { CallResult, DomainUpdate, Origin } from '../contract.ts';
 import { exitCodeOf, failure } from '../contract.ts';
-import { createLog } from '../log.ts';
+import { createLog, describeValue, logRequest } from '../log.ts';
 import { parseAddress } from '../registry/address.ts';
 import type { CommandContext, CommandInput } from '../registry/command.ts';
 import type { DomainRegistry } from '../registry/registry.ts';
@@ -31,6 +31,9 @@ interface RequestLogEntry {
   outcome: 'ok' | 'error' | 'missing';
   exitCode?: number;
   error?: string;
+  /** 入参 / 返回摘要（已脱敏、截断）。 */
+  input?: string;
+  result?: string;
 }
 
 export class Dispatcher {
@@ -69,11 +72,15 @@ export class Dispatcher {
     const viewId = origin?.type === 'view' ? origin.viewId : null;
     const address = parseAddress(addr);
     if (!origin || !viewId) {
-      this.write('watch', senderId, addr, '', started, 'missing', '未知来源');
+      this.write('watch', senderId, addr, '', started, 'missing', {
+        error: '未知来源',
+      });
       return failure('invalid', '未知来源');
     }
     if (!address) {
-      this.write('watch', senderId, addr, '', started, 'missing', '地址非法');
+      this.write('watch', senderId, addr, '', started, 'missing', {
+        error: '地址非法',
+      });
       return failure('invalid', `地址非法：${addr}`);
     }
     const denial = subscriptionDenialOf(
@@ -81,18 +88,27 @@ export class Dispatcher {
       `${address.domain}/${address.resource}`,
     );
     if (denial) {
-      this.write('watch', senderId, addr, '', started, 'error', denial, 1);
+      this.write('watch', senderId, addr, '', started, 'error', {
+        error: denial,
+        exitCode: 1,
+      });
       return failure('denied', denial);
     }
     const target = this.registry.resolve(address);
     if (!target) {
-      this.write('watch', senderId, addr, '', started, 'missing', '地址不存在');
+      this.write('watch', senderId, addr, '', started, 'missing', {
+        error: '地址不存在',
+      });
       return failure('unknown', `地址不存在：${addr}`);
     }
 
     this.senders.set(viewId, senderId);
     const snapshot = target.resource.subscribe(viewId);
-    this.write('watch', senderId, addr, '', started, 'ok');
+    // 只记大小：快照本身已经在页面里了，日志里再存一份没有意义。
+    const size = describeValue(snapshot)?.length;
+    this.write('watch', senderId, addr, '', started, 'ok', {
+      ...(size === undefined ? {} : { result: `snapshot ${size} 字符` }),
+    });
     return { ok: true, data: snapshot };
   }
 
@@ -125,18 +141,24 @@ export class Dispatcher {
     const origin = this.origins.of(senderId);
     const address = parseAddress(addr);
     if (!origin) {
-      this.write(op, senderId, addr, action, started, 'missing', '未知来源');
+      this.write(op, senderId, addr, action, started, 'missing', {
+        error: '未知来源',
+      });
       return failure('invalid', '未知来源');
     }
     if (!address) {
-      this.write(op, senderId, addr, action, started, 'missing', '地址非法');
+      this.write(op, senderId, addr, action, started, 'missing', {
+        error: '地址非法',
+      });
       return failure('invalid', `地址非法：${addr}`);
     }
     if (
       input !== undefined &&
       (typeof input !== 'object' || input === null || Array.isArray(input))
     ) {
-      this.write(op, senderId, addr, action, started, 'missing', '入参非法');
+      this.write(op, senderId, addr, action, started, 'missing', {
+        error: '入参非法',
+      });
       return failure('invalid', '入参必须是对象');
     }
 
@@ -152,19 +174,20 @@ export class Dispatcher {
       ctx,
     );
 
+    const inputText = describeValue(input);
     if (result.ok) {
-      this.write(op, senderId, addr, action, started, 'ok');
+      this.write(op, senderId, addr, action, started, 'ok', {
+        ...(inputText ? { input: inputText } : {}),
+        ...(describeValue(result.data) === undefined
+          ? {}
+          : { result: describeValue(result.data)! }),
+      });
     } else {
-      this.write(
-        op,
-        senderId,
-        addr,
-        action,
-        started,
-        'error',
-        result.error.message,
-        exitCodeOf(result.error.code),
-      );
+      this.write(op, senderId, addr, action, started, 'error', {
+        error: result.error.message,
+        exitCode: exitCodeOf(result.error.code),
+        ...(inputText ? { input: inputText } : {}),
+      });
     }
     return result;
   }
@@ -192,10 +215,14 @@ export class Dispatcher {
     action: string,
     started: number,
     outcome: RequestLogEntry['outcome'],
-    error?: string,
-    exitCode?: number,
+    extra: {
+      error?: string;
+      exitCode?: number;
+      /** 入参 / 返回摘要（已脱敏、截断）。 */
+      input?: string;
+      result?: string;
+    } = {},
   ): void {
-    if (!this.options.log) return;
     const origin = this.origins.of(senderId);
     const entry: RequestLogEntry = {
       op,
@@ -204,10 +231,13 @@ export class Dispatcher {
       action,
       durationMs: Date.now() - started,
       outcome,
-      ...(error ? { error } : {}),
-      ...(exitCode === undefined ? {} : { exitCode }),
+      ...(extra.error ? { error: extra.error } : {}),
+      ...(extra.exitCode === undefined ? {} : { exitCode: extra.exitCode }),
+      ...(extra.input ? { input: extra.input } : {}),
+      ...(extra.result ? { result: extra.result } : {}),
     };
-    console.log('[ipc]', entry);
+    // 日志窗订阅的是主进程日志：这里不受 console 开关限制，控制台输出另行判断。
+    logRequest(entry, this.options.log === true);
   }
 }
 

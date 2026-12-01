@@ -28,8 +28,15 @@ export function installApplicationMenu(host: ShellHost | null): void {
             const wc = target();
             if (!wc || wc.isDestroyed()) return;
             if (wc.isDevToolsOpened()) wc.closeDevTools();
-            else wc.openDevTools({ mode: 'right' });
+            // 视图是 WebContentsView：停靠在视图里只会挤在页面中间那块区域，
+            // 还会改动视图尺寸。开发者工具一律单开一个窗口。
+            else wc.openDevTools({ mode: 'detach' });
           },
+        },
+        {
+          label: '日志',
+          accelerator: 'CmdOrCtrl+Shift+L',
+          click: () => host?.openLogsWindow(),
         },
         { type: 'separator' },
         { role: 'togglefullscreen' },
