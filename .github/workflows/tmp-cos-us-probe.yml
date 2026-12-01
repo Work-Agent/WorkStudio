@@ -1,0 +1,108 @@
+# 临时测速：在 GitHub runner 上对比美西桶与香港桶的上传速度。
+# 用完即删，只写 _probe 前缀的私有对象，测完删除。
+name: Probe US vs HK upload
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install COS SDK
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          npm install --prefix "$RUNNER_TEMP/probe" cos-nodejs-sdk-v5@2 --no-save --silent
+      - name: Probe
+        env:
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        run: |
+          cat > "$RUNNER_TEMP/probe/probe.cjs" <<'EOF'
+          const COS = require('cos-nodejs-sdk-v5');
+          const fs = require('fs');
+          const crypto = require('crypto');
+
+          const SIZE = 50 * 1024 * 1024;
+          const HARD_TIMEOUT = 5 * 60 * 1000;
+          const file = '/tmp/probe-50mb.bin';
+          fs.writeFileSync(file, Buffer.alloc(SIZE, 0x41));
+
+          const targets = [
+            ['US west default', { bucket: 'esim-sdk-release-usa-1301618848', region: 'na-siliconvalley' }],
+            ['US west accelerate', { bucket: 'esim-sdk-release-usa-1301618848', region: 'na-siliconvalley', domain: 'esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com' }],
+            ['HK default', { bucket: 'proxy-1301618848', region: 'ap-hongkong' }],
+          ];
+
+          function upload(t) {
+            const cos = new COS({
+              SecretId: process.env.COS_SECRET_ID,
+              SecretKey: process.env.COS_SECRET_KEY,
+              Timeout: 120000,
+              ChunkRetryTimes: 4,
+              ...(t.domain ? { Domain: t.domain } : {}),
+            });
+            const key = `_probe/50mb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.bin`;
+            let last = Date.now();
+            let lastPercent = -1;
+            let maxStall = 0;
+            let stallCount = 0;
+            return new Promise((resolve) => {
+              const timer = setTimeout(() => resolve({ error: 'hard-timeout 5min' }), HARD_TIMEOUT);
+              cos.uploadFile(
+                {
+                  Bucket: t.bucket,
+                  Region: t.region,
+                  Key: key,
+                  FilePath: file,
+                  ContentType: 'application/octet-stream',
+                  SliceSize: 4 * 1024 * 1024,
+                  AsyncLimit: 4,
+                  onProgress({ percent }) {
+                    const now = Date.now();
+                    if (percent <= lastPercent) return;
+                    const gap = now - last;
+                    if (gap > 30000) {
+                      stallCount += 1;
+                      maxStall = Math.max(maxStall, gap);
+                    }
+                    last = now;
+                    lastPercent = percent;
+                  },
+                },
+                (error) => {
+                  clearTimeout(timer);
+                  resolve({
+                    error: error ? error.error?.Message || error.message || String(error) : null,
+                    key,
+                    cos,
+                    bucket: t.bucket,
+                    region: t.region,
+                    stallCount,
+                    maxStall,
+                  });
+                },
+              );
+            });
+          }
+
+          (async () => {
+            for (const [label, t] of targets) {
+              const started = Date.now();
+              const r = await upload(t);
+              const seconds = (Date.now() - started) / 1000;
+              if (r.error) {
+                console.log(`${label}: FAIL ${seconds.toFixed(1)}s ${r.error}`);
+                continue;
+              }
+              console.log(
+                `${label}: OK ${seconds.toFixed(1)}s ${(SIZE / 1048576 / seconds).toFixed(2)}MB/s stalls=${r.stallCount} maxGap=${(r.maxStall / 1000).toFixed(0)}s`,
+              );
+              await new Promise((done) => {
+                r.cos.deleteObject({ Bucket: r.bucket, Region: r.region, Key: r.key }, () => done());
+              });
+            }
+          })();
+          EOF
+          node "$RUNNER_TEMP/probe/probe.cjs"
