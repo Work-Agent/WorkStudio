@@ -1,5 +1,5 @@
-# 临时测速：在 GitHub runner 上对比四条上传路径，用于决定镜像桶。
-# 用完即删，不写 latest.json。
+# 临时测速：在 GitHub runner 上对比两条候选上传路径（香港默认 vs 南京加速），
+# 每轮间隔 10 分钟、共 3 轮，捕捉分时段波动。用完即删，不写 latest.json。
 name: Probe COS upload path
 
 on:
@@ -8,7 +8,7 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Install COS SDK
         run: |
@@ -31,9 +31,7 @@ jobs:
 
           const targets = [
             ['HK default', { bucket: 'proxy-1301618848', region: 'ap-hongkong' }],
-            ['NJ default', { bucket: 'ai-1301618848', region: 'ap-nanjing' }],
             ['NJ accelerate', { bucket: 'ai-1301618848', region: 'ap-nanjing', domain: 'ai-1301618848.cos.accelerate.myqcloud.com' }],
-            ['HK accelerate', { bucket: 'proxy-1301618848', region: 'ap-hongkong', domain: 'proxy-1301618848.cos.accelerate.myqcloud.com' }],
           ];
 
           function upload(label, t) {
@@ -79,6 +77,8 @@ jobs:
                     error: error ? error.message || String(error) : null,
                     key,
                     cos,
+                    bucket: t.bucket,
+                    region: t.region,
                     stallCount,
                     maxStall,
                   });
@@ -101,11 +101,15 @@ jobs:
               );
               await new Promise((done) => {
                 r.cos.deleteObject(
-                  { Bucket: t.bucket, Region: t.region, Key: r.key },
+                  { Bucket: r.bucket, Region: r.region, Key: r.key },
                   () => done(),
                 );
               });
             }
           })();
           EOF
-          node "$RUNNER_TEMP/probe/probe.cjs"
+          for round in 1 2 3; do
+            echo "===== round $round $(date -u +%H:%M:%SZ) ====="
+            node "$RUNNER_TEMP/probe/probe.cjs"
+            [ "$round" = 3 ] || sleep 600
+          done
