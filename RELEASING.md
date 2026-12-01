@@ -2,7 +2,10 @@
 
 ## 版本规则
 
-- 应用版本在根 `package.json`，tag 为 `vX.Y.Z`，两者必须一致；tag 只负责触发发布。
+- 应用版本以 tag 为准：`vX.Y.Z` 就是安装包版本，打包时由 workflow 用
+  `extraMetadata.version` 覆盖进包内（不需要事先改根 `package.json`）。
+- 根 `package.json` 的 `version` 只服务本地 `pnpm package` / `make`，与 tag 不一致
+  不影响发布；主仓库不发 npm，没有对外版本一说。
 - SDK 版本在 `packages/sdk/package.json`，独立于应用版本，是否发布由它和 npm `latest` 的比较结果决定。
 - SDK 只在有变化时 bump 并发布；没变化的 release 跳过 npm，因此 SDK 版本会跳号。
 - 预发布 tag（`-beta` / `-rc`）不发布 SDK。
@@ -20,15 +23,14 @@
 ## 发版步骤
 
 1. 本地跑 `pnpm verify` 和 `pnpm test:e2e`。
-2. 修改根 `package.json` 版本。
-3. 如果本次 SDK 有变化，bump `packages/sdk/package.json` 版本（patch 或 minor 即可，不必与应用版本相同）；没有变化则不要动。
-4. 提交，打 tag `vX.Y.Z`，推送 tag。
-5. GitHub Actions：
-   - `verify`：校验 tag / 根版本、运行 `scripts/release-sdk.mjs`、typecheck / lint / build；
+2. 如果本次 SDK 有变化，bump `packages/sdk/package.json` 版本（patch 或 minor 即可，不必与应用版本相同）；没有变化则不要动。
+3. 提交，打 tag `vX.Y.Z`，推送 tag（tag 就是应用版本，不用改根 `package.json`）。
+4. GitHub Actions：
+   - `verify`：运行 `scripts/release-sdk.mjs`、typecheck / lint / build；
    - `sdk`：按判定发布 npm，并把 tarball 挂到 draft Release；
-   - `build`：三平台打包并上传安装包；
+   - `build`：三平台打包（包内版本取 tag）并上传安装包；
    - `publish`：等 `build` 和 `sdk` 都成功后再公开 Release，并在 release notes 里标注 SDK 版本。
-6. 如果 `sdk` 失败，Release 保持 draft；修复后重跑对应 tag 的 workflow。
+5. 如果 `sdk` 失败，Release 保持 draft；修复后重跑对应 tag 的 workflow。
 
 ## 腾讯云 COS 镜像
 
