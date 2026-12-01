@@ -334,16 +334,36 @@ export class SessionAgent {
     await this.session.compact(instructions);
   }
 
+  /** 会话是否真的绑定了一个可用模型（`unknown` 占位不算）。 */
+  private hasModel(): boolean {
+    const model = this.session.model as
+      | { provider?: string; id?: string }
+      | undefined;
+    return (
+      model != null && model.provider !== 'unknown' && model.id !== 'unknown'
+    );
+  }
+
   setModel(provider: string, modelId: string): Promise<void> {
     const model = this.modelRuntime
       .getAvailableSnapshot()
       .find((item) => item.provider === provider && item.id === modelId);
     if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
-    return this.session.setModel(model as never).then(() => {
-      this.settingsManager.setDefaultModelAndProvider(provider, modelId);
-      this.contextUsageCache = null;
-      this.emitStatus();
-    });
+    return this.session
+      .setModel(model as never)
+      .catch((error: unknown) => {
+        // pi 在供应商凭证不可用时报 `No API key for …`：翻译成用户能照做的动作。
+        const message = error instanceof Error ? error.message : String(error);
+        if (/no api key|unauthorized|401|auth/i.test(message)) {
+          throw new Error(`凭证已失效，请重新登录 ${provider}（${message}）`);
+        }
+        throw error;
+      })
+      .then(() => {
+        this.settingsManager.setDefaultModelAndProvider(provider, modelId);
+        this.contextUsageCache = null;
+        this.emitStatus();
+      });
   }
 
   setThinkingLevel(level: string): void {
@@ -476,7 +496,8 @@ export class SessionAgent {
    * 所以这里退到目录里的第一个可用模型，并把默认值写回去。
    */
   private adoptAvailableModel(): void {
-    if (this.session.model) return;
+    // 注意：pi 可能给一个 `unknown/unknown` 占位模型，它 truthy 但不可用。
+    if (this.hasModel()) return;
     const first = this.modelRuntime.getAvailableSnapshot()[0];
     if (!first) return;
     void this.setModel(first.provider, first.id).catch(() => undefined);
