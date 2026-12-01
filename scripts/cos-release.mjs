@@ -402,8 +402,18 @@ const cos = client();
 // 上传（安装包与 feed）走加速域名；清单读取与桶内复制走默认域名。
 const uploadCos = UPLOAD_DOMAIN ? client(UPLOAD_DOMAIN) : cos;
 try {
-  if (command === 'upload') await upload(uploadCos, options);
-  else if (command === 'manifest') await manifest(cos, options);
+  if (command === 'upload') {
+    try {
+      await upload(uploadCos, options);
+    } catch (error) {
+      // 加速域名未开通或刚提交还没生效时，请求会在第一个分片上直接失败，
+      // 没有写入任何对象；回退默认域名重跑即可，不必让整个镜像失败。
+      const code = error?.error?.Code ?? error?.code;
+      if (!UPLOAD_DOMAIN || code !== 'BucketAccelerateNotEnabled') throw error;
+      console.warn('全球加速未生效，回退默认域名上传');
+      await upload(cos, options);
+    }
+  } else if (command === 'manifest') await manifest(cos, options);
   else usage();
 } catch (error) {
   console.error(error?.error?.Message ?? error?.message ?? String(error));
