@@ -11,8 +11,11 @@ export function providerCatalog(
   runtime: ModelRuntime,
   customProviderIds: string[],
   configs: Record<string, ProviderConfigView> = {},
+  /** 宿主预置的账号入口：不可删除。 */
+  presetIds: readonly string[] = [],
 ): ProviderInfoView[] {
   const custom = new Set(customProviderIds);
+  const presets = new Set(presetIds);
   const available = new Set(
     runtime.getAvailableSnapshot().map((m) => `${m.provider}/${m.id}`),
   );
@@ -39,6 +42,7 @@ export function providerCatalog(
       id: p.id,
       name: p.name,
       builtin: !custom.has(p.id),
+      ...(presets.has(p.id) ? { preset: true } : {}),
       ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
       configured: status.configured,
       ...(status.source ? { authSource: status.source } : {}),

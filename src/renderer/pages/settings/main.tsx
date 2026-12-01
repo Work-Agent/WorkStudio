@@ -91,6 +91,8 @@ interface ProviderView {
   name: string;
   configured: boolean;
   builtin: boolean;
+  /** 宿主预置的账号入口：不可删除。 */
+  preset?: boolean;
   authTypes: ProviderAuthType[];
   loginUrl?: string;
   authType?: ProviderAuthType;
@@ -852,17 +854,19 @@ function ModelsCard() {
                     </div>
                   ) : (
                     <div className="flex items-center gap-1">
-                      {!provider.builtin && (
-                        <Button
-                          onClick={() =>
-                            void run('agent', 'providers', 'delete', {
-                              providerId: provider.id,
-                            }).catch(report)
-                          }
-                        >
-                          删除
-                        </Button>
-                      )}
+                      {!provider.builtin &&
+                        !provider.preset &&
+                        !provider.configured && (
+                          <Button
+                            onClick={() =>
+                              void run('agent', 'providers', 'delete', {
+                                providerId: provider.id,
+                              }).catch(report)
+                            }
+                          >
+                            删除
+                          </Button>
+                        )}
                       {supportsApiKey && (
                         <Button
                           disabled={busy !== null}
@@ -983,15 +987,21 @@ function ModelsCard() {
               >
                 编辑
               </Button>
-              <Button
-                onClick={() =>
-                  void run('agent', 'providers', 'delete', {
-                    providerId: id,
-                  }).catch(report)
-                }
-              >
-                删除
-              </Button>
+              {(() => {
+                const info = models.providers.find((item) => item.id === id);
+                if (!info || info.preset || info.configured) return null;
+                return (
+                  <Button
+                    onClick={() =>
+                      void run('agent', 'providers', 'delete', {
+                        providerId: id,
+                      }).catch(report)
+                    }
+                  >
+                    删除
+                  </Button>
+                );
+              })()}
             </div>
           ))}
           {Object.keys(config.providers).length === 0 && (

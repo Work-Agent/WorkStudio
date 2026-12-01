@@ -321,6 +321,7 @@ export class AgentApp {
       this.modelRuntime,
       customProviderIds,
       this.modelStore.readView().providers,
+      Object.keys(DEFAULT_PROVIDERS),
     );
   }
 
@@ -342,7 +343,18 @@ export class AgentApp {
     await this.refreshModels();
   }
 
+  /**
+   * 删除供应商只是一次「清理误加的配置」：预置账号入口不能删（删了登录入口就悬空，
+   * 下次登录还会被补回），有凭证的要先退出登录 / 清除 API Key。
+   */
   async deleteProvider(providerId: string): Promise<void> {
+    if (DEFAULT_PROVIDERS[providerId]) {
+      throw new Error(`预置供应商不能删除：${providerId}`);
+    }
+    const credential = await this.credentials.read(providerId);
+    if (credential) {
+      throw new Error(`先退出登录或清除 API Key，再删除：${providerId}`);
+    }
     await this.modelStore.deleteProvider(providerId);
     await this.refreshModels();
   }

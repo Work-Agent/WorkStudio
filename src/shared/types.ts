@@ -63,6 +63,8 @@ export interface ProviderInfoView {
   name: string;
   /** 内置（pi 目录） / 自定义（models.json）。 */
   builtin: boolean;
+  /** 宿主预置（随应用发布的账号入口）：不可删除，删了也会被补回。 */
+  preset?: boolean;
   baseUrl?: string;
   configured: boolean;
   /** 配置来源：stored / runtime / environment / models_json_key… */
