@@ -146,6 +146,7 @@ export function SnapshotsPanel({
       total: number;
       status: 'running' | 'paused' | 'done' | 'stopped' | 'error';
       message?: string;
+      reason?: 'exhausted' | 'max' | 'stopped' | 'login' | 'error';
     };
   }>('web', 'web', {});
   const crawl = webState.crawl ?? null;
@@ -153,6 +154,8 @@ export function SnapshotsPanel({
   // 面板要能回到可用的空闲状态。
   const crawling = crawl?.status === 'running' ? crawl : null;
   const paused = crawl?.status === 'paused';
+  /** 刚采完（同一站点）：在框里说明是「队列走完」还是「到页数上限」。 */
+  const finished = crawl?.status === 'done' && !crawling && !paused;
 
   const reload = useCallback((): void => {
     void command<SnapshotEntry[]>('web', 'web', 'list', {})
@@ -372,25 +375,24 @@ export function SnapshotsPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // 采集由别处发起（或继续）时，把输入框补成它抓的站点。
+  // 采集进行中（或等登录）时，把输入框补成它抓的站点；结束态不再回填，
+  // 否则下次打开面板会带着上一个站点的地址。
   useEffect(() => {
-    const running = webState.crawl;
-    if (!running?.domain) return;
+    const active = webState.crawl;
+    if (!active?.domain) return;
+    if (active.status !== 'running' && active.status !== 'paused') return;
     setValue((current) =>
-      current.trim() ? current : `https://${running.domain}/`,
+      current.trim() ? current : `https://${active.domain}/`,
     );
     setAdding(true);
-  }, [webState.crawl?.domain]);
+  }, [webState.crawl?.domain, webState.crawl?.status]);
 
-  // 采集走完就把表单收起来，列表跟上；出错要说出来。
+  // 采集结束：刷新列表，结束时给出「怎么结束的」；出错要说出来。
   useEffect(() => {
     const status = webState.crawl?.status;
     if (status !== 'done' && status !== 'error') return;
     if (status === 'error') {
       notifyError(webState.crawl?.message ?? '采集失败', 'snapshots');
-    } else {
-      setAdding(false);
-      setValue('');
     }
     setBusy(null);
     reload();
@@ -619,38 +621,49 @@ export function SnapshotsPanel({
               )}
             </div>
 
-            <input
-              ref={inputRef}
-              data-testid="snapshots-url"
-              value={value}
-              disabled={Boolean(crawling) || paused}
-              onChange={(event) => setValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && ready) void capture();
-                if (event.key === 'Escape') setAdding(false);
-              }}
-              placeholder="https://example.com"
-              spellCheck={false}
-              autoComplete="off"
-              className="mb-1 h-8 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] outline-none transition-colors placeholder:text-zinc-400 focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
-            />
-            <label className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-              最多页数
-              <input
-                data-testid="snapshots-max"
-                type="number"
-                min={1}
-                max={200}
-                value={maxPages}
-                disabled={Boolean(crawling) || paused}
-                onChange={(event) =>
-                  setMaxPages(Number(event.target.value) || 1)
-                }
-                className="h-6 w-14 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] outline-none focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
-              />
-              <span>页</span>
-            </label>
+            {!crawling && !paused && (
+              <>
+                <input
+                  ref={inputRef}
+                  data-testid="snapshots-url"
+                  value={value}
+                  disabled={Boolean(crawling) || paused}
+                  onChange={(event) => setValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && ready) void capture();
+                    if (event.key === 'Escape') setAdding(false);
+                  }}
+                  placeholder="https://example.com"
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="mb-1 h-8 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] outline-none transition-colors placeholder:text-zinc-400 focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
+                />
+                <label className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  最多页数
+                  <input
+                    data-testid="snapshots-max"
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={maxPages}
+                    disabled={Boolean(crawling) || paused}
+                    onChange={(event) =>
+                      setMaxPages(Number(event.target.value) || 1)
+                    }
+                    className="h-6 w-14 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] outline-none focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
+                  />
+                  <span>页</span>
+                </label>
+              </>
+            )}
 
+            {finished && (
+              <p className="mb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                {webState.crawl?.reason === 'max'
+                  ? `上次采集到页数上限（${webState.crawl?.done} 页），调大页数可继续`
+                  : `上次采集：队列已走完（${webState.crawl?.done} 页）`}
+              </p>
+            )}
             {paused ? (
               <>
                 <p className="mb-1 text-[11px] leading-snug text-amber-700 dark:text-amber-400">

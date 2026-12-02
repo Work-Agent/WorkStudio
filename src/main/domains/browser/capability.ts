@@ -45,12 +45,15 @@ export interface BrowserCaptureView {
 export type CrawlStatus = 'running' | 'paused' | 'done' | 'stopped' | 'error';
 
 export interface CrawlProgress {
+  /** 采集的种子地址（不是当前页）：队列走完后还能据此继续采。 */
   url: string;
   domain: string;
   done: number;
   total: number;
   status: CrawlStatus;
   message?: string;
+  /** 结束原因：队列走完 / 到达页数上限 / 人工停止 / 需要登录 / 出错。 */
+  reason?: 'exhausted' | 'max' | 'stopped' | 'login' | 'error';
 }
 
 export type CrawlPageHandler = (
@@ -68,6 +71,7 @@ export interface CrawlOptions {
 interface CrawlSession {
   windowId: string;
   tabId: string;
+  seed: string;
   origin: string;
   queue: string[];
   seen: Set<string>;
@@ -78,6 +82,10 @@ interface CrawlSession {
   resume: (() => void) | null;
   /** 已经做过「点菜单/开关标签」探索的页数：只在入口页上做，避免无限点击。 */
   exploredPages: number;
+  /** 最近访问的页面：前沿走空时从这里再做一轮菜单探索。 */
+  lastUrl: string | null;
+  /** 本轮前沿的交互探索是否已经做过（防重复）。 */
+  frontierExplored: boolean;
   onPage: CrawlPageHandler;
   report: (progress: CrawlProgress) => void;
 }
@@ -361,6 +369,7 @@ export class BrowserCapability {
     const session: CrawlSession = {
       windowId,
       tabId: tab.id,
+      seed: normalized,
       origin: new URL(normalized).origin,
       queue: [],
       seen: new Set(),
@@ -370,6 +379,8 @@ export class BrowserCapability {
       stopped: false,
       resume: null,
       exploredPages: 0,
+      lastUrl: null,
+      frontierExplored: false,
       onPage,
       report,
     };
@@ -437,11 +448,30 @@ export class BrowserCapability {
         await new Promise<void>((resolve) => {
           session.resume = resolve;
         });
+        if (session.stopped) return;
+        // 登录完成后界面通常换了：先把这个页面重新读一遍，把新出现的
+        // 链接和菜单补进队列，否则「继续」只是在原来的短队列上跑完就结束。
+        await this.afterResume(session);
         continue;
       }
       const next = session.queue.shift();
-      if (!next) break;
+      if (!next) {
+        // 队列空了不等于站点采完：SPA 的导航藏在菜单 / 按钮里。
+        // 先对当前页做一轮交互探索，能发现新页面就接着跑。
+        if (
+          session.frontierExplored ||
+          session.done >= session.max ||
+          session.done === 0
+        ) {
+          break;
+        }
+        session.frontierExplored = true;
+        await this.exploreIn(session, session.lastUrl ?? session.seed);
+        if (session.queue.length === 0) break;
+        continue;
+      }
       const url = next;
+      session.lastUrl = url;
       if (this.openView) {
         await this.openView(session.windowId, {
           id: session.tabId,
@@ -487,7 +517,57 @@ export class BrowserCapability {
       // 后台类站点没有可爬链接：点一遍菜单 / 标签 / 按钮，把新页面也收进来。
       if (session.exploredPages < 2) await this.exploreIn(session, url);
     }
-    this.emitCrawl(session, session.stopped ? 'stopped' : 'done');
+    if (session.stopped) {
+      this.emitCrawl(session, 'stopped', undefined, 'stopped');
+      return;
+    }
+    // 结束原因要说清楚：队列走完 ≠ 站点采完，达到页数上限还能继续采。
+    if (session.done >= session.max) {
+      this.emitCrawl(session, 'done', '已达页数上限，可以再采一批', 'max');
+      return;
+    }
+    this.emitCrawl(session, 'done', '队列已走完', 'exhausted');
+  }
+
+  /**
+   * 继续采集时的补发现：读当前页 → 还是登录页就继续等 → 否则收进快照、
+   * 把新的链接 / 可点元素再排一轮。
+   */
+  private async afterResume(session: CrawlSession): Promise<void> {
+    const host = this.host;
+    if (!host || session.stopped) return;
+    const page = await this.captureIn(session.windowId, session.tabId);
+    if (LOGIN_FORM.test(page.html)) {
+      session.paused = true;
+      this.emitCrawl(
+        session,
+        'paused',
+        '页面仍然是登录页：完成登录后再点继续',
+        'login',
+      );
+      return;
+    }
+    if (!session.seen.has(page.url) && session.done < session.max) {
+      session.seen.add(page.url);
+      session.done += 1;
+      await session.onPage(
+        page,
+        session.done,
+        session.done + session.queue.length,
+      );
+    }
+    for (const href of linksOf(page.html, page.url)) {
+      const next = normalizePageUrl(href);
+      if (!next || session.seen.has(next)) continue;
+      if (new URL(next).origin !== session.origin) continue;
+      session.seen.add(next);
+      session.queue.push(next);
+    }
+    // 登录后的界面是新的前沿：重新读页面、重新做交互探索。
+    session.exploredPages = 0;
+    session.frontierExplored = false;
+    session.lastUrl = page.url;
+    this.emitCrawl(session, 'running', '已继续：发现登录后的页面');
   }
 
   /**
@@ -560,14 +640,16 @@ export class BrowserCapability {
     session: CrawlSession,
     status: CrawlStatus,
     message?: string,
+    reason?: CrawlProgress['reason'],
   ): void {
     session.report({
-      url: session.queue[0] ?? '',
+      url: session.seed,
       domain: new URL(session.origin).hostname,
       done: session.done,
       total: Math.max(session.done + session.queue.length, session.max),
       status,
       ...(message ? { message } : {}),
+      ...(reason ? { reason } : {}),
     });
   }
 
