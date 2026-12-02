@@ -385,3 +385,61 @@ export function capturePage(): {
     icon: iconOf(),
   };
 }
+
+/**
+ * 页面上「可以点的导航类元素」：菜单项 / 树节点 / 标签页 / 链接 / 按钮。
+ *
+ * 采集整个站点时，SPA 后台往往没有可爬的 <a href>，只有菜单和按钮；
+ * 这里给出一份可点的清单，采集循环按条目依次点击、抓页面、返回。
+ * 与 capturePage 一样只能自包含（宿主用 toString 注入）。
+ */
+export function listInteractive(): Array<{ label: string; role: string }> {
+  const DANGER =
+    /(删除|移除|退出|登出|注销|清空|重置|delete|remove|logout|log out|sign out|reset)/i;
+  const selector =
+    'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
+  const seen = new Set<string>();
+  const out: Array<{ label: string; role: string }> = [];
+  for (const element of Array.from(document.querySelectorAll(selector))) {
+    const node = element as HTMLElement;
+    // <a href> 交给链接采集，这里只负责「点了才知道」的菜单 / 标签 / 按钮。
+    if (node.tagName === 'A') continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    const style = getComputedStyle(node);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    const label = (node.innerText || node.getAttribute('aria-label') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    if (!label || label.length > 24) continue;
+    if (DANGER.test(label)) continue;
+    const role = node.getAttribute('role') || node.tagName.toLowerCase();
+    const key = `${role}\u0000${label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label, role });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+/** 按「角色 + 文本」点一下：采集循环用它展开菜单 / 切换标签。 */
+export function clickInteractive(label: string, role: string): boolean {
+  const selector =
+    'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
+  for (const element of Array.from(document.querySelectorAll(selector))) {
+    const node = element as HTMLElement;
+    const text = (node.innerText || node.getAttribute('aria-label') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    const current = node.getAttribute('role') || node.tagName.toLowerCase();
+    if (text !== label || current !== role) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    node.click();
+    return true;
+  }
+  return false;
+}

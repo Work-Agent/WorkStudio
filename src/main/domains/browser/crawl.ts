@@ -11,6 +11,11 @@ const SKIP_EXT =
 
 export type Fetcher = (url: string) => Promise<Response>;
 
+export interface DiscoverOptions {
+  /** 发现阶段的总预算（毫秒）；超时就带着已找到的页面继续。 */
+  budgetMs?: number;
+}
+
 export function normalizePageUrl(value: string): string | null {
   try {
     const url = new URL(value);
@@ -28,6 +33,7 @@ async function textOf(url: string, fetcher: Fetcher): Promise<string> {
     if (!response.ok) return '';
     return await response.text();
   } catch {
+    // 超时 / DNS / TLS 失败都当作「没有这份文件」：发现阶段是尽力而为。
     return '';
   }
 }
@@ -93,11 +99,18 @@ export async function discoverPages(
   seed: string,
   max: number,
   fetcher: Fetcher = (url) => fetch(url),
+  options: DiscoverOptions = {},
 ): Promise<string[]> {
   const start = normalizePageUrl(seed);
   if (!start) return [];
   const origin = new URL(start).origin;
   const limit = Math.max(1, Math.min(max, 200));
+  const budgetMs = options.budgetMs ?? 12_000;
+  const startedAt = Date.now();
+  const timed: Fetcher = (url) =>
+    Date.now() - startedAt > budgetMs
+      ? Promise.reject(new Error('发现预算已用完'))
+      : fetcher(url);
   const ordered: string[] = [start];
   const seen = new Set<string>([start]);
 
@@ -111,15 +124,15 @@ export async function discoverPages(
     ordered.push(url);
   };
 
-  for (const root of await sitemapRoots(origin, fetcher)) {
-    for (const loc of await locsOf(root, fetcher, 1)) {
+  for (const root of await sitemapRoots(origin, timed)) {
+    for (const loc of await locsOf(root, timed, 1)) {
       add(loc);
       if (ordered.length >= limit) return ordered;
     }
   }
 
   // 种子页的链接补齐 sitemap 之外的新页面（例如列表页、分页）。
-  const html = await textOf(start, fetcher);
+  const html = await textOf(start, timed);
   for (const href of linksOf(html, start)) {
     add(href);
     if (ordered.length >= limit) break;

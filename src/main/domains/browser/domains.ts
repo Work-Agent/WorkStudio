@@ -12,7 +12,7 @@ import type { ResourceAdapter } from '../../transport/resource.ts';
 import type { WebCache } from '../../transport/web-cache.ts';
 import type { CommandContext } from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
-import type { BrowserCapability } from './capability.ts';
+import type { BrowserCapability, CrawlProgress } from './capability.ts';
 
 // ─── browser ─────────────────────────────────────────────────
 
@@ -229,6 +229,14 @@ export function defineCaptureResources(
   };
 }
 
+function hostOfUrl(value: string): string {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return value;
+  }
+}
+
 // ─── web（内建 Biz Domain） ──────────────────────────────────
 
 export function defineWebResource(
@@ -248,7 +256,7 @@ export function defineWebResource(
   const writerOf = (ctx: CommandContext): string | undefined =>
     ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined;
   /** 站点采集的进行中状态：清单与面板都从快照里读。 */
-  let crawl: { url: string; done: number; total: number } | null = null;
+  let crawl: CrawlProgress | null = null;
   resource.snapshot(() => ({
     cache: cache.directory,
     ...(crawl ? { crawl } : {}),
@@ -297,22 +305,26 @@ export function defineWebResource(
     },
   });
   resource.command('crawl', {
-    summary: '采集整个站点',
+    summary: '采集站点（可暂停 / 继续，后台进行）',
     args: {
       url: { type: 'string', required: true },
       max: { type: 'number' },
     },
-    run: async (input, ctx) => {
+    run: (input, ctx) => {
       if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
       if (!save) throw new CallFailure('failed', '工作区写入未接入');
-      if (crawl) throw new CallFailure('failed', '已有采集任务在运行');
+      if (crawl && crawl.status !== 'done' && crawl.status !== 'stopped') {
+        throw new CallFailure('failed', '已有采集任务在运行');
+      }
       const writer = writerOf(ctx);
       const url = String(input.url);
       const max = Math.min(Math.max(Number(input.max) || 50, 1), 200);
-      crawl = { url, done: 0, total: 0 };
-      resource.publish();
-      try {
-        const captured = await browser.crawl(
+      // 已经有快照的页面不再抓：再次采集就是接着上次继续。
+      const cached = new Set(cache.list().map((doc) => doc.url));
+      // 采集是持续过程：命令立刻返回，进度靠 `web/web` 快照跟着看，
+      // 否则卡在登录页时会连调用方的 Promise 一起挂住。
+      void browser
+        .crawl(
           url,
           max,
           async (page, done, total) => {
@@ -326,15 +338,53 @@ export function defineWebResource(
             });
             const file = await save(page.url, undefined, writer);
             cache.attachFile(page.url, file.ref);
-            crawl = { url, done, total };
+            if (crawl) crawl = { ...crawl, done, total };
             resource.publish();
           },
-        );
-        return { captured };
-      } finally {
-        crawl = null;
-        resource.publish();
-      }
+          {
+            report: (progress) => {
+              crawl = progress;
+              resource.publish();
+            },
+            skip: (target) => cached.has(target),
+          },
+        )
+        .catch((error: unknown) => {
+          crawl = {
+            url,
+            domain: hostOfUrl(url),
+            done: crawl?.done ?? 0,
+            total: crawl?.total ?? max,
+            status: 'error',
+            message: error instanceof Error ? error.message : String(error),
+          };
+          resource.publish();
+        });
+      return { started: true };
+    },
+  });
+  resource.command('crawlResume', {
+    summary: '继续采集（登录完成后）',
+    args: {},
+    run: () => {
+      browser?.resumeCrawl();
+      return null;
+    },
+  });
+  resource.command('crawlPause', {
+    summary: '暂停采集',
+    args: {},
+    run: () => {
+      browser?.pauseCrawl('已暂停；点「继续采集」接着走');
+      return null;
+    },
+  });
+  resource.command('crawlStop', {
+    summary: '停止采集',
+    args: {},
+    run: () => {
+      browser?.stopCrawl();
+      return null;
     },
   });
   resource.command('removeSite', {
@@ -348,31 +398,39 @@ export function defineWebResource(
       return null;
     },
   });
+  /** 采集一页：写缓存 + 落成工作区 Markdown，两个入口（当前页 / 给定地址）共用。 */
+  const capturePage = async (ctx: CommandContext): Promise<unknown> => {
+    if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
+    const page = await browser.capture();
+    const saved = await cache.save({
+      url: page.url,
+      title: page.title,
+      markdown: page.markdown,
+      ...(page.excerpt ? { excerpt: page.excerpt } : {}),
+      capturedAt: Date.now(),
+      ...(page.icon ? { icon: page.icon } : {}),
+    });
+    if (save) {
+      const file = await save(page.url, undefined, writerOf(ctx));
+      cache.attachFile(page.url, file.ref);
+      resource.publish();
+      const doc = await cache.get(page.url);
+      return { ref: doc ? cache.refOfDoc(doc) : file.ref };
+    }
+    resource.publish();
+    return saved;
+  };
+
   resource.command('capture', {
     summary: '采集网页为快照',
     args: { url: { type: 'string', required: true } },
-    run: async (_input, ctx) => {
-      if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
-      const page = await browser.capture();
-      const saved = await cache.save({
-        url: page.url,
-        title: page.title,
-        markdown: page.markdown,
-        ...(page.excerpt ? { excerpt: page.excerpt } : {}),
-        capturedAt: Date.now(),
-        ...(page.icon ? { icon: page.icon } : {}),
-      });
-      // 同时落成工作区里的 Markdown：清单条目打开时走 markdown 编辑器。
-      if (save) {
-        const file = await save(page.url, undefined, writerOf(ctx));
-        cache.attachFile(page.url, file.ref);
-        resource.publish();
-        const doc = await cache.get(page.url);
-        return { ref: doc ? cache.refOfDoc(doc) : file.ref };
-      }
-      resource.publish();
-      return saved;
-    },
+    run: (_input, ctx) => capturePage(ctx),
+  });
+  // 「加入当前页」：站点已经采过之后，随手打开的页面也能进快照。
+  resource.command('captureActive', {
+    summary: '把当前网页加入快照',
+    args: {},
+    run: (_input, ctx) => capturePage(ctx),
   });
   resource.command('save', {
     summary: '保存快照为工作区资源',

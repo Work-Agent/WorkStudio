@@ -38,6 +38,9 @@ import {
   type CaptureStates,
 } from './domains.ts';
 
+/** 登录页判据：有密码输入框才算，普通表单不拦。 */
+const LOGIN_FORM = /<input[^>]+type=["']password["']/i;
+
 export class BrowserModule implements DomainModule {
   readonly id = 'browser';
   readonly dependencies = ['shell', 'workspace'] as const;
@@ -60,6 +63,7 @@ export class BrowserModule implements DomainModule {
   private registry: DomainRegistry | null = null;
   private offWorkspace: (() => void) | null = null;
   private offWindows: (() => void) | null = null;
+  private offSettled: (() => void) | null = null;
   private offPreferences: (() => void) | null = null;
   private appliedProxy: string | null = null;
 
@@ -90,6 +94,11 @@ export class BrowserModule implements DomainModule {
 
   start(): void {
     registerWebAdapter(this.transport, this.cache);
+    // 数据层白名单：域名已经采过（缓存里有它的页面），后续在这个域里打开的
+    // 页面自动补进快照；没采过的域名一律不碰。
+    this.offSettled = this.capability.onPageSettled((windowId, viewId) => {
+      void this.autoCapture(windowId, viewId).catch(() => undefined);
+    });
     const registry = this.registry;
     if (registry) {
       if (this.layout) {
@@ -138,6 +147,8 @@ export class BrowserModule implements DomainModule {
   }
 
   stop(): void {
+    this.offSettled?.();
+    this.offSettled = null;
     this.offWorkspace?.();
     this.offWorkspace = null;
     this.offWindows?.();
@@ -181,6 +192,41 @@ export class BrowserModule implements DomainModule {
    * 快照写成工作区里的 Markdown。发起窗口的工作区由命令来源给出；
    * 助手 / 服务发起的采集没有窗口归属，才回落到默认工作区。
    */
+  /** 已采集域名的新页面自动进快照：单页采集的「顺手版」。 */
+  private async autoCapture(windowId: string, viewId: string): Promise<void> {
+    const page = await this.capability.captureIn(windowId, viewId);
+    // 登录页不进快照：没有账号密码抓不到内容，存下来只是噪声。
+    if (LOGIN_FORM.test(page.html)) return;
+    let host: string;
+    try {
+      host = new URL(page.url).hostname;
+    } catch {
+      return;
+    }
+    const cached = this.cache.list();
+    const hostOf = (value: string): string => {
+      try {
+        return new URL(value).hostname;
+      } catch {
+        return '';
+      }
+    };
+    // 白名单就是「这个域已经有快照」：没有就什么都不做。
+    if (!cached.some((doc) => hostOf(doc.url) === host)) return;
+    if (cached.some((doc) => doc.url === page.url)) return;
+    await this.cache.save({
+      url: page.url,
+      title: page.title,
+      markdown: page.markdown,
+      ...(page.excerpt ? { excerpt: page.excerpt } : {}),
+      capturedAt: Date.now(),
+      ...(page.icon ? { icon: page.icon } : {}),
+    });
+    const file = await this.saveSnapshot(page.url).catch(() => null);
+    if (file) this.cache.attachFile(page.url, file.ref);
+    this.registry?.define('web').resource('web').publish();
+  }
+
   private async saveSnapshot(
     url: string,
     ref?: string,

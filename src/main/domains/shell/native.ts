@@ -102,6 +102,10 @@ export class ShellHost {
   >();
   private readonly windowActivatedListeners = new Set<(id: string) => void>();
   private readonly windowResizedListeners = new Set<(id: string) => void>();
+  /** 网页视图加载完成：宿主用它做「已采集域名的后续页面自动进快照」。 */
+  private readonly pageSettledListeners = new Set<
+    (windowId: string, viewId: string) => void
+  >();
   private readonly layouts = new Map<string, LayoutSnapshot>();
   private logWindow: BrowserWindow | null = null;
   private seq = 0;
@@ -131,6 +135,13 @@ export class ShellHost {
   ): () => void {
     this.viewClosedListeners.add(listener);
     return () => this.viewClosedListeners.delete(listener);
+  }
+
+  onWebPageSettled(
+    listener: (windowId: string, viewId: string) => void,
+  ): () => void {
+    this.pageSettledListeners.add(listener);
+    return () => this.pageSettledListeners.delete(listener);
   }
 
   onWindowActivated(listener: (id: string) => void): () => void {
@@ -502,6 +513,10 @@ export class ShellHost {
       view.webContents.on('did-navigate', (_event: unknown, url: string) => {
         if (!isLoopbackCallback(url)) return;
         setTimeout(() => this.closeView(windowId, id), 1200);
+      });
+      view.webContents.on('did-stop-loading', () => {
+        for (const listener of this.pageSettledListeners)
+          listener(windowId, id);
       });
     }
     hardenWebContents(view.webContents, {
