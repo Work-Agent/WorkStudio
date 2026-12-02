@@ -9,9 +9,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  BookOpen,
   Brain,
-  Check,
   ChevronDown,
   GripHorizontal,
   Maximize2,
@@ -89,13 +87,7 @@ function Assistant() {
   // 模型列表来自状态路径订阅：设置页增删模型后面板立即跟随，不依赖当前模型变化。
   const models = useModels();
   const [thinkingLevels, setThinkingLevels] = useState<ThinkingLevel[]>([]);
-  const [menu, setMenu] = useState<'model' | 'thinking' | 'skills' | null>(
-    null,
-  );
-  const [skills, setSkills] = useState<
-    Array<{ name: string; description: string }>
-  >([]);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [menu, setMenu] = useState<'model' | 'thinking' | null>(null);
   const [acIdx, setAcIdx] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -167,25 +159,6 @@ function Assistant() {
       if (r.ok) setThinkingLevels((r.data as ThinkingLevel[]) ?? []);
     });
   }, [agent?.provider, agent?.modelId]);
-
-  useEffect(() => {
-    void bridge
-      ?.cmd<Array<{ name: string; description: string; builtin?: boolean }>>(
-        'skills.list',
-      )
-      .then((response) => {
-        if (!response.ok) return;
-        setSkills(response.data);
-        // 内置技能默认勾选；其余技能由用户按需勾选。
-        setSelectedSkills((current) =>
-          current.length > 0
-            ? current
-            : response.data
-                .filter((skill) => skill.builtin)
-                .map((skill) => skill.name),
-        );
-      });
-  }, [activePath]);
 
   // 从会话列表重新打开已关闭的标签时恢复显示。
   useEffect(() => {
@@ -315,7 +288,6 @@ function Assistant() {
     await api.cmd('session.prompt', {
       text: value,
       newSession: !activePath,
-      activeSkills: selectedSkills,
     });
   };
 
@@ -325,14 +297,6 @@ function Assistant() {
     setInputScrollTop(0);
     setAcDismissed(true);
     textareaRef.current?.focus();
-  };
-
-  const toggleSkill = async (name: string): Promise<void> => {
-    const next = selectedSkills.includes(name)
-      ? selectedSkills.filter((item) => item !== name)
-      : [...selectedSkills, name];
-    setSelectedSkills(next);
-    void bridge?.cmd('skills.setActive', { names: next });
   };
 
   const [dragging, setDragging] = useState(false);
@@ -875,60 +839,6 @@ function Assistant() {
                         {level}
                       </button>
                     ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* 技能选择 */}
-            <div className="relative">
-              <button
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
-                onClick={() => setMenu(menu === 'skills' ? null : 'skills')}
-                title="技能"
-              >
-                <BookOpen className="w-3 h-3" />
-                <span className="hidden whitespace-nowrap min-[380px]:inline">
-                  {selectedSkills.length || '技能'}
-                </span>
-              </button>
-              {menu === 'skills' && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setMenu(null)}
-                  />
-                  <div className="absolute bottom-7 left-0 z-50 w-60 max-h-64 overflow-y-auto rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#1E2021] shadow-xl">
-                    {skills.length === 0 ? (
-                      <div className="px-2.5 py-2 text-[11px] text-zinc-400">
-                        暂无技能
-                      </div>
-                    ) : (
-                      skills.map((skill) => {
-                        const active = selectedSkills.includes(skill.name);
-                        return (
-                          <button
-                            key={skill.name}
-                            className="w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] flex items-start gap-1.5"
-                            onClick={() => void toggleSkill(skill.name)}
-                          >
-                            <Check
-                              className={`w-3 h-3 mt-0.5 shrink-0 ${
-                                active ? 'text-[#4F6BED]' : 'text-transparent'
-                              }`}
-                            />
-                            <span className="min-w-0">
-                              <span className="block truncate">
-                                {skill.name}
-                              </span>
-                              <span className="block text-[10px] text-zinc-400 truncate">
-                                {skill.description}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
                   </div>
                 </>
               )}
