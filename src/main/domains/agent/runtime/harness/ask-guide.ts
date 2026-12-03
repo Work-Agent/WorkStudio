@@ -31,6 +31,8 @@ export function extractAskGuide(markdown: string): AskGuide | null {
     body.push(line);
   }
   const text = body.join('\n').trim();
+  // 空节等于没写：不放行提问（授权必须有可用的内容）。
+  if (!text) return null;
   return { status: 'ok', text: text.slice(0, MAX_GUIDE_CHARS) };
 }
 

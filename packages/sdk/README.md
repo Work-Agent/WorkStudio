@@ -83,9 +83,9 @@ export const workstudio = definePlugin({
 
 `skills` 只列技能目录（相对插件根），不写名称、描述或命令；这些都在 `SKILL.md` 的 frontmatter / 正文里。插件技能默认不进入模型上下文，`agent/skills` 的 `setActive` 选中后才按需注入，适合命令很多、需要把说明拆成技能包的插件。构建时会校验目录、`SKILL.md` 与 frontmatter。
 
-### 提问建议（必填）
+### 提问建议（要提问就必须写）
 
-`SKILL.md` 正文必须有 `## 提问建议` 节：它是 Agent 可以向你提问的唯一授权来源。没有这一节，宿主按 fail-closed 处理：该插件域禁止提问（装载诊断为 warning），Agent 只能按默认值办事。
+`SKILL.md` 正文的 `## 提问建议` 节是 Agent 可以向你提问的唯一授权来源。不写不会挡住插件发布，但宿主按 fail-closed 处理：该插件域禁止提问（装载诊断为 warning），Agent 只能按默认值办事——想让人参与选择，就写这一节；空节等同没写。
 
 固定四小节，照抄填空：
 
