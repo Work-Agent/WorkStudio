@@ -244,6 +244,7 @@ export class AgentModule implements DomainModule {
         pending: (workspaceId) => this.asks.pendingOf(workspaceId),
         answer: (workspaceId, input) => this.asks.answer(workspaceId, input),
         cancel: (workspaceId) => this.asks.cancel(workspaceId),
+        reset: (workspaceId) => this.asks.reset(workspaceId),
       },
     );
     this.modelResources = defineModelsResources(registry, this.models, () =>

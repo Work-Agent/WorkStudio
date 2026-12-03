@@ -62,12 +62,29 @@ export interface AskHostOptions {
   onChange: (workspaceId: string) => void;
 }
 
+/** 同一域连续被跳过几次后本轮不再问（防追着问）。 */
+export const ASK_SKIP_LIMIT = 2;
+
 export class AskHost {
   private readonly byId = new Map<string, Pending>();
   private readonly byWorkspace = new Map<string, string>();
+  /** `${workspaceId}|${域或技能}` → 连续被跳过次数；一轮开始时清零。 */
+  private readonly skips = new Map<string, number>();
   private seq = 0;
 
   constructor(private readonly options: AskHostOptions) {}
+
+  private muteKey(workspaceId: string, request: AskRequest): string {
+    const scope = request.about?.domain ?? request.about?.skill ?? '';
+    return `${workspaceId}|${scope}`;
+  }
+
+  /** 新一轮开始：跳过计数清零。 */
+  reset(workspaceId: string): void {
+    for (const key of this.skips.keys()) {
+      if (key.startsWith(`${workspaceId}|`)) this.skips.delete(key);
+    }
+  }
 
   /** 当前待答卡（同一工作区最多一张）。 */
   pendingOf(workspaceId: string): PendingAsk | null {
@@ -90,6 +107,12 @@ export class AskHost {
   open(workspaceId: string, request: AskRequest): Promise<AskAnswer> {
     if (this.byWorkspace.has(workspaceId)) {
       return Promise.reject(new Error('ask-busy：同一会话已有待答卡'));
+    }
+    const skips = this.skips.get(this.muteKey(workspaceId, request)) ?? 0;
+    if (skips >= ASK_SKIP_LIMIT) {
+      return Promise.reject(
+        new Error(`ask-muted：该域本轮已连续跳过 ${skips} 次，改用技能默认值`),
+      );
     }
     const id = `ask-${workspaceId}-${++this.seq}`;
     const timeoutMs = request.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
@@ -159,6 +182,12 @@ export class AskHost {
     this.byId.delete(id);
     if (this.byWorkspace.get(entry.workspaceId) === id) {
       this.byWorkspace.delete(entry.workspaceId);
+    }
+    const key = this.muteKey(entry.workspaceId, entry.request);
+    if (status === 'skipped') {
+      this.skips.set(key, (this.skips.get(key) ?? 0) + 1);
+    } else if (status === 'answered') {
+      this.skips.delete(key);
     }
     this.options.onChange(entry.workspaceId);
     entry.resolve({ status, answers });

@@ -215,6 +215,8 @@ export interface AskPort {
     input: { id: string; status: AskStatus; answers: AskAnswer['answers'] },
   ): void;
   cancel(workspaceId: string): void;
+  /** 新一轮开始：清掉跳过计数。 */
+  reset(workspaceId: string): void;
 }
 
 export function defineSessionsResources(
@@ -561,6 +563,8 @@ export function defineSessionsResources(
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
         const text = String(input.text);
+        // 新一轮：上一轮的跳过计数不再延续。
+        asks?.reset(workspaceId);
         const task: SessionTask = {
           id: ++state.taskSeq,
           sessionFile: agent.getSnapshot().sessionFile,
@@ -1315,6 +1319,20 @@ export function defineSkillsResource(
     summary: '技能装载诊断',
     args: {},
     run: () => host?.()?.skillsRef().getDiagnostics() ?? [],
+  });
+  resource.command('askGuide', {
+    summary: '查看技能的「提问建议」节（插件作者自检）',
+    args: { name: { type: 'string', required: true } },
+    run: (input) => {
+      const skills = host?.()?.skillsRef();
+      if (!skills) throw new CallFailure('failed', 'agent runtime 未启动');
+      const guide = skills.askGuideOf(String(input.name));
+      return {
+        name: String(input.name),
+        status: guide?.status ?? 'none',
+        text: guide?.text ?? '',
+      };
+    },
   });
   resource.command('openPlugin', {
     summary: '打开技能所属插件',
