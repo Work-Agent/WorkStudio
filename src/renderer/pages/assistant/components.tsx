@@ -1,9 +1,15 @@
 /** 助手视图的消息行与浮动缩放把手。 */
 import { useEffect, useRef, useState } from 'react';
 import { MoveDiagonal2 } from 'lucide-react';
-import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
+import type {
+  AskAnswer,
+  AskStatus,
+  ParsedMessage,
+  PendingAsk,
+  ResizeDirection,
+} from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
-import { AskSnapshot } from './choice-card.tsx';
+import { AskSnapshot, ChoiceCard } from './choice-card.tsx';
 import { argsPreview, resultBody } from './format.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
@@ -139,9 +145,14 @@ export function ResizeHandles({
 export function MessageRow({
   message,
   onFork,
+  pendingAsk,
+  onAskSubmit,
 }: {
   message: ParsedMessage;
   onFork?: (entryId: string) => void;
+  /** 待答卡：内嵌在发起它的那次 ask 工具调用之后（不是弹窗）。 */
+  pendingAsk?: PendingAsk | null;
+  onAskSubmit?: (status: AskStatus, answers: AskAnswer['answers']) => void;
 }) {
   if (message.role === 'user') {
     return (
@@ -193,8 +204,13 @@ export function MessageRow({
           );
         }
         // 工具调用：默认折叠，摘要行 = 工具名 + 参数单行预览，点击展开看详情。
-        // ask 是可回看的提问快照：展示题干与当时的选择，而不是原始 JSON。
+        // ask：未结算的那张卡就嵌在这里；已结算的渲染成可回看的快照。
         if (block.toolName === 'ask') {
+          if (pendingAsk && onAskSubmit && !block.result) {
+            return (
+              <ChoiceCard key={i} pending={pendingAsk} onSubmit={onAskSubmit} />
+            );
+          }
           return <AskSnapshot key={i} block={block} />;
         }
         const preview = argsPreview(block.args);

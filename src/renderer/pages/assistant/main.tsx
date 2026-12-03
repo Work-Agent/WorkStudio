@@ -22,7 +22,12 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { ResizeDirection, ThinkingLevel } from '../../../shared/types.ts';
+import type {
+  AskAnswer,
+  AskStatus,
+  ResizeDirection,
+  ThinkingLevel,
+} from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
@@ -302,6 +307,27 @@ function Assistant() {
     textareaRef.current?.focus();
   };
 
+  /** 待答卡应答：结果写回会话，等着的工具随之返回。 */
+  const answerAsk = (
+    status: AskStatus,
+    answers: AskAnswer['answers'],
+  ): void => {
+    if (!pendingAsk) return;
+    void bridge?.cmd('session.answerAsk', {
+      id: pendingAsk.id,
+      status,
+      answers: JSON.stringify(answers),
+    });
+  };
+
+  /** 消息流里是否已有发起本次提问的那行工具调用（决定卡片挂在哪）。 */
+  const pendingAskRow = messages.some((message) =>
+    message.blocks.some(
+      (block) =>
+        block.type === 'tool' && block.toolName === 'ask' && !block.result,
+    ),
+  );
+
   const [dragging, setDragging] = useState(false);
 
   // 发起方拥有完整的拖拽序列（pointerdown 命中的视图会持续收到 move/up）：
@@ -534,6 +560,8 @@ function Assistant() {
           <MessageRow
             key={i}
             message={message}
+            pendingAsk={pendingAsk}
+            onAskSubmit={answerAsk}
             onFork={(entryId) => {
               if (
                 window.confirm('从这条消息创建分支？当前会话会切换为分支会话。')
@@ -546,17 +574,10 @@ function Assistant() {
             }}
           />
         ))}
-        {pendingAsk && (
-          <ChoiceCard
-            pending={pendingAsk}
-            onSubmit={(status, answers) => {
-              void bridge?.cmd('session.answerAsk', {
-                id: pendingAsk.id,
-                status,
-                answers: JSON.stringify(answers),
-              });
-            }}
-          />
+        {/* 卡片内嵌在 ask 工具调用之后；聊天记录里找不到那行时（如历史/切会话）
+            保底贴在末尾，仍然在对话流内，不弹窗。 */}
+        {pendingAsk && !pendingAskRow && (
+          <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />
         )}
       </div>
 
