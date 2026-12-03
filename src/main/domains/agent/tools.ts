@@ -52,6 +52,11 @@ const TOOLS: readonly ToolInfo[] = [
     write: false,
   },
   { name: 'bash', summary: '写与改：按技能说明执行命令', write: true },
+  {
+    name: 'ask',
+    summary: '选项式提问：按技能「提问建议」向人取参数',
+    write: false,
+  },
   { name: 'browser_open', summary: '打开网页', write: false },
   { name: 'browser_click', summary: '点击网页元素', write: true },
   { name: 'browser_type', summary: '输入网页文本', write: true },

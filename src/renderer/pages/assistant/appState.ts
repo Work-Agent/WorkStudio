@@ -12,6 +12,7 @@ import type {
   ModelOption,
   ParsedBlock,
   ParsedMessage,
+  PendingAsk,
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { DomainUpdate } from '@work-studio/sdk';
@@ -121,6 +122,8 @@ interface SessionsAggregate {
   commands?: Array<{ name: string; description?: string; source?: string }>;
   thinking?: { level?: string | null; levels?: string[] };
   active?: SessionsActive;
+  /** 待答卡：Agent 正在等人作答时为非空。 */
+  pendingAsk?: PendingAsk | null;
 }
 
 function useSessions(): SessionsAggregate {
@@ -147,6 +150,11 @@ export function useAppAgent(): AgentSnapshot | null {
 
 export function useAppTask(): SessionTask | null {
   return useSessions().task ?? null;
+}
+
+/** 待答的 Ask Card（一次一卡：同一窗口最多一张）。 */
+export function useAppPendingAsk(): PendingAsk | null {
+  return useSessions().pendingAsk ?? null;
 }
 
 export function useAppModels(): ModelOption[] | null {

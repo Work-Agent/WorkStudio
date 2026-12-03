@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { MoveDiagonal2 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
+import { AskSnapshot } from './choice-card.tsx';
 import { argsPreview, resultBody } from './format.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
@@ -192,6 +193,10 @@ export function MessageRow({
           );
         }
         // 工具调用：默认折叠，摘要行 = 工具名 + 参数单行预览，点击展开看详情。
+        // ask 是可回看的提问快照：展示题干与当时的选择，而不是原始 JSON。
+        if (block.toolName === 'ask') {
+          return <AskSnapshot key={i} block={block} />;
+        }
         const preview = argsPreview(block.args);
         return (
           <details

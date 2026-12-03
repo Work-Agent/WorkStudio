@@ -10,6 +10,7 @@ import {
   type InlineExtension,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
+import type { AskAnswer, AskRequest } from '../../../../shared/types.ts';
 import type { ToolSurface } from '../tools.ts';
 import type { BrowserCapability } from '../../browser/capability.ts';
 
@@ -18,6 +19,8 @@ export function createAgentToolsExtension(
   browser: BrowserCapability,
   /** 会话绑定的工作区：工具打开的页面/网页落在它自己的窗口里。 */
   workspaceId: string,
+  /** Ask Card：受技能「提问建议」闸门约束的选项式提问。 */
+  ask: (request: AskRequest) => Promise<AskAnswer>,
 ): InlineExtension {
   const definitions: ToolDefinition[] = [
     defineTool({
@@ -100,6 +103,44 @@ export function createAgentToolsExtension(
           exitCode: result.exitCode,
           ...(result.data === undefined ? {} : { data: result.data }),
         });
+      },
+    }),
+    defineTool({
+      name: 'ask',
+      label: '选项式提问',
+      description:
+        'Ask the user a small set of multiple-choice questions and wait for the answer. Only use this when the active skill has a 「提问建议」 section, the information cannot be discovered with ls / read / ws --help, and the answer changes command input. At most one card per turn, at most 4 questions, 2-6 options each. Never fabricate an answer when the user skips or delegates.',
+      parameters: Type.Object({
+        about: Type.Optional(
+          Type.Object({
+            skill: Type.Optional(Type.String()),
+            domain: Type.Optional(Type.String()),
+          }),
+        ),
+        title: Type.Optional(Type.String()),
+        questions: Type.Array(
+          Type.Object({
+            id: Type.String(),
+            title: Type.String(),
+            detail: Type.Optional(Type.String()),
+            multiple: Type.Optional(Type.Boolean()),
+            allowCustom: Type.Optional(Type.Boolean()),
+            options: Type.Array(
+              Type.Object({
+                value: Type.String(),
+                label: Type.String(),
+                detail: Type.Optional(Type.String()),
+              }),
+            ),
+          }),
+        ),
+        skippable: Type.Optional(Type.Boolean()),
+        allowDelegate: Type.Optional(Type.Boolean()),
+        timeoutMs: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, input) => {
+        const answer = await ask(input as AskRequest);
+        return text(answer, answer);
       },
     }),
     defineTool({
