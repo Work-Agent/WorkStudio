@@ -342,6 +342,11 @@ function registrySnapshot(
       id: item.id,
       name: item.package?.manifest.label ?? item.id,
       version: item.package?.version ?? item.version,
+      // 插件自己声明的图标（lucide 名 / data URL / plugin:// / 相对图片路径）；
+      // 没有就不传，渲染层回退宿主默认 Package。
+      ...(item.package?.manifest.icon
+        ? { icon: item.package.manifest.icon }
+        : {}),
       stage,
       state: stage === 'broken' ? 'broken' : 'installed',
       ...(message ? { error: message } : {}),

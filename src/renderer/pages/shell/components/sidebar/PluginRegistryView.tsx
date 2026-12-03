@@ -4,7 +4,13 @@
  * 与 workspace 资源森林完全分开：已安装 / 可安装、安装卸载、任务进度都在这里。
  */
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Download, Package, Plus } from 'lucide-react';
+import {
+  ChevronLeft,
+  Download,
+  Package,
+  Plus,
+  type LucideIcon,
+} from 'lucide-react';
 import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
@@ -41,8 +47,67 @@ const ICON_BUTTON =
 const RAIL_BUTTON =
   'relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 text-[11px] font-medium text-zinc-600 transition-colors hover:border-[#4F6BED]/60 hover:bg-zinc-100 dark:border-[#303436] dark:text-zinc-300 dark:hover:bg-[#23272a]';
 
-function iconOf(entry: PluginRegistryEntry) {
-  return rendererIcon(entry.icon) ?? Package;
+const IMAGE_URL = /^(?:data:image\/|https?:\/\/|plugin:\/\/)/i;
+const IMAGE_PATH = /^[A-Za-z0-9._/-]+\.(?:svg|png|webp|gif|jpe?g)$/i;
+const MAX_ICON_URL = 256_000;
+
+type ResolvedIcon =
+  | { kind: 'img'; src: string }
+  | { kind: 'lucide'; Icon: LucideIcon }
+  | { kind: 'default' };
+
+/**
+ * icon 解析顺序：
+ * 1. data:image / https / plugin:// → 直接当图片；
+ * 2. 内置 lucide 名字 → 原图标；
+ * 3. 已安装插件 + 相对图片路径 → plugin://<id>/<path>；
+ * 4. 空 / 未知 / 非法 → 宿主默认 Package。
+ */
+function resolvePluginIcon(entry: PluginRegistryEntry): ResolvedIcon {
+  const raw = entry.icon?.trim();
+  if (!raw) return { kind: 'default' };
+  if (IMAGE_URL.test(raw)) {
+    if (raw.length > MAX_ICON_URL) return { kind: 'default' };
+    return { kind: 'img', src: raw };
+  }
+  const Icon = rendererIcon(raw);
+  if (Icon) return { kind: 'lucide', Icon };
+  if (
+    entry.state !== 'available' &&
+    !raw.startsWith('/') &&
+    !raw.includes('..') &&
+    IMAGE_PATH.test(raw)
+  ) {
+    return {
+      kind: 'img',
+      src: `plugin://${entry.id}/${raw.replace(/^\.?\//, '')}`,
+    };
+  }
+  return { kind: 'default' };
+}
+
+function PluginIcon({
+  entry,
+  size = 'list',
+}: {
+  entry: PluginRegistryEntry;
+  size?: 'rail' | 'list';
+}) {
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const resolved = resolvePluginIcon(entry);
+  if (resolved.kind === 'img' && brokenSrc !== resolved.src) {
+    return (
+      <img
+        src={resolved.src}
+        alt=""
+        draggable={false}
+        className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
+        onError={() => setBrokenSrc(resolved.src)}
+      />
+    );
+  }
+  const Icon = resolved.kind === 'lucide' ? resolved.Icon : Package;
+  return <Icon className={size === 'rail' ? 'h-4 w-4' : 'h-3.5 w-3.5'} />;
 }
 
 function ago(value: number | null): string {
@@ -180,7 +245,6 @@ export function PluginRegistryView({
           <Plus className="h-4 w-4" />
         </button>
         {state.installed.map((entry) => {
-          const Icon = iconOf(entry);
           return (
             <button
               key={entry.id}
@@ -190,7 +254,7 @@ export function PluginRegistryView({
               onClick={() => void open(entry)}
               className={RAIL_BUTTON}
             >
-              <Icon className="h-4 w-4" />
+              <PluginIcon entry={entry} size="rail" />
               {entry.error && (
                 <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-red-500" />
               )}
@@ -353,7 +417,6 @@ export function PluginRegistryView({
         </h3>
         <div className="space-y-1">
           {state.installed.map((entry) => {
-            const Icon = iconOf(entry);
             return (
               <div
                 key={entry.id}
@@ -365,7 +428,7 @@ export function PluginRegistryView({
               >
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-500 dark:bg-[#23272a] dark:text-zinc-400">
-                    <Icon className="h-3.5 w-3.5" />
+                    <PluginIcon entry={entry} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -434,7 +497,6 @@ export function PluginRegistryView({
         </h3>
         <div className="space-y-1">
           {state.available.map((entry) => {
-            const Icon = iconOf(entry);
             return (
               <div
                 key={entry.id}
@@ -445,7 +507,7 @@ export function PluginRegistryView({
               >
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-500 dark:bg-[#23272a] dark:text-zinc-400">
-                    <Icon className="h-3.5 w-3.5" />
+                    <PluginIcon entry={entry} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">

@@ -56,6 +56,8 @@ export class WorkspaceModule implements DomainModule {
     private readonly pickWorkspace?: () => Promise<string | null>,
     /** 网页快照清单；资源组 providers 从这里取数。 */
     private readonly snapshots?: () => readonly SnapshotEntry[],
+    /** 文件名 → 认领插件的图标 URL；没有插件/图标时返回 undefined。 */
+    private readonly pluginIconFor?: (fileName: string) => string | undefined,
   ) {
     this.scope = new WorkspaceScope(repo, transport);
   }
@@ -67,6 +69,7 @@ export class WorkspaceModule implements DomainModule {
       registry,
       transport: this.transport,
       ...(this.snapshots ? { snapshots: this.snapshots } : {}),
+      ...(this.pluginIconFor ? { pluginIconFor: this.pluginIconFor } : {}),
     });
     defineWorkspaceRegistryResource(registry, this.scope);
   }

@@ -31,6 +31,7 @@ import type { PluginLifecycle } from './plugin/lifecycle.ts';
 import type { PluginManager } from './plugin/manager.ts';
 import type { PluginService } from './plugin/service.ts';
 import type { PluginStore } from './plugin/store.ts';
+import { pluginIconUrl } from './plugin/manifest.ts';
 import type { ResourceForestService } from './domains/workspace/resources.ts';
 import type { DomainRegistry } from './registry/registry.ts';
 import { createLog } from './log.ts';
@@ -111,6 +112,42 @@ export function registerSystemModules(
       ...(options.shellHost ? { host: options.shellHost } : {}),
     }),
   );
+  // 本地文件列表：按扩展名找认领插件的 icon.svg（短缓存，安装/卸载后 2s 内生效）。
+  let iconCache: { at: number; map: Map<string, string> } | null = null;
+  const pluginIconsByExtension = (): Map<string, string> => {
+    const now = Date.now();
+    if (iconCache && now - iconCache.at < 2_000) return iconCache.map;
+    const map = new Map<string, string>();
+    const best = new Map<string, number>();
+    let installed: ReturnType<PluginStore['scan']> = [];
+    try {
+      installed = options.pluginStore.scan();
+    } catch {
+      // 插件目录尚未建立（首次启动）：文件树回退原图标即可。
+    }
+    for (const item of installed) {
+      const manifest = item.package?.manifest;
+      if (!manifest?.id) continue;
+      const url = pluginIconUrl(manifest.id, manifest.icon);
+      if (!url) continue;
+      for (const claim of manifest.claims ?? []) {
+        for (const ext of claim.extensions ?? []) {
+          const key = ext.toLowerCase();
+          const priority = claim.priority ?? 0;
+          if ((best.get(key) ?? -Infinity) >= priority) continue;
+          best.set(key, priority);
+          map.set(key, url);
+        }
+      }
+    }
+    iconCache = { at: now, map };
+    return map;
+  };
+  const pluginIconFor = (fileName: string): string | undefined => {
+    const dot = fileName.lastIndexOf('.');
+    if (dot < 0) return undefined;
+    return pluginIconsByExtension().get(fileName.slice(dot + 1).toLowerCase());
+  };
   registry.registerModule(
     new WorkspaceModule(
       repo,
@@ -124,6 +161,7 @@ export function registerSystemModules(
           title: snapshotTitle(doc),
           ref: doc.fileRef ?? options.cache.refOf(doc.url),
         })),
+      pluginIconFor,
     ),
   );
   registry.registerModule(

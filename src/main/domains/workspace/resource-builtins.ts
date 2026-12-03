@@ -27,6 +27,8 @@ export interface SystemResourceDeps {
   transport: TransportRouter;
   /** 网页快照清单（web cache）；由组合根注入，工作区模块不直接持有缓存。 */
   snapshots?: () => readonly SnapshotEntry[];
+  /** 文件名 → 认领插件的图标 URL；用于本地文件列表。 */
+  pluginIconFor?: (fileName: string) => string | undefined;
 }
 
 const OPEN_ACTION: ResourceActionSpec = {
@@ -186,7 +188,22 @@ async function docsGroup(
     deps.transport,
     fileRef(root),
   );
+  if (deps.pluginIconFor) applyPluginFileIcons(roots, deps.pluginIconFor);
   return roots.length ? [makeResourceGroup(docsDefinition, roots, count)] : [];
+}
+
+/** 给本地文件节点挂上认领插件的图标；没有认领/图标时保留原图标。 */
+function applyPluginFileIcons(
+  nodes: ResourceNode[],
+  iconFor: (fileName: string) => string | undefined,
+): void {
+  for (const node of nodes) {
+    if (node.type === 'file') {
+      const icon = iconFor(node.title);
+      if (icon) node.icon = icon;
+    }
+    if (node.children?.length) applyPluginFileIcons(node.children, iconFor);
+  }
 }
 
 function tempGroup(

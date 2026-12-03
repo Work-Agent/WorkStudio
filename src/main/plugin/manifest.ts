@@ -26,6 +26,22 @@ export function isReservedPluginId(pluginId: string): boolean {
   return RESERVED_PLUGIN_IDS.has(pluginId);
 }
 
+const ICON_URL = /^(?:data:image\/|https?:\/\/|plugin:\/\/)/i;
+const ICON_PATH =
+  /^(?![\\/])(?!.*\.\.)[A-Za-z0-9._/-]+\.(?:svg|png|webp|gif|jpe?g)$/i;
+
+/** 清单 icon → 文件树可渲染的 URL；lucide 名字返回 undefined（留给插件列表回退）。 */
+export function pluginIconUrl(
+  pluginId: string,
+  icon?: string,
+): string | undefined {
+  const raw = icon?.trim();
+  if (!raw) return undefined;
+  if (ICON_URL.test(raw)) return raw;
+  if (!ICON_PATH.test(raw)) return undefined;
+  return `plugin://${pluginId}/${raw.replace(/^\.?\//, '')}`;
+}
+
 export interface PluginPackage {
   manifest: WorkStudioManifest;
   /** package.json 的 version；清单字段只描述框架需要知道的身份。 */
