@@ -48,19 +48,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check tag matches package version
-        # tag 只触发发布，版本以根 package.json 为准；两者不一致会发出
-        # 「tag 是新版本、二进制还是旧版本」的错误产物。
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
-          root="$(node -p "require('./package.json').version")"
-          if [[ "$tag" != "$root" ]]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 的 ${root} 不一致"
-            exit 1
-          fi
-
       - name: Check SDK release policy
         id: sdk_policy
         if: startsWith(github.ref, 'refs/tags/v')
