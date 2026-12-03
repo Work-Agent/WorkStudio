@@ -320,7 +320,8 @@ export function defineWebResource(
       const url = String(input.url);
       const max = Math.min(Math.max(Number(input.max) || 50, 1), 200);
       // 已经有快照的页面不再抓：再次采集就是接着上次继续。
-      const cached = new Set(cache.list().map((doc) => doc.url));
+      // 采集侧按页面身份（不看 query）并进自己的「已见」集合。
+      const collected = cache.list().map((doc) => doc.url);
       // 采集是持续过程：命令立刻返回，进度靠 `web/web` 快照跟着看，
       // 否则卡在登录页时会连调用方的 Promise 一起挂住。
       void browser
@@ -346,7 +347,7 @@ export function defineWebResource(
               crawl = progress;
               resource.publish();
             },
-            skip: (target) => cached.has(target),
+            collected,
           },
         )
         .catch((error: unknown) => {
@@ -375,7 +376,7 @@ export function defineWebResource(
     summary: '暂停采集',
     args: {},
     run: () => {
-      browser?.pauseCrawl('已暂停；点「继续采集」接着走');
+      browser?.pauseCrawl('点「继续采集」接着走');
       return null;
     },
   });

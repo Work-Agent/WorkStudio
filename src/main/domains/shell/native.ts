@@ -27,7 +27,11 @@ import {
 } from '../../../shared/titlebar.ts';
 import { hardenWebContents } from '../../platform/policy.ts';
 import { parsePluginUrl } from '../../../shared/pages.ts';
-import { capturePage, waitForPageReady } from './capture-script.ts';
+import {
+  capturePage,
+  waitForContentSettled,
+  waitForPageReady,
+} from './capture-script.ts';
 import { WORKSPACE_ARG } from '../../../shared/channels.ts';
 import type { ViewRecord, WindowRecord } from './domains.ts';
 
@@ -72,9 +76,69 @@ interface ViewEntry {
   senderId: string;
   /** 网页要等首个文档就绪再显示：Chromium 初始白底会盖住主题底色。 */
   ready: boolean;
+  /** 网页最近一次主文档加载；重定向前后的地址都记在这里。 */
+  load: WebLoad | null;
+}
+
+/**
+ * 一次主文档加载。
+ *
+ * 301/302/303/307/308 与 SSO 跳转都发生在同一次加载里：`requested` 是发起方
+ * 要求的地址，`url` 是浏览器最终停下的地址，两者不同才是正常结果，不是失败。
+ */
+interface WebLoad {
+  requested: string;
+  url: string;
+  /** 主文档已经提交：document 属于最终地址。 */
+  committed: boolean;
+  /** 主文档加载结束的时间戳；页面又开始新一轮导航时清空。 */
+  settledAt: number | null;
+  /** 失败原因（`did-fail-load`，超时不算）。 */
+  error: string | null;
+}
+
+/** 一次加载的结果：地址取最终文档，不是发起方要求的那个。 */
+export interface LoadOutcome {
+  ok: boolean;
+  url: string;
+  error?: string;
 }
 
 type Rect = { x: number; y: number; width: number; height: number };
+
+/** 首屏结束后再观望一会儿：SPA 常在首屏之后才跳去统一登录页。 */
+const REDIRECT_GRACE_MS = 600;
+
+/** Chromium 的失败码 → 一句能看懂的原因；不认识的直接给原始描述。 */
+function describeLoadFailure(code: number, description: string): string {
+  switch (code) {
+    case -200:
+      return `证书不受信任（${description}）`;
+    case -201:
+      return `证书已过期（${description}）`;
+    case -202:
+      return `证书与域名不匹配（${description}）`;
+    case -105:
+    case -137:
+      return `域名解析失败（${description}）`;
+    case -102:
+      return `连接被拒绝（${description}）`;
+    case -106:
+      return `网络已断线（${description}）`;
+    case -118:
+    case -7:
+      return `连接超时（${description}）`;
+    case -501:
+      return `页面含有不安全的内容（${description}）`;
+    default:
+      return description || `加载失败（${code}）`;
+  }
+}
+
+/** 地址比较不看 hash：同一文档的页内路由不算另一次加载。 */
+function stripHash(value: string): string {
+  return (value || '').split('#')[0] ?? '';
+}
 
 /** OAuth 授权回传地址：本机回调路径或带 code 参数。 */
 function isLoopbackCallback(value: string): boolean {
@@ -105,6 +169,10 @@ export class ShellHost {
   /** 网页视图加载完成：宿主用它做「已采集域名的后续页面自动进快照」。 */
   private readonly pageSettledListeners = new Set<
     (windowId: string, viewId: string) => void
+  >();
+  /** 网页主文档地址变化：壳层记录跟着走（302 / SSO / 页内路由都算）。 */
+  private readonly webNavigatedListeners = new Set<
+    (windowId: string, viewId: string, url: string) => void
   >();
   private readonly layouts = new Map<string, LayoutSnapshot>();
   private logWindow: BrowserWindow | null = null;
@@ -142,6 +210,14 @@ export class ShellHost {
   ): () => void {
     this.pageSettledListeners.add(listener);
     return () => this.pageSettledListeners.delete(listener);
+  }
+
+  /** 网页主文档换了地址：重定向、登录跳转、页内路由都会走到这里。 */
+  onWebNavigated(
+    listener: (windowId: string, viewId: string, url: string) => void,
+  ): () => void {
+    this.webNavigatedListeners.add(listener);
+    return () => this.webNavigatedListeners.delete(listener);
   }
 
   onWindowActivated(listener: (id: string) => void): () => void {
@@ -493,6 +569,7 @@ export class ShellHost {
       windowId,
       senderId,
       ready: input.type !== 'web',
+      load: null,
     };
     this.views.set(ShellHost.viewKey(windowId, id), entry);
     this.resizeWindow(windowEntry.record.id);
@@ -515,9 +592,64 @@ export class ShellHost {
         setTimeout(() => this.closeView(windowId, id), 1200);
       });
       view.webContents.on('did-stop-loading', () => {
+        const load = entry.load;
+        // 加载结束不等于页面停下：先记下时间，等过了观望期再算「到了」。
+        if (load && load.committed && !load.error) load.settledAt = Date.now();
         for (const listener of this.pageSettledListeners)
           listener(windowId, id);
       });
+      // 主文档提交：重定向链只在这里落一次，地址取最终那一个。
+      view.webContents.on('did-navigate', (_event: unknown, url: string) =>
+        this.markCommitted(entry, url),
+      );
+      view.webContents.on(
+        'did-navigate-in-page',
+        (_event: unknown, url: string, isMainFrame: boolean) => {
+          if (isMainFrame) this.markCommitted(entry, url);
+        },
+      );
+      // 新一轮主导航：SPA 首屏之后才跳登录页，这一跳属于另一次加载。
+      view.webContents.on(
+        'did-start-navigation',
+        (details: {
+          url: string;
+          isMainFrame: boolean;
+          isSameDocument: boolean;
+        }) => {
+          if (!details.isMainFrame || details.isSameDocument) return;
+          const load = entry.load;
+          if (!load || load.requested === stripHash(details.url)) {
+            // 自己发起的那一次（loadIn 已经登记过），只重新计时观察期。
+            if (load) load.settledAt = null;
+            return;
+          }
+          entry.load = {
+            requested: stripHash(details.url),
+            url: details.url,
+            committed: false,
+            settledAt: null,
+            error: null,
+          };
+        },
+      );
+      view.webContents.on(
+        'did-fail-load',
+        (
+          _event: unknown,
+          errorCode: number,
+          errorDescription: string,
+          validatedURL: string,
+          isMainFrame: boolean,
+        ) => {
+          // -3 = ERR_ABORTED：被新的导航取代（重定向 / 用户点了别的链接），不是失败。
+          if (!isMainFrame || errorCode === -3) return;
+          const load = entry.load;
+          if (!load) return;
+          if (validatedURL) load.url = validatedURL;
+          else load.url = view.webContents.getURL() || load.url;
+          load.error = describeLoadFailure(errorCode, errorDescription);
+        },
+      );
     }
     hardenWebContents(view.webContents, {
       allowNavigation: (url) => {
@@ -564,8 +696,39 @@ export class ShellHost {
         this.resizeWindow(windowId);
       });
     }
-    if (input.url) void view.webContents.loadURL(input.url);
+    if (input.url) this.loadIn(entry, input.url);
     return record;
+  }
+
+  /**
+   * 网页主文档提交：地址以最终文档为准（重定向之后），壳层记录同步跟上。
+   * 页内路由（hash / pushState）同样走这里，地址栏不会停在旧地址上。
+   */
+  private markCommitted(entry: ViewEntry, url: string): void {
+    entry.record.url = url;
+    const load = entry.load;
+    if (load) {
+      load.url = url;
+      load.committed = true;
+      load.error = null;
+      load.settledAt = null;
+    }
+    for (const listener of this.webNavigatedListeners)
+      listener(entry.windowId, entry.record.id, url);
+  }
+
+  /** 网页的唯一加载入口：先记下请求地址，重定向后的最终地址由事件补上。 */
+  private loadIn(entry: ViewEntry, url: string): void {
+    entry.record.url = url;
+    entry.load = {
+      requested: url,
+      url,
+      committed: false,
+      settledAt: null,
+      error: null,
+    };
+    if (entry.view.webContents.isDestroyed()) return;
+    void entry.view.webContents.loadURL(url).catch(() => undefined);
   }
 
   activeContentWebContents(): WebContents | null {
@@ -735,36 +898,56 @@ export class ShellHost {
     this.resizeWindow(windowId);
   }
 
-  /** 等首屏加载结束（不触发导航）：采集在 open 之后用它等页面。 */
-  waitForLoad(
+  /**
+   * 等一次主文档加载结束（不发起导航）：采集在打开之后用它等页面。
+   *
+   * 判据是「这次加载」而不是「地址相等」：301/302/307 与 SSO 跳转之后浏览器
+   * 停在另一个地址，那仍然是打开成功，最终地址由 `LoadOutcome.url` 带回去。
+   */
+  async waitForLoad(
     windowId: string,
     id: string,
     url: string,
-    timeoutMs = 8000,
-  ): Promise<boolean> {
+    timeoutMs = 20_000,
+  ): Promise<LoadOutcome> {
     const entry = this.viewOf(windowId, id);
-    if (!entry) return Promise.resolve(false);
+    if (!entry) return { ok: false, url, error: '视图不存在' };
     const contents = entry.view.webContents;
-    const target = (() => {
-      try {
-        const value = new URL(url);
-        value.hash = '';
-        return value.toString();
-      } catch {
-        return url;
-      }
-    })();
+    const target = stripHash(url);
     const started = Date.now();
-    const poll = async (): Promise<boolean> => {
-      while (Date.now() - started < timeoutMs) {
-        if (contents.isDestroyed()) return false;
-        const current = (contents.getURL() || '').split('#')[0] ?? '';
-        if (current === target && !contents.isLoading()) return true;
-        await new Promise((resolve) => setTimeout(resolve, 60));
+    for (;;) {
+      if (contents.isDestroyed()) {
+        return { ok: false, url: target, error: '页面已关闭' };
       }
-      return false;
-    };
-    return poll();
+      const load = entry.load;
+      if (load?.error) return { ok: false, url: load.url, error: load.error };
+      if (
+        load?.committed &&
+        load.settledAt !== null &&
+        Date.now() - load.settledAt >= REDIRECT_GRACE_MS
+      ) {
+        // 页面自己的跳转（SPA 登录）也算结果：这里的 url 已经是最终文档。
+        return { ok: true, url: load.url };
+      }
+      if (
+        !load &&
+        stripHash(contents.getURL()) === target &&
+        !contents.isLoading()
+      ) {
+        // 已经在这一页上了（例如重复采集同一地址）：不用另开一次加载。
+        return { ok: true, url: contents.getURL() };
+      }
+      if (Date.now() - started >= timeoutMs) {
+        // 文档已经提交就不算失败：长轮询 / SSE 的页面永远等不到「加载结束」。
+        if (load?.committed) return { ok: true, url: load.url };
+        return {
+          ok: false,
+          url: stripHash(contents.getURL()) || target,
+          error: `加载超时（${Math.round(timeoutMs / 1000)}s）`,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
   }
 
   /** 等页面稳定（首屏完成 + 有标题或正文）：采集逐页走这里。 */
@@ -781,11 +964,72 @@ export class ShellHost {
     ]);
   }
 
+  /**
+   * 等页面内容落定（首屏之后才渲染的表单也在内）：采集逐页走这里，不怕慢一点。
+   * 页面中途被销毁时 executeJavaScript 的 Promise 可能永远不结算，所以封顶。
+   */
+  async waitForRender(windowId: string, id: string): Promise<void> {
+    const settled = this.evaluateView(
+      windowId,
+      id,
+      `(${waitForContentSettled.toString()})()`,
+    ).catch(() => undefined);
+    await Promise.race([
+      settled,
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+  }
+
   navigateView(windowId: string, id: string, url: string): void {
     const entry = this.viewOf(windowId, id);
     if (!entry) return;
-    entry.record.url = url;
-    void entry.view.webContents.loadURL(url);
+    this.loadIn(entry, url);
+  }
+
+  /** 真实鼠标 hover：hover 展开类菜单必须走宿主输入（合成事件没有 :hover）。 */
+  hoverView(windowId: string, id: string, x: number, y: number): void {
+    const contents = this.viewOf(windowId, id)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    contents.sendInputEvent({
+      type: 'mouseMove',
+      x: Math.round(x),
+      y: Math.round(y),
+    });
+  }
+
+  /** 真实鼠标点击：移动 → 按下 → 抬起。命中测试、焦点与默认行为都交给浏览器。 */
+  clickViewAt(windowId: string, id: string, x: number, y: number): void {
+    const contents = this.viewOf(windowId, id)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    const point = { x: Math.round(x), y: Math.round(y) };
+    contents.sendInputEvent({ type: 'mouseMove', ...point });
+    contents.sendInputEvent({
+      type: 'mouseDown',
+      ...point,
+      button: 'left',
+      clickCount: 1,
+    });
+    contents.sendInputEvent({
+      type: 'mouseUp',
+      ...point,
+      button: 'left',
+      clickCount: 1,
+    });
+  }
+
+  /** 后退 / 前进：走浏览器自己的历史，不重新 load（保留表单与滚动位置）。 */
+  goBack(windowId: string, id: string): void {
+    const contents = this.viewOf(windowId, id)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    if (!contents.navigationHistory.canGoBack()) return;
+    contents.navigationHistory.goBack();
+  }
+
+  goForward(windowId: string, id: string): void {
+    const contents = this.viewOf(windowId, id)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    if (!contents.navigationHistory.canGoForward()) return;
+    contents.navigationHistory.goForward();
   }
 
   reloadView(windowId: string, id: string): void {

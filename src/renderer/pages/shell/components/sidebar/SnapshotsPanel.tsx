@@ -13,7 +13,6 @@ import {
   Globe,
   Loader2,
   MoreHorizontal,
-  Pause,
   Play,
   Plus,
   ScanLine,
@@ -229,6 +228,13 @@ export function SnapshotsPanel({
 
   const resumeCrawl = (): void => {
     void command('web', 'web', 'crawlResume').catch((reason: unknown) =>
+      notifyError(errorText(reason), 'snapshots'),
+    );
+  };
+
+  /** 停止：会话彻底结束，面板回到可输入状态（卡在登录页也有退路）。 */
+  const stopCrawl = (): void => {
+    void command('web', 'web', 'crawlStop').catch((reason: unknown) =>
       notifyError(errorText(reason), 'snapshots'),
     );
   };
@@ -606,7 +612,13 @@ export function SnapshotsPanel({
           >
             <div className="mb-1 flex items-center justify-between">
               <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                {paused ? '等待登录' : crawling ? '采集中' : '新增采集'}
+                {paused
+                  ? crawl?.reason === 'login'
+                    ? '等待登录'
+                    : '已暂停'
+                  : crawling
+                    ? '采集中'
+                    : '新增采集'}
               </span>
               {!(crawling || paused) && (
                 <button
@@ -617,6 +629,17 @@ export function SnapshotsPanel({
                   className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                 >
                   <X className="h-3 w-3" />
+                </button>
+              )}
+              {(crawling || paused) && (
+                <button
+                  type="button"
+                  data-testid="snapshots-crawl-stop"
+                  title="停止采集"
+                  onClick={stopCrawl}
+                  className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                >
+                  <Square className="h-3 w-3" />
                 </button>
               )}
             </div>
@@ -667,10 +690,13 @@ export function SnapshotsPanel({
             {paused ? (
               <>
                 <p className="mb-1 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
-                  已停止采集：等待登录
+                  {crawl?.reason === 'login' ? '已暂停：等待登录' : '已暂停'}
                   <span className="text-amber-700/60 dark:text-amber-400/60">
                     （已采集 {crawl?.done ?? 0} 页）
                   </span>
+                </p>
+                <p className="mb-1 text-[10.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                  {crawl?.message ?? '登录完成后点「继续采集」'}
                 </p>
                 <button
                   type="button"

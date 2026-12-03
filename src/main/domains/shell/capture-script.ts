@@ -23,6 +23,43 @@ export function waitForPageReady(): Promise<boolean> {
 }
 
 /**
+ * 等页面内容落定：DOM 的生长停下来再交回控制权。
+ *
+ * `waitForPageReady` 看到标题就收工，但客户端渲染的页面（尤其登录表单）常常
+ * 在那之后才出现。采集逐页进行、不怕慢一点，所以多等一个安静窗口。
+ */
+export function waitForContentSettled(
+  quietMs = 400,
+  capMs = 2500,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let mark = '';
+    let markAt = started;
+    const shape = (): string =>
+      `${document.body?.innerText.length ?? 0}|${
+        document.body?.querySelectorAll('*').length ?? 0
+      }`;
+    const tick = (): void => {
+      const now = Date.now();
+      const current = shape();
+      if (current !== mark) {
+        mark = current;
+        markAt = now;
+      }
+      const ready =
+        document.readyState === 'complete' && now - markAt >= quietMs;
+      if (ready || now - started >= capMs) {
+        resolve(true);
+        return;
+      }
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
+/**
  * 采集脚本：在页面内把 DOM 读成 Markdown，和标题 / 地址一次取回。
  *
  * 只能在页面里运行（没有 Node、没有外部依赖），宿主用
@@ -387,59 +424,143 @@ export function capturePage(): {
 }
 
 /**
- * 页面上「可以点的导航类元素」：菜单项 / 树节点 / 标签页 / 链接 / 按钮。
+ * 页面上「可以点的导航类元素」：菜单项 / 树节点 / 标签页 / 导航区按钮。
  *
  * 采集整个站点时，SPA 后台往往没有可爬的 <a href>，只有菜单和按钮；
  * 这里给出一份可点的清单，采集循环按条目依次点击、抓页面、返回。
+ * 只收菜单 / 导航区：正文里的按钮（表格行操作、详情、提交）点了会把采集
+ * 带进同一张详情页的不同 id，那不是站点的信息架构。
  * 与 capturePage 一样只能自包含（宿主用 toString 注入）。
  */
-export function listInteractive(): Array<{ label: string; role: string }> {
+export function listInteractive(): Array<{
+  label: string;
+  role: string;
+  /** 稳定身份：同一菜单项在不同页面出现时只点一次。 */
+  key: string;
+  /** 子菜单项：hover 展开，本身不换地址。 */
+  submenu: boolean;
+}> {
   const DANGER =
     /(删除|移除|退出|登出|注销|清空|重置|delete|remove|logout|log out|sign out|reset)/i;
+  // 只认菜单 / 导航区：header 里的「返回、语言、租户」是页级动作，点了会跑偏。
+  const NAV =
+    'nav, aside, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="tree"], [role="treegrid"]';
+  const INTRINSIC = new Set(['menuitem', 'treeitem', 'tab']);
   const selector =
     'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
+  // 离屏副本（侧栏抽屉常见）靠 right/bottom <= 0 挡掉；折叠在下面的项
+  // 允许存在，定位时会 scrollIntoView 再取坐标。
+  const visible = (rect: DOMRect): boolean =>
+    rect.width >= 4 && rect.height >= 4 && rect.right > 0 && rect.bottom > 0;
+  const labelOf = (node: HTMLElement): string =>
+    (node.innerText || node.getAttribute('aria-label') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+  const out: Array<{
+    label: string;
+    role: string;
+    key: string;
+    submenu: boolean;
+  }> = [];
   const seen = new Set<string>();
-  const out: Array<{ label: string; role: string }> = [];
+  const push = (node: HTMLElement, role: string, submenu: boolean): void => {
+    const label = labelOf(node);
+    if (!label || label.length > 24) return;
+    if (DANGER.test(label)) return;
+    const key = `${role}\u0000${label}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ label, role, key, submenu });
+  };
+  // ① 带语义的菜单 / 标签 / 按钮（Ant / Element 的 role=menuitem 等）。
   for (const element of Array.from(document.querySelectorAll(selector))) {
     const node = element as HTMLElement;
     // <a href> 交给链接采集，这里只负责「点了才知道」的菜单 / 标签 / 按钮。
     if (node.tagName === 'A') continue;
-    const rect = node.getBoundingClientRect();
-    if (rect.width < 4 || rect.height < 4) continue;
+    const role = node.getAttribute('role') || node.tagName.toLowerCase();
+    if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
+    if (!visible(node.getBoundingClientRect())) continue;
     const style = getComputedStyle(node);
     if (style.visibility === 'hidden' || style.display === 'none') continue;
-    const label = (node.innerText || node.getAttribute('aria-label') || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 24);
-    if (!label || label.length > 24) continue;
-    if (DANGER.test(label)) continue;
-    const role = node.getAttribute('role') || node.tagName.toLowerCase();
-    const key = `${role}\u0000${label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ label, role });
-    if (out.length >= 12) break;
+    push(
+      node,
+      role,
+      node.hasAttribute('aria-expanded') || node.hasAttribute('aria-haspopup'),
+    );
+    if (out.length >= 200) return out;
+  }
+  // ② 没有语义标记的自定义菜单：导航区里 cursor:pointer 的短文本行。
+  //    很多后台把侧栏菜单渲染成普通 div（只有点击事件），只能按样式认。
+  const scoped = NAV.split(',')
+    .map((part) => `${part.trim()} *`)
+    .join(',');
+  for (const element of Array.from(document.querySelectorAll(scoped))) {
+    const node = element as HTMLElement;
+    if (node.closest('a[href]')) continue;
+    if (!visible(node.getBoundingClientRect())) continue;
+    if (getComputedStyle(node).cursor !== 'pointer') continue;
+    push(node, 'item', false);
+    if (out.length >= 200) return out;
   }
   return out;
 }
 
-/** 按「角色 + 文本」点一下：采集循环用它展开菜单 / 切换标签。 */
-export function clickInteractive(label: string, role: string): boolean {
+/**
+ * 按「角色 + 标签」定位一个可交互元素，返回视口坐标（元素中心）。
+ *
+ * 探索不再合成事件：命中、hover、焦点都交给宿主的真实鼠标输入，
+ * 这样 hover 展开类菜单、依赖 :hover / 命中测试的组件都能正常响应。
+ */
+export function locateInteractive(
+  label: string,
+  role: string,
+): { x: number; y: number } | null {
+  const NAV =
+    'nav, aside, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="tree"], [role="treegrid"]';
+  const INTRINSIC = new Set(['menuitem', 'treeitem', 'tab']);
   const selector =
     'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
-  for (const element of Array.from(document.querySelectorAll(selector))) {
-    const node = element as HTMLElement;
-    const text = (node.innerText || node.getAttribute('aria-label') || '')
+  const labelOf = (node: HTMLElement): string =>
+    (node.innerText || node.getAttribute('aria-label') || '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24);
-    const current = node.getAttribute('role') || node.tagName.toLowerCase();
-    if (text !== label || current !== role) continue;
+  const pointOf = (node: HTMLElement): { x: number; y: number } | null => {
+    // 侧栏 / 菜单常带滚动：先滚到可见位置再取坐标。
+    node.scrollIntoView({ block: 'center', inline: 'center' });
     const rect = node.getBoundingClientRect();
-    if (rect.width < 4 || rect.height < 4) continue;
-    node.click();
-    return true;
+    if (rect.width < 2 || rect.height < 2) return null;
+    if (rect.right <= 0 || rect.bottom <= 0) return null;
+    if (rect.left >= window.innerWidth || rect.top >= window.innerHeight) {
+      // 滚不动（不在滚动容器里）：点不到就不要。
+      return null;
+    }
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+  if (role === 'item') {
+    // 与 listInteractive 同一套：导航区里 cursor:pointer 的短文本行。
+    const scoped = NAV.split(',')
+      .map((part) => `${part.trim()} *`)
+      .join(',');
+    for (const element of Array.from(document.querySelectorAll(scoped))) {
+      const node = element as HTMLElement;
+      if (node.closest('a[href]')) continue;
+      if (labelOf(node) !== label) continue;
+      if (getComputedStyle(node).cursor !== 'pointer') continue;
+      const point = pointOf(node);
+      if (point) return point;
+    }
+    return null;
   }
-  return false;
+  for (const element of Array.from(document.querySelectorAll(selector))) {
+    const node = element as HTMLElement;
+    if (labelOf(node) !== label) continue;
+    const current = node.getAttribute('role') || node.tagName.toLowerCase();
+    if (current !== role) continue;
+    if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
+    const point = pointOf(node);
+    if (point) return point;
+  }
+  return null;
 }

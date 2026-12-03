@@ -541,12 +541,29 @@ export function defineViewsResources(
     list.command('goBack', {
       summary: '后退',
       args: { id: { type: 'string', required: true } },
-      run: () => null,
+      run: (input) => {
+        const id = String(input.id);
+        const record = records.get(id);
+        if (!record) {
+          throw new CallFailure('not_found', `视图不存在：${id}`);
+        }
+        // 历史回退是异步的：地址由宿主的 did-navigate 回报，这里不猜。
+        host?.goBack(windowId, id);
+        return record;
+      },
     });
     list.command('goForward', {
       summary: '前进',
       args: { id: { type: 'string', required: true } },
-      run: () => null,
+      run: (input) => {
+        const id = String(input.id);
+        const record = records.get(id);
+        if (!record) {
+          throw new CallFailure('not_found', `视图不存在：${id}`);
+        }
+        host?.goForward(windowId, id);
+        return record;
+      },
     });
     list.command('runAction', {
       summary: '执行视图动作',

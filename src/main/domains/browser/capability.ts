@@ -7,8 +7,13 @@
 
 import { net } from 'electron';
 import { notImplemented } from '../../contract.ts';
-import { discoverPages, linksOf, normalizePageUrl } from './crawl.ts';
-import { clickInteractive, listInteractive } from '../shell/capture-script.ts';
+import {
+  discoverPages,
+  linksOf,
+  normalizePageUrl,
+  pageKeyOf,
+} from './crawl.ts';
+import { listInteractive, locateInteractive } from '../shell/capture-script.ts';
 import type { ShellHost } from '../shell/native.ts';
 
 export interface BrowserTab {
@@ -64,8 +69,8 @@ export type CrawlPageHandler = (
 
 export interface CrawlOptions {
   report?: (progress: CrawlProgress) => void;
-  /** 已经有快照的页面跳过：再次采集等于接着上次继续。 */
-  skip?: (url: string) => boolean;
+  /** 快照库里已经收录的页面：开始采集时就并进「已见」集合，不再排队。 */
+  collected?: Iterable<string>;
 }
 
 interface CrawlSession {
@@ -74,24 +79,77 @@ interface CrawlSession {
   seed: string;
   origin: string;
   queue: string[];
+  /** 菜单 / 导航区发现的页面：先于普通队列走完。 */
+  navQueue: string[];
+  /**
+   * 一个集合管全部页面身份（`pageKeyOf`）：队列里的、已采集的都记在这。
+   * 同一路径的 query 变体只算一页，已收录的页面连导航都不需要。
+   */
   seen: Set<string>;
+  /** 本会话已经写进快照的身份（含开始时库里的）：重定向撞回来时不再记一遍。 */
+  captured: Set<string>;
   max: number;
   done: number;
   paused: boolean;
   stopped: boolean;
   resume: (() => void) | null;
-  /** 已经做过「点菜单/开关标签」探索的页数：只在入口页上做，避免无限点击。 */
-  exploredPages: number;
-  /** 最近访问的页面：前沿走空时从这里再做一轮菜单探索。 */
+  /** 最近访问的页面：出错时用于说明。 */
   lastUrl: string | null;
-  /** 本轮前沿的交互探索是否已经做过（防重复）。 */
-  frontierExplored: boolean;
+  /** 已经点过的菜单项（角色 + 菜单路径）：同一个条目只点一次，换页也不重复。 */
+  clicked: Set<string>;
+  /** 已经点过的总次数：纯点击驱动的站点要有个上限。 */
+  clicks: number;
+  /** 打不开 / 跳过页面的原因：结束时汇总说清楚，不是默默少采。 */
+  skips: string[];
   onPage: CrawlPageHandler;
   report: (progress: CrawlProgress) => void;
 }
 
-/** 登录页判据：有密码输入框才停，普通表单不拦。 */
+/**
+ * 登录页判据：页面里有密码输入框。这是采集自己的能力——登录页没有内容可采，
+ * 只能停下来等人；搜索 / 筛选这类普通表单不算。
+ */
 const LOGIN_FORM = /<input[^>]+type=["']password["']/i;
+
+/**
+ * 采集进入一个页面的结果。login 表示停在登录页等人：页面不采集，队列不动。
+ */
+type PageEntry =
+  | { type: 'page'; page: BrowserCaptureView }
+  | { type: 'login' }
+  | { type: 'skipped'; reason: string };
+
+/**
+ * 菜单探索的点击预算：只防死循环，不做小额度限制。
+ * 能排多少页面由「最多页数」决定（队列填满就停），菜单大就多排。
+ */
+const EXPLORE_CLICKS = 200;
+const EXPLORE_TOTAL = 400;
+
+/** 页面上的一个菜单候选：见 `listInteractive`。 */
+interface NavCandidate {
+  label: string;
+  role: string;
+  key: string;
+  /** 子菜单项：hover 展开，本身不换地址。 */
+  submenu: boolean;
+}
+
+/** 元素中心的视口坐标：宿主按这个位置发真实鼠标输入。 */
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** 文档的源（含端口）；非 http(s) 文档没有源。 */
+function originOf(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface BrowserViewHandle {
   id: string;
@@ -125,6 +183,11 @@ export class BrowserCapability {
     private readonly openView?: BrowserOpenView,
   ) {}
 
+  /** 采集会话在跑：页面快照由它自己写，自动补采不参与。 */
+  get crawling(): boolean {
+    return this.crawlSession !== null;
+  }
+
   private tabsOf(windowId: string): WindowTabs {
     let state = this.windows.get(windowId);
     if (!state) {
@@ -153,6 +216,29 @@ export class BrowserCapability {
     listener: (windowId: string, viewId: string) => void,
   ): () => void {
     return this.host?.onWebPageSettled(listener) ?? (() => undefined);
+  }
+
+  /** 网页主文档换地址（302 / SSO / 页内路由）：标签跟着走。 */
+  onPageNavigated(
+    listener: (windowId: string, viewId: string, url: string) => void,
+  ): () => void {
+    return this.host?.onWebNavigated(listener) ?? (() => undefined);
+  }
+
+  /**
+   * 页面自己跳走了：标签的地址与地址栏保持同步。
+   *
+   * 同一标签会留下旧地址的别名（`byUrl`），再次打开旧地址时复用这个标签
+   * 并导航回去，而不是再开一个同站点的标签。
+   */
+  trackPage(windowId: string, id: string, url: string): void {
+    const state = this.windows.get(windowId);
+    if (!state) return;
+    const tab = state.tabs.get(id);
+    if (!tab) return;
+    if (tab.url === url) return;
+    state.tabs.set(id, { ...tab, url });
+    state.byUrl.set(url, id);
   }
 
   forgetWindow(windowId: string): void {
@@ -366,21 +452,32 @@ export class BrowserCapability {
     // 先把种子页打开：用户在采集过程中可能要登录，页面必须一直开着。
     const tab = await this.openIn(windowId, normalized);
     const report = options.report ?? (() => undefined);
+    // 已收录的页面先进「已见」集合：入队时同一个 set 就顺带挡掉了重复采集。
+    const seen = new Set<string>();
+    const captured = new Set<string>();
+    for (const url of options.collected ?? []) {
+      const key = pageKeyOf(url) ?? url;
+      seen.add(key);
+      captured.add(key);
+    }
     const session: CrawlSession = {
       windowId,
       tabId: tab.id,
       seed: normalized,
       origin: new URL(normalized).origin,
       queue: [],
-      seen: new Set(),
+      navQueue: [],
+      seen,
+      captured,
       max: limit,
       done: 0,
       paused: false,
       stopped: false,
       resume: null,
-      exploredPages: 0,
       lastUrl: null,
-      frontierExplored: false,
+      clicked: new Set(),
+      clicks: 0,
+      skips: [],
       onPage,
       report,
     };
@@ -396,12 +493,7 @@ export class BrowserCapability {
           }) as Promise<Response>,
         { budgetMs: 12_000 },
       );
-      for (const url of seeds) {
-        if (session.seen.has(url)) continue;
-        if (options.skip?.(url)) continue;
-        session.seen.add(url);
-        session.queue.push(url);
-      }
+      for (const url of seeds) this.enqueue(session, url, false);
       this.emitCrawl(session, 'running');
       await this.runCrawl(session);
       return session.done;
@@ -454,20 +546,14 @@ export class BrowserCapability {
         await this.afterResume(session);
         continue;
       }
-      const next = session.queue.shift();
+      // 菜单 / 导航发现的页面优先：站点结构先走完，再补正文里的零散页面。
+      const next = session.navQueue.shift() ?? session.queue.shift();
       if (!next) {
-        // 队列空了不等于站点采完：SPA 的导航藏在菜单 / 按钮里。
-        // 先对当前页做一轮交互探索，能发现新页面就接着跑。
-        if (
-          session.frontierExplored ||
-          session.done >= session.max ||
-          session.done === 0
-        ) {
-          break;
-        }
-        session.frontierExplored = true;
-        await this.exploreIn(session, session.lastUrl ?? session.seed);
-        if (session.queue.length === 0) break;
+        // 队列空了不等于站点采完：纯点击驱动的后台（菜单里没有 <a href>）
+        // 只能点开菜单拿地址——点一次、地址交给队列、由队列统一采集。
+        if (session.done >= session.max) break;
+        const discovered = await this.exploreIn(session);
+        if (!discovered || this.pendingOf(session) === 0) break;
         continue;
       }
       const url = next;
@@ -487,153 +573,288 @@ export class BrowserCapability {
         session.tabId,
         url,
       );
-      if (!loaded) {
-        // 打不开就跳过：一次失败不该拖住整站。
-        this.emitCrawl(session, 'running', `打不开，已跳过：${url}`);
+      if (!loaded.ok) {
+        // 打不开就跳过：一次失败不该拖住整站，但原因要说出来。
+        this.skipPage(session, url, loaded.error ?? '打开失败');
         continue;
       }
-      await this.host!.waitForSettle(session.windowId, session.tabId);
-      const page = await this.captureIn(session.windowId, session.tabId);
+      // 跟随重定向后浏览器停在另一个地址：后面以最终地址为准（父页、记录）。
+      session.lastUrl = loaded.url;
+      // 采集逐页进行，等页面内容真正落定再判定：SPA 的登录表单常在首屏之后才渲染。
+      await this.host!.waitForRender(session.windowId, session.tabId);
+      const entry = await this.enterPage(session);
       // 登录页不采集：没有账号密码就抓不到内容，存下来只是噪声。
       // 停下来等人，登录完成后点「继续采集」从队列往下走。
-      if (LOGIN_FORM.test(page.html)) {
-        session.paused = true;
-        this.emitCrawl(session, 'paused', '需要登录：登录完成后点「继续采集」');
+      if (entry.type === 'login') continue;
+      if (entry.type === 'skipped') {
+        this.skipPage(session, loaded.url, entry.reason);
         continue;
       }
-      session.done += 1;
-      await session.onPage(
-        page,
-        session.done,
-        session.done + session.queue.length,
-      );
-      for (const href of linksOf(page.html, url)) {
-        const next = normalizePageUrl(href);
-        if (!next || session.seen.has(next)) continue;
-        if (new URL(next).origin !== session.origin) continue;
-        session.seen.add(next);
-        session.queue.push(next);
+      // 站点把这一页重定向回了已经采过的页面（典型：详情页换个 ?id=… 还是同一张页）：
+      // 不重复收录，也不占页数。
+      const key = pageKeyOf(entry.page.url) ?? entry.page.url;
+      if (session.captured.has(key)) {
+        this.skipPage(session, loaded.url, '重定向到已采过的页面');
+        continue;
       }
-      // 后台类站点没有可爬链接：点一遍菜单 / 标签 / 按钮，把新页面也收进来。
-      if (session.exploredPages < 2) await this.exploreIn(session, url);
+      // 队列里的页面只负责采集；菜单 / 标签等交互发现留到队列走空时再做。
+      await this.recordPage(session, entry.page);
     }
     if (session.stopped) {
       this.emitCrawl(session, 'stopped', undefined, 'stopped');
       return;
     }
+    const skipped = session.skips.length
+      ? `；跳过 ${session.skips.length} 页（${session.skips.slice(0, 3).join('；')}${
+          session.skips.length > 3 ? '…' : ''
+        }）`
+      : '';
     // 结束原因要说清楚：队列走完 ≠ 站点采完，达到页数上限还能继续采。
     if (session.done >= session.max) {
-      this.emitCrawl(session, 'done', '已达页数上限，可以再采一批', 'max');
+      this.emitCrawl(
+        session,
+        'done',
+        `已达页数上限，可以再采一批${skipped}`,
+        'max',
+      );
       return;
     }
-    this.emitCrawl(session, 'done', '队列已走完', 'exhausted');
+    this.emitCrawl(session, 'done', `队列已走完${skipped}`, 'exhausted');
   }
 
   /**
-   * 继续采集时的补发现：读当前页 → 还是登录页就继续等 → 否则收进快照、
-   * 把新的链接 / 可点元素再排一轮。
+   * 采集进入页面：先认这一页是什么，再决定采还是等人。每个页面都走这里，
+   * 所以采集途中任何一次跳登录页都会停下来。
    */
-  private async afterResume(session: CrawlSession): Promise<void> {
-    const host = this.host;
-    if (!host || session.stopped) return;
+  private async enterPage(session: CrawlSession): Promise<PageEntry> {
     const page = await this.captureIn(session.windowId, session.tabId);
+    const origin = originOf(page.url);
+    // 错误页 / chrome-error：没有可采的东西，也没法判定归属。
+    if (!origin) return { type: 'skipped', reason: '页面没有加载出来' };
     if (LOGIN_FORM.test(page.html)) {
       session.paused = true;
-      this.emitCrawl(
-        session,
-        'paused',
-        '页面仍然是登录页：完成登录后再点继续',
-        'login',
-      );
+      this.emitCrawl(session, 'paused', '登录完成后点「继续采集」', 'login');
+      return { type: 'login' };
+    }
+    // 统一登录 / SSO 把主文档送去了另一个域：不归这个站点，不采集。
+    if (origin !== session.origin) {
+      return { type: 'skipped', reason: '跳到了站外' };
+    }
+    return { type: 'page', page };
+  }
+
+  /** 采集一页：记账 → 交给调用方落盘 → 把这一页的链接排进队列（菜单优先）。 */
+  private async recordPage(
+    session: CrawlSession,
+    page: BrowserCaptureView,
+  ): Promise<void> {
+    // 队列按页面身份记：同一路径的 query 变体不会再排进来。
+    const key = pageKeyOf(page.url) ?? page.url;
+    session.seen.add(key);
+    session.captured.add(key);
+    session.done += 1;
+    await session.onPage(
+      page,
+      session.done,
+      session.done + this.pendingOf(session),
+    );
+    for (const link of linksOf(page.html, page.url)) {
+      this.enqueue(session, link.url, link.nav);
+    }
+  }
+
+  /**
+   * 入队唯一入口：站内、且不在「已见」集合里（队列中或已采集）才排队。
+   * 已经在快照库里的页面连导航都不需要，直接跳过。
+   */
+  private enqueue(session: CrawlSession, value: string, nav: boolean): void {
+    const url = normalizePageUrl(value);
+    if (!url) return;
+    const origin = originOf(url);
+    if (origin !== session.origin) return;
+    const key = pageKeyOf(url) ?? url;
+    if (session.seen.has(key)) return;
+    session.seen.add(key);
+    (nav ? session.navQueue : session.queue).push(url);
+  }
+
+  /** 还没走的页数：菜单队列 + 普通队列。 */
+  private pendingOf(session: CrawlSession): number {
+    return session.navQueue.length + session.queue.length;
+  }
+
+  /** 跳过一页：不改采集页数，但把原因记下来，结束时汇总说清楚。 */
+  private skipPage(session: CrawlSession, url: string, reason: string): void {
+    session.skips.push(`${url}（${reason}）`);
+    this.emitCrawl(session, 'running', `已跳过：${url}（${reason}）`);
+  }
+
+  /**
+   * 继续采集：还是登录页就接着等；否则只把登录后的页面**重新入队**，
+   * 由队列按同一套流程打开、采集（不在探索路径上直接收录）。
+   */
+  private async afterResume(session: CrawlSession): Promise<void> {
+    if (!this.host || session.stopped || session.paused) return;
+    const entry = await this.enterPage(session);
+    // 人还没登录完：接着等，队列不动。
+    if (entry.type === 'login') return;
+    if (entry.type === 'skipped') {
+      this.skipPage(session, session.lastUrl ?? session.seed, entry.reason);
       return;
     }
-    if (!session.seen.has(page.url) && session.done < session.max) {
-      session.seen.add(page.url);
-      session.done += 1;
-      await session.onPage(
-        page,
-        session.done,
-        session.done + session.queue.length,
-      );
-    }
-    for (const href of linksOf(page.html, page.url)) {
-      const next = normalizePageUrl(href);
-      if (!next || session.seen.has(next)) continue;
-      if (new URL(next).origin !== session.origin) continue;
-      session.seen.add(next);
-      session.queue.push(next);
-    }
-    // 登录后的界面是新的前沿：重新读页面、重新做交互探索。
-    session.exploredPages = 0;
-    session.frontierExplored = false;
+    const page = entry.page;
+    // 登录前这一页可能已经排过（停在登录态）：删掉身份，允许重新排队。
+    const key = pageKeyOf(page.url) ?? page.url;
+    session.seen.delete(key);
+    if (!session.captured.has(key)) this.enqueue(session, page.url, true);
+    // 登录之后的菜单是一个新的信息架构：允许重新点一遍。
+    session.clicked.clear();
     session.lastUrl = page.url;
     this.emitCrawl(session, 'running', '已继续：发现登录后的页面');
   }
 
   /**
-   * 交互式探索：点开页面上的导航元素，新出现的页面按单页采集收下，然后回到原页。
-   * 登录之后「继续采集」走的就是这条路——用户不用自己翻菜单。
+   * 队列走空后的菜单探索：展开菜单、点子项，把点出来的地址排进队列。
+   *
+   * 探索本身不采集、不记账：所有页面都由队列统一打开。菜单有两条现实约束：
+   *   - 后台多用 **hover 展开**（Ant Design 等），click 打不开子菜单；
+   *   - 子菜单里的项点了会换页，弹层随之关闭，要再 hover 一次才能点下一项。
+   * 所以这里先 hover 记录某个子菜单的叶子项，再逐个点它们；一项点完弹层
+   * 关了，就重新 hover 同一个父项。父项的子项全部点过就永久跳过。
+   * 叶子项按「角色 + 标签」只点一次，换页也不重复。
    */
-  private async exploreIn(
-    session: CrawlSession,
-    parentUrl: string,
-  ): Promise<void> {
+  private async exploreIn(session: CrawlSession): Promise<boolean> {
     const host = this.host;
-    if (!host) return;
-    session.exploredPages += 1;
-    const candidates =
-      (await host
-        .evaluateView<Array<{ label: string; role: string }>>(
-          session.windowId,
-          session.tabId,
-          `(${listInteractive.toString()})()`,
-        )
-        .catch(() => [])) ?? [];
-    for (const candidate of candidates.slice(0, 3)) {
-      if (session.stopped || session.paused) return;
-      if (session.done >= session.max) return;
-      const clicked = await host
-        .evaluateView<boolean>(
-          session.windowId,
-          session.tabId,
-          `(${clickInteractive.toString()})(${JSON.stringify(candidate.label)}, ${JSON.stringify(candidate.role)})`,
-        )
-        .catch(() => false);
-      if (!clicked) continue;
-      await host.waitForSettle(session.windowId, session.tabId);
-      const page = await this.captureIn(session.windowId, session.tabId);
-      const same = page.url === parentUrl;
-      if (!same && !session.seen.has(page.url)) {
-        session.seen.add(page.url);
-        session.done += 1;
-        await session.onPage(
-          page,
-          session.done,
-          session.done + session.queue.length,
-        );
-        for (const href of linksOf(page.html, page.url)) {
-          const next = normalizePageUrl(href);
-          if (!next || session.seen.has(next)) continue;
-          if (new URL(next).origin !== session.origin) continue;
-          session.seen.add(next);
-          session.queue.push(next);
+    if (!host) return false;
+    // 队列一开始就空的情况（种子页已收录）：标签刚打开，页面可能还没渲染，
+    // 直接扫菜单会扫到空列表。先等当前这次加载和渲染结束。
+    await host.waitForLoad(
+      session.windowId,
+      session.tabId,
+      session.lastUrl ?? session.seed,
+      6000,
+    );
+    await host.waitForRender(session.windowId, session.tabId);
+    let found = false;
+    let used = 0;
+    /** 每个子菜单父项展开后看到的叶子项。 */
+    const children = new Map<string, Set<string>>();
+    /** 子项已经全部点过的父项：不再 hover。 */
+    const finished = new Set<string>();
+    while (
+      !session.stopped &&
+      !session.paused &&
+      used < EXPLORE_CLICKS &&
+      session.clicks < EXPLORE_TOTAL &&
+      // 队列攒够这一批要采的页数就收手：菜单再大也不越界。
+      session.done + this.pendingOf(session) < session.max
+    ) {
+      const candidates = await this.candidates(session);
+      // 优先点可见的叶子项（子菜单展开后的条目本身就是叶子）。
+      const leaf = candidates.find(
+        (item) => !item.submenu && !session.clicked.has(item.key),
+      );
+      if (leaf) {
+        session.clicked.add(leaf.key);
+        used += 1;
+        session.clicks += 1;
+        const point = await this.locate(session, leaf);
+        if (!point) continue;
+        const before = await this.currentUrl(session);
+        host.clickViewAt(session.windowId, session.tabId, point.x, point.y);
+        await host.waitForRender(session.windowId, session.tabId);
+        const after = await this.currentUrl(session);
+        if (!after || after === before) continue;
+        const entry = await this.enterPage(session);
+        if (entry.type === 'login') return found;
+        if (entry.type !== 'page') continue;
+        this.enqueue(session, entry.page.url, true);
+        found = true;
+        continue;
+      }
+      // 没有可点的叶子：展开下一个子菜单。
+      const parent = candidates.find(
+        (item) => item.submenu && !finished.has(item.key),
+      );
+      if (!parent) break;
+      const recorded = children.get(parent.key);
+      if (recorded) {
+        if (Array.from(recorded).every((key) => session.clicked.has(key))) {
+          finished.add(parent.key);
+          continue;
         }
       }
-      // 回到父页继续下一个菜单项：复用采集用的那个标签，不能另开新标签，
-      // 否则后续导航都在旧标签上、外面看起来像开了好几个页面。
-      if (this.openView) {
-        await this.openView(session.windowId, {
-          id: session.tabId,
-          type: 'web',
-          title: parentUrl,
-          url: parentUrl,
-        });
-      } else {
-        host.navigateView(session.windowId, session.tabId, parentUrl);
+      used += 1;
+      session.clicks += 1;
+      const beforeKeys = new Set(
+        candidates.filter((item) => !item.submenu).map((item) => item.key),
+      );
+      const parentPoint = await this.locate(session, parent);
+      if (!parentPoint) {
+        finished.add(parent.key);
+        continue;
       }
-      await host.waitForLoad(session.windowId, session.tabId, parentUrl);
-      await host.waitForSettle(session.windowId, session.tabId);
+      host.hoverView(
+        session.windowId,
+        session.tabId,
+        parentPoint.x,
+        parentPoint.y,
+      );
+      await host.waitForRender(session.windowId, session.tabId);
+      if (recorded) continue;
+      // 第一次展开这个子菜单：记下它新露出来的叶子项。
+      const expanded = await this.candidates(session);
+      const revealed = expanded.filter(
+        (item) => !item.submenu && !beforeKeys.has(item.key),
+      );
+      children.set(parent.key, new Set(revealed.map((item) => item.key)));
+      // 展开后什么都没有：不是可点的子菜单（或者 hover 没生效）。
+      if (revealed.length === 0) finished.add(parent.key);
     }
+    return found;
+  }
+
+  /** 元素中心的视口坐标：页面只负责定位，输入交给宿主。 */
+  private async locate(
+    session: CrawlSession,
+    candidate: NavCandidate,
+  ): Promise<Point | null> {
+    const host = this.host;
+    if (!host) return null;
+    const point = await host
+      .evaluateView<Point | null>(
+        session.windowId,
+        session.tabId,
+        `(${locateInteractive.toString()})(${JSON.stringify(candidate.label)}, ${JSON.stringify(candidate.role)})`,
+      )
+      .catch(() => null);
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+      return null;
+    }
+    return point;
+  }
+
+  /** 当前页可见的菜单候选（页面里直接跑 capture-script）。 */
+  private async candidates(session: CrawlSession): Promise<NavCandidate[]> {
+    const host = this.host;
+    if (!host) return [];
+    const list = await host
+      .evaluateView<NavCandidate[]>(
+        session.windowId,
+        session.tabId,
+        `(${listInteractive.toString()})()`,
+      )
+      .catch(() => []);
+    return list ?? [];
+  }
+
+  /** 当前网页的地址：探索用它判断点击有没有换页。 */
+  private async currentUrl(session: CrawlSession): Promise<string> {
+    return (
+      (await this.host
+        ?.evaluateView<string>(session.windowId, session.tabId, 'location.href')
+        .catch(() => '')) ?? ''
+    );
   }
 
   private emitCrawl(
@@ -646,7 +867,7 @@ export class BrowserCapability {
       url: session.seed,
       domain: new URL(session.origin).hostname,
       done: session.done,
-      total: Math.max(session.done + session.queue.length, session.max),
+      total: Math.max(session.done + this.pendingOf(session), session.max),
       status,
       ...(message ? { message } : {}),
       ...(reason ? { reason } : {}),

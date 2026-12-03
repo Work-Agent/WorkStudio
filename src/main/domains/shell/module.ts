@@ -199,6 +199,22 @@ export class ShellModule implements DomainModule {
           .resource(viewsResourceName(windowId))
           .publish();
       }),
+      // 网页自己的导航：302、SSO 跳转、页内路由都算。地址栏与标签跟最终文档走，
+      // 否则打开一个跳登录页的站点后，地址会一直停在最初那一条上。
+      host.onWebNavigated((windowId, viewId, url) => {
+        const records = this.views.records.get(windowId);
+        const record = records?.get(viewId);
+        if (!records || !record || record.url === url) return;
+        records.set(viewId, { ...record, url });
+        this.registry
+          ?.define('shell')
+          .resourceOf(viewResourceName(windowId, viewId))
+          ?.patch({ url });
+        this.registry
+          ?.define('shell')
+          .resourceOf(viewsResourceName(windowId))
+          ?.publish();
+      }),
       // 跟随系统时 state.theme 只能由平台事件刷新；显式 light/dark 忽略系统变化。
       host.onSystemThemeChanged((theme) => {
         if (this.appearance.source !== 'system') return;

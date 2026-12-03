@@ -1,6 +1,7 @@
 import type { CaseTag, E2ECase } from './contract.ts';
 import browserOpen from '../cases/browser-open.ts';
 import browserLinks from '../cases/browser-links.ts';
+import browserRedirect from '../cases/browser-redirect.ts';
 import dialogOverlay from '../cases/dialog-overlay.ts';
 import navigation from '../cases/navigation.ts';
 import pathDisplay from '../cases/path-display.ts';
@@ -10,6 +11,8 @@ import snapshotsOpen, {
   captureCase as snapshotsCapture,
 } from '../cases/snapshots-open.ts';
 import snapshotsCrawl from '../cases/snapshots-crawl.ts';
+import snapshotsCrawlLogin from '../cases/snapshots-crawl-login.ts';
+import snapshotsCrawlMenu from '../cases/snapshots-crawl-menu.ts';
 import settingsSidebar from '../cases/settings-sidebar.ts';
 import siteOpen from '../cases/site-open.ts';
 import tabs from '../cases/tabs.ts';
@@ -73,6 +76,7 @@ export const cases: readonly E2ECase[] = [
   browserOpen,
   browserAutomation,
   browserLinks,
+  browserRedirect,
   siteOpen,
   dialogOverlay,
   dialogInput,
@@ -83,6 +87,8 @@ export const cases: readonly E2ECase[] = [
   snapshotsOpen,
   snapshotsCapture,
   snapshotsCrawl,
+  snapshotsCrawlLogin,
+  snapshotsCrawlMenu,
   settingsSidebar,
   tabs,
   tabsIdentity,

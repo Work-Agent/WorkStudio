@@ -321,8 +321,8 @@ export async function createCdpContext(
         ),
     },
     expect: {
-      poll: async (check, message) => {
-        const deadline = Date.now() + 10_000;
+      poll: async (check, message, options) => {
+        const deadline = Date.now() + (options?.timeoutMs ?? 10_000);
         let lastError: unknown;
         while (Date.now() < deadline) {
           try {

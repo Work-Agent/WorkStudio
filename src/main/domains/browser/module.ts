@@ -33,13 +33,11 @@ import {
   defineCaptureResources,
   defineWebResource,
   registerWebAdapter,
+  tabsResourceName,
   unregisterWebAdapter,
   type AutomationStates,
   type CaptureStates,
 } from './domains.ts';
-
-/** 登录页判据：有密码输入框才算，普通表单不拦。 */
-const LOGIN_FORM = /<input[^>]+type=["']password["']/i;
 
 export class BrowserModule implements DomainModule {
   readonly id = 'browser';
@@ -64,6 +62,7 @@ export class BrowserModule implements DomainModule {
   private offWorkspace: (() => void) | null = null;
   private offWindows: (() => void) | null = null;
   private offSettled: (() => void) | null = null;
+  private offNavigated: (() => void) | null = null;
   private offPreferences: (() => void) | null = null;
   private appliedProxy: string | null = null;
 
@@ -99,6 +98,16 @@ export class BrowserModule implements DomainModule {
     this.offSettled = this.capability.onPageSettled((windowId, viewId) => {
       void this.autoCapture(windowId, viewId).catch(() => undefined);
     });
+    // 页面自己跳走了（302 / SSO / 页内路由）：标签快照里的地址跟着变。
+    this.offNavigated = this.capability.onPageNavigated(
+      (windowId, viewId, url) => {
+        this.capability.trackPage(windowId, viewId, url);
+        this.registry
+          ?.define('browser')
+          .resourceOf(tabsResourceName(windowId))
+          ?.publish();
+      },
+    );
     const registry = this.registry;
     if (registry) {
       if (this.layout) {
@@ -149,6 +158,8 @@ export class BrowserModule implements DomainModule {
   stop(): void {
     this.offSettled?.();
     this.offSettled = null;
+    this.offNavigated?.();
+    this.offNavigated = null;
     this.offWorkspace?.();
     this.offWorkspace = null;
     this.offWindows?.();
@@ -194,9 +205,9 @@ export class BrowserModule implements DomainModule {
    */
   /** 已采集域名的新页面自动进快照：单页采集的「顺手版」。 */
   private async autoCapture(windowId: string, viewId: string): Promise<void> {
+    // 采集会话在跑：快照由采集自己写（登录页也由它跳过），这里不插手。
+    if (this.capability.crawling) return;
     const page = await this.capability.captureIn(windowId, viewId);
-    // 登录页不进快照：没有账号密码抓不到内容，存下来只是噪声。
-    if (LOGIN_FORM.test(page.html)) return;
     let host: string;
     try {
       host = new URL(page.url).hostname;

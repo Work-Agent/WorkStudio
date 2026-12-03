@@ -30,9 +30,11 @@ export interface PageHandle {
 
 export interface E2EExpect extends PageExpect {
   /** 重复求值直到返回 true。 */
+  /** 重复求值直到返回 true；`timeoutMs` 默认 10s（采集这类慢用例放宽）。 */
   poll(
     check: () => boolean | Promise<boolean>,
     message?: string,
+    options?: { timeoutMs?: number },
   ): Promise<void>;
   attribute(testId: string, name: string, value: string): Promise<void>;
 }
