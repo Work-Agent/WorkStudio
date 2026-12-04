@@ -589,7 +589,8 @@ export class ShellHost {
       // 只认回调路径 / 带 code 的地址——不能把本地开发的普通页面一起关掉。
       view.webContents.on('did-navigate', (_event: unknown, url: string) => {
         if (!isLoopbackCallback(url)) return;
-        setTimeout(() => this.closeView(windowId, id), 1200);
+        // 回跳页只是「登录完成」的凭证落地页：让用户看清结果再收标签。
+        setTimeout(() => this.closeView(windowId, id), 800);
       });
       view.webContents.on('did-stop-loading', () => {
         const load = entry.load;
@@ -835,6 +836,11 @@ export class ShellHost {
     this.options.origins.remove(entry.senderId);
     entry.window.contentView.removeChildView(entry.view);
     entry.view.webContents.close();
+    // `webContents.close()` 的 destroyed 事件是异步到的，那时条目已被上面摘掉，
+    // destroyed 里的「是否被同 id 新视图取代」守卫会认为是被取代而不再通知，
+    // 于是订阅方（壳层的标签表）永远收不到关闭事件、标签留在标签栏里点不动。
+    // 关闭动作由这里负责通知一次；自发销毁（崩溃 / 页面自己关）仍走 destroyed。
+    for (const listener of this.viewClosedListeners) listener(windowId, id);
   }
 
   /** 平台当前生效的亮 / 暗：跟随系统时由系统决定，否则等于 themeSource。 */

@@ -219,6 +219,32 @@ export function defineViewsResources(
   };
 
   /**
+   * 每个窗口的「上一个活动视图」栈（末尾最新）。
+   *
+   * 临时标签（供应商登录页）会抢走 active，关掉时必须回到用户原来的位置，
+   * 否则所有记录都变成 inactive，窗口看着就像自己跳回欢迎页。
+   */
+  const recentActive = new Map<string, string[]>();
+  const pushRecent = (windowId: string, id: string): void => {
+    const stack = (recentActive.get(windowId) ?? []).filter(
+      (item) => item !== id,
+    );
+    stack.push(id);
+    recentActive.set(windowId, stack.slice(-20));
+  };
+  const takeRecent = (windowId: string, closed: string): string | null => {
+    const stack = (recentActive.get(windowId) ?? []).filter(
+      (item) => item !== closed,
+    );
+    recentActive.set(windowId, stack);
+    const records = recordsOf(windowId);
+    return [...stack].reverse().find((id) => records.has(id)) ?? null;
+  };
+  /** 当前 active 的视图 id：关闭事件到达时记录可能已被删掉，只能靠这里判断。 */
+  const activeIds = new Map<string, string>();
+  const closedOffs = new Map<string, () => void>();
+
+  /**
    * 视图资源的发布入口：只发，不建。
    *
    * 资源只能由 `ensureViewResource` 登记快照与命令；任何别处 `resource(name)`
@@ -237,6 +263,11 @@ export function defineViewsResources(
    */
   const activate = (windowId: string, id: string): void => {
     if (!recordsOf(windowId).has(id)) return;
+    const previous = [...recordsOf(windowId).values()].find(
+      (record) => record.active && record.id !== id,
+    )?.id;
+    if (previous) pushRecent(windowId, previous);
+    activeIds.set(windowId, id);
     host?.activateView(windowId, id);
     for (const [viewId, record] of recordsOf(windowId)) {
       recordsOf(windowId).set(viewId, { ...record, active: viewId === id });
@@ -303,6 +334,19 @@ export function defineViewsResources(
     const name = viewsResourceName(windowId);
     if (domain.resourceOf(name)) return;
     const records = recordsOf(windowId);
+    // 视图自己消失（登录回调页自关、页面自己 window.close）：全是 inactive 时
+    // 回到用户上一个位置。手动关标签走 `close` 命令，那里的相邻标签语义优先。
+    closedOffs.get(windowId)?.();
+    closedOffs.set(
+      windowId,
+      host?.onViewClosed((closedWindowId: string, closedId: string) => {
+        if (closedWindowId !== windowId) return;
+        const wasActive = activeIds.get(windowId) === closedId;
+        if (wasActive) activeIds.delete(windowId);
+        const next = takeRecent(windowId, closedId);
+        if (wasActive && next) activate(windowId, next);
+      }) ?? (() => undefined),
+    );
     const list = domain.resource(name);
     list.snapshot(() => [...records.values()]);
 
@@ -596,6 +640,10 @@ export function defineViewsResources(
       define(windowId);
     },
     remove: (windowId: string) => {
+      closedOffs.get(windowId)?.();
+      closedOffs.delete(windowId);
+      recentActive.delete(windowId);
+      activeIds.delete(windowId);
       const records = state.records.get(windowId);
       if (records) {
         for (const viewId of records.keys()) {
