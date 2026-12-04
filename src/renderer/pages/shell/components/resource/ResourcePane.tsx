@@ -8,25 +8,26 @@
 import { useEffect, useRef } from 'react';
 import { FileText } from 'lucide-react';
 import { command } from '../../../../shared/api/bridge.ts';
-import { useViewCommands, useViews } from '../../domains/views.ts';
+import { useViewCommands, useViewsReady } from '../../domains/views.ts';
 import { typeIcon } from './typeIcon.ts';
 import { TabsBar } from './TabsBar.tsx';
 
 export function ResourcePane() {
-  const views = useViews();
+  const { views, ready } = useViewsReady();
   const runViewCommand = useViewCommands();
   const restoring = useRef(false);
 
-  // 工作区入口：没有任何内容视图时恢复唯一欢迎页。
+  // 工作区入口：快照到达且没有任何内容视图时恢复唯一欢迎页。
+  // 必须等首份快照，否则会把「订阅尚未返回」误判为空，抢掉启动时已打开的视图。
   useEffect(() => {
-    if (views.length > 0 || restoring.current) return;
+    if (!ready || views.length > 0 || restoring.current) return;
     restoring.current = true;
     void command('settings', 'pages', 'open', { pageId: 'welcome' })
       .catch(() => undefined)
       .finally(() => {
         restoring.current = false;
       });
-  }, [views.length]);
+  }, [ready, views.length]);
 
   const active = views.find((v) => v.active) ?? null;
 

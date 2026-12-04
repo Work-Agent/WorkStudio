@@ -9,7 +9,11 @@
 import { join } from 'node:path';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
-import type { ProxySetting, UpdateSource } from '../../platform/preferences.ts';
+import type {
+  ProxySetting,
+  UpdateMode,
+  UpdateSource,
+} from '../../platform/preferences.ts';
 import type { UpdatesService } from './updates.ts';
 import { pending } from '../../registry/command.ts';
 import { CallFailure } from '../../contract.ts';
@@ -62,12 +66,14 @@ export interface PreferencesState {
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
+  updateMode: UpdateMode;
 }
 
 export interface PreferenceValues {
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
+  updateMode: UpdateMode;
 }
 
 export function createPreferencesState(): PreferencesState {
@@ -75,6 +81,7 @@ export function createPreferencesState(): PreferencesState {
     locale: null,
     proxy: { type: 'direct' },
     updateSource: 'cos',
+    updateMode: 'auto',
   };
 }
 
@@ -88,6 +95,7 @@ export function definePreferencesResource(
     locale: state.locale,
     proxy: state.proxy,
     updateSource: state.updateSource,
+    updateMode: state.updateMode,
   });
   resource.snapshot(snapshot);
   resource.command('set', {
@@ -97,6 +105,7 @@ export function definePreferencesResource(
       proxyMode: { enum: ['direct', 'system', 'manual'] },
       proxyUrl: { type: 'string' },
       updateSource: { type: 'string' },
+      updateMode: { type: 'string' },
     },
     run: (input) => {
       if (typeof input.locale === 'string') state.locale = input.locale;
@@ -112,12 +121,16 @@ export function definePreferencesResource(
       if (input.updateSource === 'github' || input.updateSource === 'cos') {
         state.updateSource = input.updateSource;
       }
+      if (input.updateMode === 'auto' || input.updateMode === 'manual') {
+        state.updateMode = input.updateMode;
+      }
       const values = snapshot();
       persist?.(values);
       resource.patch({
         locale: values.locale,
         proxy: values.proxy,
         updateSource: values.updateSource,
+        updateMode: values.updateMode,
       });
       return values;
     },

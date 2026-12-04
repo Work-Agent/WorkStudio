@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { ViewEntry } from '../../../../shared/types.ts';
-import { command, useResource } from '../../../shared/api/bridge.ts';
+import { command, useResourceReady } from '../../../shared/api/bridge.ts';
 import { useWindowWorkspaceId } from '../../../shared/domains/workspaces.ts';
 
 interface ViewSnapshot {
@@ -31,13 +31,18 @@ function viewEntry(view: ViewSnapshot): ViewEntry {
 }
 
 export function useViews(): ViewEntry[] {
+  return useViewsReady().views;
+}
+
+/** 带「快照是否已到达」的视图列表：启动恢复欢迎页时不能把订阅中当成空。 */
+export function useViewsReady(): { views: ViewEntry[]; ready: boolean } {
   const wsId = useWindowWorkspaceId();
-  const views = useResource<ViewSnapshot[]>(
+  const { value, ready } = useResourceReady<ViewSnapshot[]>(
     'shell',
     wsId ? `${wsId}/views` : null,
     [],
   );
-  return views.map(viewEntry);
+  return { views: value.map(viewEntry), ready };
 }
 
 export function useViewCommands(): (

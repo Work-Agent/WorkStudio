@@ -27,7 +27,7 @@ Users in mainland China can download from the Tencent Cloud COS mirror instead; 
 | Linux (deb)           | `WorkStudio-linux-amd64.deb`       | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
 | Linux (rpm)           | `WorkStudio-linux-x86_64.rpm`      | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
 
-After installing, check for new versions under Settings → About & Updates; the update source defaults to the COS mirror and can be switched to GitHub Releases.
+After installing, check for new versions under Settings → About & Updates; updates are automatic by default (checked at startup, the page opens and downloads automatically when a new version exists) and can be switched to manual, while the update source defaults to the COS mirror and can be switched to GitHub Releases.
 
 ## 1. Where we are
 
@@ -592,7 +592,7 @@ After packaging, CI verifies the signing identity (Developer ID Application) and
 
 The mainland-China mirror is optional: configure `COS_SECRET_ID` / `COS_SECRET_KEY` (Tencent Cloud COS credentials). Without them the mirror upload is skipped and only the GitHub Release is published.
 
-In-app updates check for and install versions from the settings page; the source defaults to the Tencent Cloud COS mirror and can be switched to GitHub Releases — COS in mainland China, GitHub overseas. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable, with permanent download URLs under `data/latest/`. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
+In-app updates check for and install versions from the settings page; updates are automatic by default (checked at startup, the page opens and downloads automatically when a new version exists) and can be switched to manual, while the source defaults to the Tencent Cloud COS mirror and can be switched to GitHub Releases — COS in mainland China, GitHub overseas. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable, with permanent download URLs under `data/latest/`. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
 
 ### 7.5 Stack
 

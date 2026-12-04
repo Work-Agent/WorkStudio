@@ -47,6 +47,8 @@ export interface SettingsModuleOptions {
   pages?: SettingsPage[];
 }
 
+const log = createLog('settings');
+
 export class SettingsModule implements DomainModule {
   readonly id = 'settings';
   readonly dependencies = ['shell', 'workspace'] as const;
@@ -59,6 +61,7 @@ export class SettingsModule implements DomainModule {
   private registry: DomainRegistry | null = null;
   private off: (() => void) | null = null;
   private offUpdates: (() => void) | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: SettingsModuleOptions) {
     this.settings = createSettingsState(options.pages ?? []);
@@ -101,6 +104,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.locale = preferences.locale;
     this.preferences.proxy = preferences.proxy;
     this.preferences.updateSource = preferences.updateSource;
+    this.preferences.updateMode = preferences.updateMode;
 
     const initial = registry.snapshot({
       domain: 'workspace',
@@ -131,9 +135,46 @@ export class SettingsModule implements DomainModule {
         (update.data as { current: WorkspaceMeta | null }).current,
       );
     });
+    this.scheduleStartupCheck();
+  }
+
+  /**
+   * 自动更新：启动后静默检查一次，有新版本时打开「关于与更新」并开始下载。
+   * 失败不打扰用户，设置页里仍可手动重试。
+   */
+  private scheduleStartupCheck(): void {
+    if (this.preferences.updateMode !== 'auto') return;
+    this.startupTimer = setTimeout(() => {
+      this.startupTimer = null;
+      void this.runStartupCheck();
+    }, 3_000);
+  }
+
+  private async runStartupCheck(): Promise<void> {
+    const registry = this.registry;
+    if (!registry) return;
+    try {
+      const status = await this.updatesService.check();
+      if (status.phase !== 'available') return;
+      try {
+        await this.openPage(registry, 'updates');
+      } catch (error) {
+        log.warn(
+          `open updates page failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      await this.updatesService.download();
+    } catch (error) {
+      // 网络异常等失败不打扰用户，设置页里仍可手动重试。
+      log.warn(
+        `auto update failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   stop(): void {
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    this.startupTimer = null;
     this.off?.();
     this.off = null;
     this.offUpdates?.();
@@ -142,6 +183,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.locale = null;
     this.preferences.proxy = { type: 'direct' };
     this.preferences.updateSource = 'cos';
+    this.preferences.updateMode = 'auto';
     this.updates.status = 'idle';
     this.updates.version = null;
     this.updates.progress = 0;

@@ -140,6 +140,8 @@ interface ResourceInfo {
 
 type UpdateSource = 'github' | 'cos';
 
+type UpdateMode = 'auto' | 'manual';
+
 type ProxySetting =
   | { type: 'direct' }
   | { type: 'system' }
@@ -150,6 +152,7 @@ interface PreferencesView {
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
+  updateMode: UpdateMode;
 }
 
 interface UpdateView {
@@ -1440,6 +1443,7 @@ function PreferencesCard() {
     locale: null,
     proxy: { type: 'system' },
     updateSource: 'cos',
+    updateMode: 'auto',
   });
   const [locale, setLocale] = useState('');
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
@@ -1706,15 +1710,30 @@ function UpdatesCard() {
     locale: null,
     proxy: { type: 'system' },
     updateSource: 'cos',
+    updateMode: 'auto',
   });
   // 安装版走 electron-updater 静默替换（两个更新源一致）：就绪后重启即替换。
   // 是否静默由主进程判定（silent 字段），避免 dev 模式与主进程行为不一致。
   const silentUpdate = status.silent;
   const [source, setSource] = useState<UpdateSource>('cos');
+  const [mode, setMode] = useState<UpdateMode>('auto');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setSource(preferences.updateSource);
+    setMode(preferences.updateMode);
   }, [preferences]);
+  const changeMode = (next: UpdateMode): void => {
+    if (next === mode) return;
+    setMode(next);
+    void run('settings', 'preferences', 'set', { updateMode: next }).catch(
+      (error: unknown) => {
+        notifyError(
+          error instanceof Error ? error.message : String(error),
+          'updates',
+        );
+      },
+    );
+  };
   const changeSource = (next: UpdateSource): void => {
     if (next === source || busy) return;
     setSource(next);
@@ -1739,6 +1758,27 @@ function UpdatesCard() {
       : '';
   return (
     <Panel>
+      <Section title="更新方式">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            active={mode === 'auto'}
+            disabled={busy}
+            onClick={() => changeMode('auto')}
+          >
+            自动更新
+          </Button>
+          <Button
+            active={mode === 'manual'}
+            disabled={busy}
+            onClick={() => changeMode('manual')}
+          >
+            手动更新
+          </Button>
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            自动更新：启动时检查版本，有新版本自动打开本页并下载
+          </span>
+        </div>
+      </Section>
       <Section title="更新源">
         <div className="flex flex-wrap items-center gap-2">
           <Button

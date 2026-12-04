@@ -19,6 +19,9 @@ export const SETTINGS_NAMESPACE = 'workspaceStudio';
 /** 更新包来源：GitHub Releases 或腾讯云 COS 镜像。 */
 export type UpdateSource = 'github' | 'cos';
 
+/** 更新方式：启动时自动检查并下载新版本 / 仅在用户点击时检查。 */
+export type UpdateMode = 'auto' | 'manual';
+
 /** 代理策略：直接连接 / 跟随系统 / 手动填写代理地址。 */
 export type ProxySetting =
   | { type: 'direct' }
@@ -29,6 +32,7 @@ export interface UserPreferences {
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
+  updateMode: UpdateMode;
 }
 
 /**
@@ -74,6 +78,7 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
     locale: typeof raw['locale'] === 'string' ? raw['locale'] : null,
     proxy: parseProxySetting(raw['proxy']),
     updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
+    updateMode: raw['updateMode'] === 'manual' ? 'manual' : 'auto',
   };
 }
 

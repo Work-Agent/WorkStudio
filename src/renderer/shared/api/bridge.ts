@@ -99,14 +99,31 @@ export function useResource<T>(
   resource: string | null,
   initial: T,
 ): T {
+  return useResourceReady(domain, resource, initial).value;
+}
+
+/**
+ * 同 useResource，额外给出「是否已收到首份快照」。
+ * 用于区分「确实为空」与「订阅尚未返回」——例如启动时恢复默认视图，
+ * 不能在快照到达前就把空数组当作没有视图。
+ */
+export function useResourceReady<T>(
+  domain: string,
+  resource: string | null,
+  initial: T,
+): { value: T; ready: boolean } {
   const [value, setValue] = useState<T>(initial);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const bridge = workStudio();
     if (!bridge || !resource) return;
+    setReady(false);
     const watch = retain(bridge, domain, resource);
     watch.count += 1;
     const sync = (): void => {
-      if (watch.value !== undefined) setValue(watch.value as T);
+      if (watch.value === undefined) return;
+      setValue(watch.value as T);
+      setReady(true);
     };
     watch.listeners.add(sync);
     // 后来者立刻对齐已有投影，不必等下一次发布。
@@ -117,7 +134,7 @@ export function useResource<T>(
       if (watch.count <= 0) watch.release();
     };
   }, [domain, resource]);
-  return value;
+  return { value, ready };
 }
 
 export async function command<T>(

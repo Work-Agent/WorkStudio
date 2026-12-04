@@ -26,6 +26,7 @@ import {
   type UpdateSource,
 } from '../../platform/preferences.ts';
 import { createLog } from '../../log.ts';
+import { readAppFlavor } from '../../platform/profile.ts';
 
 const log = createLog('updates');
 
@@ -38,9 +39,12 @@ const COS_BASE_URL =
 /**
  * 安装版具备静默更新能力：macOS / Windows 由 electron-updater 直接替换，
  * Linux 只有以 AppImage 运行时才能自更新（deb / rpm 没有升级入口）。
+ *
+ * 只能按构建档（wsFlavor=release）判断：Electron 44 起开发运行时
+ * app.isPackaged 同样返回 true，不能再用来区分开发模式。
  */
 const SILENT_CAPABLE =
-  app.isPackaged &&
+  readAppFlavor(app.getAppPath()) === 'release' &&
   (process.platform !== 'linux' || Boolean(process.env.APPIMAGE));
 
 export type Phase =
