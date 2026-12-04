@@ -17,6 +17,14 @@ export interface ModelOption {
   provider: string;
   modelId: string;
   label: string;
+  /** 模型接受的输入模态；缺省表示未声明。 */
+  input?: Array<'text' | 'image'>;
+}
+
+/** 随消息发送的图片附件（base64，不含 data: 前缀）。 */
+export interface ImageAttachment {
+  data: string;
+  mimeType: string;
 }
 
 /** 模型设置页视图（models.json 脱敏形态；apiKey 永不回传）。 */
@@ -169,7 +177,8 @@ export type ParsedBlock =
       args: unknown;
       result: string;
     }
-  | { type: 'text'; text: string };
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
 
 /** 从主进程返回的已解析历史消息。 */
 export type ParsedMessage = {

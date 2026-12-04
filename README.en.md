@@ -516,6 +516,7 @@ node node_modules/electron/install.js
 | Command              | Description                                                 |
 | -------------------- | ----------------------------------------------------------- |
 | `pnpm dev`           | Development mode with Vite HMR                              |
+| `pnpm dev:plugins`   | Sync builtin plugins, then start development mode           |
 | `pnpm run build`     | Compile main / preload / renderer into `out/`, no packaging |
 | `pnpm run preview`   | Start the app from built output (verify production build)   |
 | `pnpm run package`   | Package an unpacked app directory into `dist/`              |

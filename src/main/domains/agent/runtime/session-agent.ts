@@ -16,11 +16,13 @@ import {
   type AgentSessionRuntime,
   type CreateAgentSessionRuntimeFactory,
 } from '@earendil-works/pi-coding-agent';
+import type { ImageContent } from '@earendil-works/pi-ai';
 import type { StorageLayout } from '../../../platform/paths.ts';
 import type {
   AgentSnapshot,
   AppInternalEvent,
   ContextUsageView,
+  ImageAttachment,
   LoadedResourcesView,
   ModelCatalogItem,
   ModelOption,
@@ -103,6 +105,13 @@ export class SessionAgent {
     host.settingsStorage = new AppSpaceSettingsStorage(
       join(options.storage.dataRoot, 'settings.json'),
       join(options.storage.workspaceBase(workspaceId), 'settings.json'),
+    );
+    // 打包后的主进程加载不了 pi 的图片缩放 Worker（photon 兜底同样失效），
+    // 开着自动缩放会把所有图片替换成占位文本。图片改由渲染进程压缩后进入，
+    // 这里统一关闭 pi 侧缩放，保证原图原样到达模型。
+    new SettingsService(host.settingsStorage).setGlobal(
+      'images.autoResize',
+      false,
     );
     const sessionsDir = options.storage.sessionsDir(workspaceId);
     const sessionManager =
@@ -245,10 +254,31 @@ export class SessionAgent {
     return this.contextUsageCache.view;
   }
 
+  /** 校验并转换渲染层提交的图片附件（跨进程边界只信任形状完整的项）。 */
+  private toImages(
+    images: ImageAttachment[] | undefined,
+  ): ImageContent[] | undefined {
+    if (!images || images.length === 0) return undefined;
+    const valid = images.filter(
+      (image) =>
+        typeof image?.data === 'string' &&
+        image.data.length > 0 &&
+        typeof image.mimeType === 'string' &&
+        image.mimeType.startsWith('image/'),
+    );
+    if (valid.length === 0) return undefined;
+    return valid.map((image) => ({
+      type: 'image' as const,
+      data: image.data,
+      mimeType: image.mimeType,
+    }));
+  }
+
   async prompt(params: {
     text: string;
     newSession?: boolean;
     activeSkills?: string[];
+    images?: ImageAttachment[];
   }): Promise<void> {
     const isEmpty = this.session.sessionManager.getEntries().length === 0;
     if (params.newSession && !isEmpty) {
@@ -256,15 +286,22 @@ export class SessionAgent {
       await this.runtime.newSession();
     }
     if (params.newSession) {
-      const name =
-        params.text.slice(0, 30) + (params.text.length > 30 ? '…' : '');
-      this.session.setSessionName(name || '新任务');
+      // 附件注记是给工具看的，不参与会话命名。
+      const title = params.text
+        .split('\n')
+        .filter((line) => !line.startsWith('[附件] '))
+        .join(' ')
+        .trim();
+      this.session.setSessionName(
+        title ? title.slice(0, 30) + (title.length > 30 ? '…' : '') : '新任务',
+      );
       if (this.session.sessionFile) {
         this.options.onSessionCreated?.(this.session.sessionFile);
       }
     }
+    const images = this.toImages(params.images);
     try {
-      await this.session.prompt(params.text);
+      await this.session.prompt(params.text, images ? { images } : undefined);
       const error = this.session.agent.state.errorMessage;
       if (error) throw new Error(error);
     } finally {
@@ -278,12 +315,12 @@ export class SessionAgent {
     if (this.session.isStreaming) await this.session.abort();
   }
 
-  async steer(text: string): Promise<void> {
-    await this.session.steer(text);
+  async steer(text: string, images?: ImageAttachment[]): Promise<void> {
+    await this.session.steer(text, this.toImages(images));
   }
 
-  async followUp(text: string): Promise<void> {
-    await this.session.followUp(text);
+  async followUp(text: string, images?: ImageAttachment[]): Promise<void> {
+    await this.session.followUp(text, this.toImages(images));
   }
 
   async newSession(): Promise<void> {

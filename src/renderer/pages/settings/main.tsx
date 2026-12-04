@@ -1438,11 +1438,11 @@ function PreferencesCard() {
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
     locale: null,
-    proxy: { type: 'direct' },
+    proxy: { type: 'system' },
     updateSource: 'cos',
   });
   const [locale, setLocale] = useState('');
-  const [proxyType, setProxyType] = useState<ProxySetting['type']>('direct');
+  const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
   useEffect(() => {
     setLocale(preferences.locale ?? '');
@@ -1704,7 +1704,7 @@ function UpdatesCard() {
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
     locale: null,
-    proxy: { type: 'direct' },
+    proxy: { type: 'system' },
     updateSource: 'cos',
   });
   // 安装版走 electron-updater 静默替换（两个更新源一致）：就绪后重启即替换。

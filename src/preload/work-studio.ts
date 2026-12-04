@@ -84,6 +84,8 @@ const bridge: WorkStudioBridge = {
       file.name,
     ),
 
+  localPathOf: (file) => webUtils.getPathForFile(file),
+
   onUpdate: (listener) => {
     const handler = (_event: unknown, update: DomainUpdate): void => {
       listener(update);

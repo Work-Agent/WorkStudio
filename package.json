@@ -14,6 +14,7 @@
   "scripts": {
     "predev": "pnpm sdk:build",
     "dev": "electron-vite dev",
+    "dev:plugins": "pnpm plugins:sync && pnpm dev",
     "prebuild": "pnpm sdk:build",
     "build": "electron-vite build",
     "preview": "electron-vite preview",

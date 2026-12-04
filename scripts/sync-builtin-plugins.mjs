@@ -10,6 +10,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   readFileSync,
@@ -282,7 +283,8 @@ function createDispatcher() {
     process.env['HTTPS_PROXY'] ??
     process.env['https_proxy'] ??
     process.env['HTTP_PROXY'] ??
-    process.env['http_proxy'];
+    process.env['http_proxy'] ??
+    systemProxy();
   if (!proxy) return undefined;
   try {
     return proxy.startsWith('socks')
@@ -292,6 +294,23 @@ function createDispatcher() {
     console.warn(
       `[builtin] 代理不可用：${proxy} ${error instanceof Error ? error.message : String(error)}`,
     );
+    return undefined;
+  }
+}
+
+/**
+ * 系统代理：与应用偏好里的「跟随系统」一致，macOS 用 scutil 读取。
+ * 未开启 HTTP 代理时返回 undefined，脚本按直连处理。
+ */
+function systemProxy() {
+  if (process.platform !== 'darwin') return undefined;
+  try {
+    const text = execFileSync('scutil', ['--proxy'], { encoding: 'utf-8' });
+    if (!/HTTPEnable\s*:\s*1/.test(text)) return undefined;
+    const host = text.match(/HTTPProxy\s*:\s*(\S+)/)?.[1];
+    const port = text.match(/HTTPPort\s*:\s*(\d+)/)?.[1];
+    return host && port ? `http://${host}:${port}` : undefined;
+  } catch {
     return undefined;
   }
 }

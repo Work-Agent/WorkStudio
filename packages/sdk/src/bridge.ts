@@ -62,6 +62,8 @@ export interface WorkStudioBridge extends ResourceAccess {
   readonly workspaceId: string | null;
   /** 把用户选择的 File 交给宿主托管，返回逻辑层可解析的 token。 */
   fileToken(file: File): Promise<FileToken>;
+  /** File 对应的本地绝对路径；合成 File（无磁盘来源）返回空串。 */
+  localPathOf(file: File): string;
   subscribe(domain: string, resource: string): Promise<unknown>;
   unsubscribe(domain: string, resource: string): void;
   command<T = unknown>(

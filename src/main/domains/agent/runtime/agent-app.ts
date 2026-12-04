@@ -67,6 +67,9 @@ const DEFAULT_PROVIDERS: Record<string, ProviderConfigView> = {
     loginUrl: 'https://titan-token.simbalink.cn/login',
     // one-api 部署：登录后用 /models 自动发现可用模型。
     discoverModels: true,
+    // 该网关的模型（含钉钉扫码登录后启用的模型）按多模态输入处理：
+    // 发现结果没有模态字段，若不声明 image，pi 会把用户图片替换成占位文本。
+    imageInput: true,
     models: [],
   },
 };
@@ -159,6 +162,10 @@ export class AgentApp {
     await migrateAgentDomain(options.vault, credentials).catch(() => undefined);
     migrateLegacyAuthFile(credentials, join(agentDir, 'auth.json'));
     await runtime.refresh({ allowNetwork: false }).catch(() => null);
+    // 旧版本发现的模型没有模态字段：补上图片输入，避免历史模型收不到图片。
+    if (await app.ensureImageInput()) {
+      await runtime.refresh({ allowNetwork: false }).catch(() => null);
+    }
     return app;
   }
 
@@ -213,6 +220,7 @@ export class AgentApp {
       provider: model.provider,
       modelId: model.id,
       label: model.name ?? model.id,
+      ...(model.input ? { input: [...model.input] } : {}),
     }));
   }
 
@@ -229,6 +237,36 @@ export class AgentApp {
     const provider = this.modelRuntime.getProvider(providerId);
     if (!provider?.baseUrl) return false;
     return provider.getModels().length === 0;
+  }
+
+  /** 供应商是否按多模态模型处理（模型列表接口不返回模态信息时用）。 */
+  private imageInputEnabled(providerId: string): boolean {
+    const config = this.modelStore.readView().providers[providerId];
+    return (
+      DEFAULT_PROVIDERS[providerId]?.['imageInput'] === true ||
+      config?.['imageInput'] === true
+    );
+  }
+
+  /** 给旧的发现结果补齐图片输入：发现结果本身没有模态字段。 */
+  private async ensureImageInput(): Promise<boolean> {
+    let changed = false;
+    for (const providerId of Object.keys(DEFAULT_PROVIDERS)) {
+      if (!this.imageInputEnabled(providerId)) continue;
+      const models =
+        this.modelStore.readView().providers[providerId]?.models ?? [];
+      for (const model of models) {
+        if (model.origin !== 'provider') continue;
+        // 只补「未声明」的旧条目；用户显式设成 text 的模型保持不变。
+        if (model.input !== undefined) continue;
+        await this.modelStore.saveModel(providerId, {
+          ...model,
+          input: ['text', 'image'],
+        });
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /**
@@ -257,6 +295,7 @@ export class AgentApp {
       }>;
     };
     const discovered = new Set<string>();
+    const imageInput = this.imageInputEnabled(providerId);
     for (const item of body.data ?? []) {
       const id = typeof item.id === 'string' ? item.id.trim() : '';
       if (!id) continue;
@@ -269,6 +308,7 @@ export class AgentApp {
         ...(typeof item.name === 'string' && item.name.trim()
           ? { name: item.name.trim() }
           : {}),
+        ...(imageInput ? { input: ['text', 'image'] } : {}),
         ...(levels.length > 0
           ? {
               reasoning: true,

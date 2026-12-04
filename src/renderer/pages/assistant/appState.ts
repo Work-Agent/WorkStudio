@@ -9,6 +9,7 @@ import { useWindowWorkspaceId } from '../../shared/domains/workspaces.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type {
   AgentSnapshot,
+  ImageAttachment,
   ModelOption,
   ParsedBlock,
   ParsedMessage,
@@ -234,8 +235,13 @@ function userTextOf(message: ParsedMessage | undefined): string {
     .join('');
 }
 
+function userImageCountOf(message: ParsedMessage): number {
+  return message.blocks.filter((block) => block.type === 'image').length;
+}
+
 interface PendingUser {
   text: string;
+  images: ImageAttachment[];
   queued: boolean;
   base: number;
   sessionId: string | null;
@@ -245,7 +251,11 @@ export function useAppMessages(activePath: string | null): {
   messages: ParsedMessage[];
   streaming: boolean;
   optimistic: string | undefined;
-  pushOptimistic: (text: string, queued?: boolean) => void;
+  pushOptimistic: (
+    text: string,
+    queued?: boolean,
+    images?: ImageAttachment[],
+  ) => void;
   clearNewTask: () => void;
 } | null {
   const available = useAppAvailable();
@@ -263,16 +273,33 @@ export function useAppMessages(activePath: string | null): {
 
   const matchesSession = (value: PendingUser): boolean =>
     value.sessionId === null || value.sessionId === sessionId;
+  // pi 会在图片异常时往消息文本追加占位说明，这里按前缀匹配 + 图片数量一致
+  // 判定「已回显」，避免乐观消息和历史消息同时出现（重复气泡）。
   const echoedOf = (value: PendingUser): boolean =>
     history
       .slice(value.sessionId === null ? 0 : value.base)
-      .some((message) => userTextOf(message) === value.text);
+      .some(
+        (message) =>
+          message.role === 'user' &&
+          userTextOf(message).startsWith(value.text) &&
+          userImageCountOf(message) === value.images.length,
+      );
 
   const messages = useMemo(() => {
     const current = pending && matchesSession(pending) ? pending : null;
+    const optimisticBlocks: ParsedBlock[] = current
+      ? [
+          ...current.images.map(
+            (image): ParsedBlock => ({ type: 'image', ...image }),
+          ),
+          ...(current.text
+            ? [{ type: 'text' as const, text: current.text }]
+            : []),
+        ]
+      : [];
     const optimistic: ParsedMessage | null =
       current && !echoedOf(current)
-        ? { role: 'user', blocks: [{ type: 'text', text: current.text }] }
+        ? { role: 'user', blocks: optimisticBlocks }
         : null;
     const live = fromStream(stream);
     if (!live) return optimistic ? [...history, optimistic] : history;
@@ -299,8 +326,8 @@ export function useAppMessages(activePath: string | null): {
     messages,
     streaming: stream?.streaming ?? false,
     optimistic: pending?.text,
-    pushOptimistic: (text: string, queued = false) =>
-      setPending({ text, queued, base: history.length, sessionId }),
+    pushOptimistic: (text, queued = false, images = []) =>
+      setPending({ text, images, queued, base: history.length, sessionId }),
     clearNewTask: () => setPending(undefined),
   };
 }

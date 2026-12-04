@@ -32,7 +32,8 @@ export interface UserPreferences {
 }
 
 /**
- * 兼容旧版 `proxy: string`：非空字符串视为手动代理，缺省或空串视为直接连接。
+ * 兼容旧版 `proxy: string`：非空字符串视为手动代理。
+ * 未配置时跟随系统：有系统代理（VPN）就用，没有就是直连。
  */
 function parseProxySetting(value: unknown): ProxySetting {
   if (isRecord(value)) {
@@ -41,12 +42,13 @@ function parseProxySetting(value: unknown): ProxySetting {
       const url = typeof value['url'] === 'string' ? value['url'].trim() : '';
       if (url) return { type: 'manual', url };
     }
-    return { type: 'direct' };
+    if (value['type'] === 'direct') return { type: 'direct' };
+    return { type: 'system' };
   }
   if (typeof value === 'string' && value.trim()) {
     return { type: 'manual', url: value.trim() };
   }
-  return { type: 'direct' };
+  return { type: 'system' };
 }
 
 /** 偏好代理 → Electron session 代理配置；手动模式未填地址时退化为直接连接。 */

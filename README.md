@@ -515,6 +515,7 @@ node node_modules/electron/install.js
 | 命令                 | 说明                                             |
 | -------------------- | ------------------------------------------------ |
 | `pnpm dev`           | 启动开发模式（支持 Vite HMR）                    |
+| `pnpm dev:plugins`   | 先同步内置插件，再启动开发模式                   |
 | `pnpm run build`     | 仅编译三端产物到 `out/`（不打包）                |
 | `pnpm run preview`   | 用已编译产物启动应用（验证生产构建）             |
 | `pnpm run package`   | 打包为未压缩应用目录，输出到 `dist/`             |

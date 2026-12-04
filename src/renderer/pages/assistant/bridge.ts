@@ -71,6 +71,8 @@ async function assistantCommand(
       });
     case 'session.prompt':
       return command('agent', sessionsResource(), 'prompt', input);
+    case 'session.attach':
+      return command('agent', sessionsResource(), 'attach', input);
     case 'session.steer':
       return command('agent', sessionsResource(), 'steer', input);
     case 'session.followUp':
@@ -156,6 +158,8 @@ export const bridge = next
   ? {
       cmd: <T = unknown>(name: string, params?: unknown) =>
         assistantCommand(name, params) as Promise<CommandResponse<T>>,
+      /** File 的本地路径；合成 File 返回空串，由渲染层回退到字节上传。 */
+      localPathOf: (file: File): string => next.localPathOf(file),
       interaction: {
         async begin(input: {
           type: string;

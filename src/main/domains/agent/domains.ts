@@ -6,14 +6,23 @@
  * agent 模块只是生命周期，不是地址前缀。
  */
 
-import { existsSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { CallFailure } from '../../contract.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import { AgentContext } from './context.ts';
 import type { ToolSurface } from './tools.ts';
 import type { SessionAgent } from './runtime/session-agent.ts';
 import type {
+  ImageAttachment,
   ModelCatalogItem,
   ModelConfigView,
   ModelOption,
@@ -24,6 +33,47 @@ import type {
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { SessionTask } from '../../../shared/session-task.ts';
+
+/** 命令参数里的图片附件：只接受 data + image/* mimeType。 */
+function readImages(value: unknown): ImageAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const images = value.flatMap((item): ImageAttachment[] => {
+    if (typeof item !== 'object' || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const data = record['data'];
+    const mimeType = record['mimeType'];
+    if (typeof data !== 'string' || data.length === 0) return [];
+    if (typeof mimeType !== 'string' || !mimeType.startsWith('image/')) {
+      return [];
+    }
+    return [{ data, mimeType }];
+  });
+  return images.length > 0 ? images : undefined;
+}
+
+/** 会话附件的落盘目录（工作区内，agent 的 read 工具可直接读取）。 */
+const ATTACHMENTS_DIR = '.workstudio/attachments';
+
+/** 附件文件名：去掉路径分隔与 `..`，截断时保留尾部扩展名。 */
+function safeAttachmentName(name: string): string {
+  return name.replace(/[/\\]/g, '_').replace(/\.\./g, '_').slice(-80);
+}
+
+/** 附件落盘目标：时间戳 + uuid，同一毫秒内的同名文件也不会互相覆盖。 */
+function attachmentPath(root: string, name: string): string {
+  const dir = join(root, ATTACHMENTS_DIR);
+  mkdirSync(dir, { recursive: true });
+  return join(
+    dir,
+    `${Date.now()}-${randomUUID()}-${safeAttachmentName(name) || 'attachment'}`,
+  );
+}
+
+/** 路径是否在工作区根内（`..` 开头的相对路径不算）。 */
+function isWithin(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === '' || (!rel.startsWith('..') && !rel.includes(`..${sep}`));
+}
 
 // ─── sessions ────────────────────────────────────────────────
 
@@ -339,7 +389,11 @@ export function defineSessionsResources(
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
         const agent = guard();
-        await agent.prompt({ text: String(input.text) });
+        const images = readImages(input.images);
+        await agent.prompt({
+          text: String(input.text),
+          ...(images ? { images } : {}),
+        });
         publish(workspaceId, key);
         return entrySnapshot(state, key);
       },
@@ -357,7 +411,7 @@ export function defineSessionsResources(
       summary: '插入该会话当前回合',
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
-        await guard().steer(String(input.text));
+        await guard().steer(String(input.text), readImages(input.images));
         publish(workspaceId, key);
         return entrySnapshot(state, key);
       },
@@ -366,7 +420,7 @@ export function defineSessionsResources(
       summary: '追加该会话下一回合',
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
-        await guard().followUp(String(input.text));
+        await guard().followUp(String(input.text), readImages(input.images));
         publish(workspaceId, key);
         return entrySnapshot(state, key);
       },
@@ -474,6 +528,57 @@ export function defineSessionsResources(
       return state.current;
     };
 
+    resource.command('attach', {
+      summary:
+        '把附件挂到当前消息：工作区内文件直接引用原路径，工作区外文件复制到工作区',
+      args: {
+        name: { type: 'string', required: true },
+        path: { type: 'string', required: false },
+        data: { type: 'string', required: false },
+      },
+      run: (input) => {
+        const wsPath = port.workspacePath(workspaceId);
+        if (!wsPath) throw new CallFailure('failed', '没有工作区');
+        const root = resolve(wsPath);
+        const name = String(input.name);
+        const source =
+          typeof input.path === 'string' && input.path ? input.path : '';
+        if (source && isAbsolute(source)) {
+          const absolute = resolve(source);
+          const info = statSync(absolute, { throwIfNoEntry: false });
+          if (info?.isFile()) {
+            // 工作区内：原路径就能被 agent 的 read 读到，不再存第二份。
+            if (isWithin(root, absolute)) {
+              return {
+                path: absolute,
+                ref: pathToFileURL(absolute).toString(),
+                name: basename(absolute),
+              };
+            }
+            // 工作区外：主进程直接复制，内容不必经渲染层往返一遍 base64。
+            const target = attachmentPath(root, name || basename(absolute));
+            copyFileSync(absolute, target);
+            return {
+              path: target,
+              ref: pathToFileURL(target).toString(),
+              name: name || basename(absolute),
+            };
+          }
+        }
+        // 没有磁盘来源（截图 / 合成 File）：按字节落到工作区。
+        if (typeof input.data !== 'string' || !input.data) {
+          throw new CallFailure('invalid', '附件内容缺失');
+        }
+        const safeName = safeAttachmentName(name);
+        const target = attachmentPath(root, safeName);
+        writeFileSync(target, Buffer.from(input.data, 'base64'));
+        return {
+          path: target,
+          ref: pathToFileURL(target).toString(),
+          name: safeName,
+        };
+      },
+    });
     resource.command('new', {
       summary: '新建会话',
       args: {},
@@ -545,6 +650,7 @@ export function defineSessionsResources(
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
         const text = String(input.text);
+        const images = readImages(input.images);
         const task: SessionTask = {
           id: ++state.taskSeq,
           sessionFile: agent.getSnapshot().sessionFile,
@@ -560,7 +666,7 @@ export function defineSessionsResources(
         entry.task = task;
         publish(workspaceId, state.current ?? undefined);
         try {
-          await agent.prompt({ text });
+          await agent.prompt({ text, ...(images ? { images } : {}) });
           task.status = agent.getSnapshot().isStreaming
             ? 'unconfirmed'
             : 'done';
@@ -617,7 +723,10 @@ export function defineSessionsResources(
       summary: '插入当前回合',
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
-        await agentFor(currentKey()).steer(String(input.text));
+        await agentFor(currentKey()).steer(
+          String(input.text),
+          readImages(input.images),
+        );
         publish(workspaceId, state.current ?? undefined);
         return aggregateSnapshot(workspaceId);
       },
@@ -626,7 +735,10 @@ export function defineSessionsResources(
       summary: '追加下一回合',
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
-        await agentFor(currentKey()).followUp(String(input.text));
+        await agentFor(currentKey()).followUp(
+          String(input.text),
+          readImages(input.images),
+        );
         publish(workspaceId, state.current ?? undefined);
         return aggregateSnapshot(workspaceId);
       },

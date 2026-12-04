@@ -171,6 +171,9 @@ src/plugins/*
 !.pi/extensions/live-dev/**
 
 
+# 会话附件（运行时落到工作区，见 ATTACHMENTS_DIR）
+.workstudio/
+
 # macOS
 .DS_Store
 

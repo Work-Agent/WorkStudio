@@ -1,12 +1,16 @@
 /** 助手视图的消息流投影（按会话隔离）。 */
-import type { ParsedMessage } from '../../../shared/types.ts';
+import type { ImageAttachment, ParsedMessage } from '../../../shared/types.ts';
 import { useAppMessages } from './appState.ts';
 
 export interface MessagesView {
   messages: ParsedMessage[];
   streaming: boolean;
   optimistic: string | undefined;
-  pushOptimistic: (text: string, queued?: boolean) => void;
+  pushOptimistic: (
+    text: string,
+    queued?: boolean,
+    images?: ImageAttachment[],
+  ) => void;
   clearNewTask: () => void;
 }
 

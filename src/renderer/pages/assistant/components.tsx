@@ -1,6 +1,6 @@
 /** 助手视图的消息行与浮动缩放把手。 */
 import { useEffect, useRef, useState } from 'react';
-import { MoveDiagonal2 } from 'lucide-react';
+import { FileText, MoveDiagonal2 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
 import { argsPreview, resultBody } from './format.ts';
@@ -135,6 +135,36 @@ export function ResizeHandles({
   );
 }
 
+/** 附件行只给助手看 ref，展示时换成芯片，不把原始路径铺在气泡里。 */
+const ATTACHMENT_LINE = /^\[附件\]\s+(file:\/\/\S+)\s*$/;
+
+/** ref → 展示名：去掉落盘时的时间戳与 uuid 前缀，并解码中文。 */
+function attachmentNameOf(ref: string): string {
+  const raw = ref.split('/').pop() ?? ref;
+  let name = raw;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    /* 非法转义时保持原样 */
+  }
+  return name.replace(/^\d{13}-(?:[0-9a-f-]{36}-)?/i, '');
+}
+
+function splitAttachments(text: string): {
+  body: string;
+  files: Array<{ name: string; ref: string }>;
+} {
+  const files: Array<{ name: string; ref: string }> = [];
+  const body: string[] = [];
+  for (const line of text.split('\n')) {
+    const match = ATTACHMENT_LINE.exec(line);
+    if (match)
+      files.push({ name: attachmentNameOf(match[1]!), ref: match[1]! });
+    else body.push(line);
+  }
+  return { body: body.join('\n').trim(), files };
+}
+
 export function MessageRow({
   message,
   onFork,
@@ -143,14 +173,40 @@ export function MessageRow({
   onFork?: (entryId: string) => void;
 }) {
   if (message.role === 'user') {
+    const images = message.blocks.flatMap((block) =>
+      block.type === 'image' ? [block] : [],
+    );
+    const { body, files } = splitAttachments(
+      message.blocks
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('\n'),
+    );
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-lg bg-[#4F6BED] text-white px-2.5 py-1.5 space-y-1">
-          {message.blocks.map((b, i) => (
-            <div key={i} className="whitespace-pre-wrap">
-              {b.type === 'text' ? b.text : b.type === 'thinking' ? b.text : ''}
-            </div>
+        <div className="max-w-[85%] rounded-lg bg-zinc-100 dark:bg-[#2a2d2e] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 space-y-1">
+          {images.map((image, index) => (
+            <img
+              key={`image-${index}`}
+              src={`data:${image.mimeType};base64,${image.data}`}
+              alt={`图片 ${index + 1}`}
+              className="max-h-40 max-w-full rounded object-contain"
+            />
           ))}
+          {files.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {files.map((file) => (
+                <span
+                  key={file.ref}
+                  title={file.ref}
+                  className="inline-flex max-w-[220px] items-center gap-1 rounded border border-zinc-200 bg-white px-1.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-600 dark:bg-[#1f2223] dark:text-zinc-300"
+                >
+                  <FileText size={12} className="shrink-0" />
+                  <span className="truncate">{file.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {body && <div className="whitespace-pre-wrap">{body}</div>}
         </div>
       </div>
     );
@@ -189,6 +245,16 @@ export function MessageRow({
                 dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }}
               />
             </details>
+          );
+        }
+        if (block.type === 'image') {
+          return (
+            <img
+              key={i}
+              src={`data:${block.mimeType};base64,${block.data}`}
+              alt={`图片 ${i + 1}`}
+              className="max-h-40 max-w-full rounded border border-zinc-300 object-contain dark:border-zinc-700"
+            />
           );
         }
         // 工具调用：默认折叠，摘要行 = 工具名 + 参数单行预览，点击展开看详情。

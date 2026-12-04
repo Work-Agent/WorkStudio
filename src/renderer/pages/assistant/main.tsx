@@ -12,8 +12,10 @@ import {
   Brain,
   ChevronDown,
   GripHorizontal,
+  FileText,
   Maximize2,
   MessageCirclePlus,
+  Paperclip,
   Terminal,
   Minimize2,
   PanelRight,
@@ -22,7 +24,12 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { ResizeDirection, ThinkingLevel } from '../../../shared/types.ts';
+import type {
+  CommandResponse,
+  ImageAttachment,
+  ResizeDirection,
+  ThinkingLevel,
+} from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
@@ -46,6 +53,125 @@ document.documentElement.style.background = 'transparent';
 document.body.style.background = 'transparent';
 
 // ─── 页面 ─────────────────────────────────────────────────
+
+/** 单条消息最多携带的图片数（与常见视觉模型的消息限制一致）。 */
+const MAX_IMAGES = 6;
+/** 压缩后的图片长边上限（多数视觉模型的有效输入分辨率在 1.5K~2K）。 */
+const IMAGE_MAX_DIMENSION = 1568;
+/** 该体积以下的图直接透传；再大的 PNG 转 JPEG（UI 截图肉眼无损）。 */
+const IMAGE_PNG_PASS_BYTES = 2 * 1024 * 1024;
+/** 模型普遍接受的图片格式；其它格式（HEIC/SVG 等）先尝试转成 PNG。 */
+const RAW_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+/** 单条消息最多携带的文档附件数。 */
+const MAX_FILES = 10;
+/** 单个文档附件大小上限（base64 经 IPC 落盘，太大容易卡 UI）。 */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/** 附件选择器的类型范围：图片内联，其余走工作区附件。 */
+const ATTACH_ACCEPT = [
+  'image/*',
+  'application/pdf',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.html',
+  '.htm',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.csv',
+  '.json',
+  '.xml',
+  '.yml',
+  '.yaml',
+  '.log',
+].join(',');
+
+/** 随消息发送的文档附件：工作区内的可读路径，agent 用 ref 读取。 */
+interface FileAttachment {
+  path: string;
+  /** file:// ref：手的 read/grep 只认带协议的地址。 */
+  ref: string;
+  name: string;
+}
+
+/** Blob → base64 附件。 */
+function readAsAttachment(
+  blob: Blob,
+  mimeType: string,
+): Promise<ImageAttachment | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      if (comma < 0) {
+        resolve(null);
+        return;
+      }
+      resolve({ data: result.slice(comma + 1), mimeType });
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * 入库前先在渲染进程压缩：长边压到 1568px、超大的 PNG 转 JPEG。
+ * 主进程的 pi 不再做缩放（其 Worker 在打包产物里不可用），尺寸必须在这里保证。
+ */
+async function readImageAttachment(
+  file: File,
+): Promise<ImageAttachment | null> {
+  const rawType = file.type || 'image/png';
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(
+      1,
+      IMAGE_MAX_DIMENSION / Math.max(bitmap.width, bitmap.height),
+    );
+    if (
+      RAW_IMAGE_TYPES.has(rawType) &&
+      scale === 1 &&
+      file.size <= IMAGE_PNG_PASS_BYTES
+    ) {
+      bitmap.close();
+      return readAsAttachment(file, rawType);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return RAW_IMAGE_TYPES.has(rawType)
+        ? readAsAttachment(file, rawType)
+        : null;
+    }
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const png = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/png'),
+    );
+    if (png && png.size <= IMAGE_PNG_PASS_BYTES) {
+      return readAsAttachment(png, 'image/png');
+    }
+    const jpeg = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85),
+    );
+    return jpeg ? readAsAttachment(jpeg, 'image/jpeg') : null;
+  } catch {
+    // 解不了的格式（HEIC/SVG 等）交给上层提示，别把原始字节塞给模型。
+    return RAW_IMAGE_TYPES.has(rawType)
+      ? readAsAttachment(file, rawType)
+      : null;
+  }
+}
 
 interface PopupItem {
   id: string;
@@ -76,6 +202,14 @@ function Assistant() {
   const contextUsage = agent?.contextUsage;
 
   const [text, setText] = useState('');
+  const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [files, setFiles] = useState<FileAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  /** 整块面板都接受拖拽：拖到消息区也落到输入框。 */
+  const [dragActive, setDragActive] = useState(false);
+  /** dragenter/dragleave 成对计数：relatedTarget 在跨子元素时不可靠。 */
+  const dragDepth = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [commandTag, setCommandTag] = useState<string | null>(null);
   const [extensionStatus, setExtensionStatus] = useState<
     Record<string, string | undefined>
@@ -249,14 +383,121 @@ function Assistant() {
     });
   };
 
+  /**
+   * 挂载文档附件：有真实磁盘路径时交给主进程处理（工作区内直接引用，
+   * 工作区外复制进工作区）；只有截图 / 合成 File 才在渲染层读成 base64。
+   */
+  const attachFile = async (file: File): Promise<void> => {
+    if (!bridge) return;
+    if (file.size > MAX_FILE_BYTES) {
+      notifyError(
+        `附件过大（单个上限 20MB）：${file.name || '未命名文件'}`,
+        'attachment',
+      );
+      return;
+    }
+    const path = bridge.localPathOf(file);
+    let data: string | null = null;
+    if (!path) {
+      const attachment = await readAsAttachment(
+        file,
+        file.type || 'application/octet-stream',
+      );
+      if (!attachment) {
+        notifyError(`读取附件失败：${file.name}`, 'attachment');
+        return;
+      }
+      data = attachment.data;
+    }
+    const result = await bridge
+      .cmd<{
+        path: string;
+        ref: string;
+        name: string;
+      }>('session.attach', {
+        name: file.name,
+        ...(path ? { path } : { data }),
+      })
+      .catch(() => null);
+    if (!result || !result.ok) {
+      notifyError(result?.error.message ?? '附件保存失败', 'attachment');
+      return;
+    }
+    setFiles((current) =>
+      current.length >= MAX_FILES
+        ? current
+        : [...current, result.data].slice(0, MAX_FILES),
+    );
+  };
+
+  /** 选择 / 拖拽 / 粘贴共用的入口：图片走内联，其余落盘为工作区附件。 */
+  const ingestFiles = (list: File[]): void => {
+    const picked = list.filter(
+      (file) => file.size > 0 || file.type.startsWith('image/'),
+    );
+    const imageFiles = picked.filter((file) => file.type.startsWith('image/'));
+    const docFiles = picked.filter((file) => !file.type.startsWith('image/'));
+    // 一次拖入的多张图合并处理：逐张调用会各自读到过期的 images 长度，突破上限。
+    if (imageFiles.length > 0) void addImages(imageFiles);
+    if (docFiles.length > 0) {
+      // 先按剩余名额截断，避免落盘后又因超限被丢弃。
+      const room = Math.max(0, MAX_FILES - files.length);
+      if (docFiles.length > room) {
+        notifyError(`最多添加 ${MAX_FILES} 个附件`, 'attachment');
+      }
+      const accepted = docFiles.slice(0, room);
+      if (accepted.length > 0) {
+        setAttaching(true);
+        void Promise.all(accepted.map((file) => attachFile(file))).finally(() =>
+          setAttaching(false),
+        );
+      }
+    }
+  };
+
+  /** 选择文件 / 粘贴截图共用的图片入库路径。 */
+  const addImages = async (files: File[]): Promise<void> => {
+    const picked = files.filter((file) => file.type.startsWith('image/'));
+    if (picked.length === 0) return;
+    const accepted: ImageAttachment[] = [];
+    for (const file of picked) {
+      const image = await readImageAttachment(file);
+      if (image) accepted.push(image);
+    }
+    if (accepted.length < picked.length) {
+      notifyError(
+        `${picked.length - accepted.length} 张图片无法读取（仅支持 PNG/JPEG/WebP/GIF）`,
+        'attachment',
+      );
+    }
+    if (accepted.length === 0) return;
+    if (images.length + accepted.length > MAX_IMAGES) {
+      notifyError(`最多添加 ${MAX_IMAGES} 张图片`, 'attachment');
+    }
+    // 并发粘贴时只能在更新函数里按当前值裁剪，闭包里的 images 可能已过期。
+    setImages((current) => [...current, ...accepted].slice(0, MAX_IMAGES));
+  };
+
   const submit = async (
     mode: 'prompt' | 'steer' | 'followUp' = 'prompt',
   ): Promise<void> => {
+    const attachments = images;
     const value = commandTag
       ? `/${commandTag}${text.trim() ? ` ${text.trim()}` : ''}`
       : text.trim();
+    // 文档附件以路径注记交给 agent（它用 read 工具读取）。
+    const fileNotes = files.map((file) => `[附件] ${file.ref}`).join('\n');
+    const full = fileNotes
+      ? value
+        ? `${value}\n${fileNotes}`
+        : fileNotes
+      : value;
     const api = bridge;
-    if (!value || !api) return;
+    if (!api || (!full && attachments.length === 0)) return;
+    if (attaching) {
+      notifyError('附件还在保存，请稍候', 'attachment');
+      return;
+    }
     if (value.startsWith('/')) {
       const consumed = await runBuiltinCommand(value, {
         activePath,
@@ -271,24 +512,50 @@ function Assistant() {
       if (consumed) {
         setText('');
         setCommandTag(null);
+        // 内置命令（/model 等）不发送消息，保留待发附件。
         return;
       }
     }
+    if (!full && attachments.length === 0) return;
     setText('');
     setCommandTag(null);
+    setImages([]);
+    setFiles([]);
     const queued = streaming || Boolean(agent?.isStreaming);
-    pushOptimistic(value, queued);
-    if (queued) {
-      await api.cmd(
-        mode === 'followUp' ? 'session.followUp' : 'session.steer',
-        { text: value },
-      );
-      return;
+    pushOptimistic(full, queued, attachments);
+    const payload = {
+      text: full,
+      ...(attachments.length > 0 ? { images: attachments } : {}),
+    };
+    // 后台未就绪时 bridge.cmd 会直接 reject，按发送失败处理，别让气泡卡住。
+    let result: CommandResponse<unknown>;
+    try {
+      result = queued
+        ? await api.cmd(
+            mode === 'followUp' ? 'session.followUp' : 'session.steer',
+            payload,
+          )
+        : await api.cmd('session.prompt', {
+            ...payload,
+            newSession: !activePath,
+          });
+    } catch (error) {
+      result = {
+        ok: false,
+        error: {
+          code: 'failed',
+          message: error instanceof Error ? error.message : '消息发送失败',
+        },
+      };
     }
-    await api.cmd('session.prompt', {
-      text: value,
-      newSession: !activePath,
-    });
+    if (result.ok) return;
+    // 发送失败：撤掉乐观气泡并把内容交还输入框，避免消息卡在“发送中”。
+    // 用函数式更新，避免覆盖失败前用户新输入的内容。
+    clearNewTask();
+    setText((current) => current || value);
+    setImages((current) => (current.length > 0 ? current : attachments));
+    setFiles((current) => (current.length > 0 ? current : files));
+    notifyError(result.error.message || '消息发送失败', 'agent');
   };
 
   const applyCompletion = (name: string): void => {
@@ -378,9 +645,17 @@ function Assistant() {
     [models, agent?.provider, agent?.modelId],
   );
 
+  const imageUnsupported =
+    images.length > 0 &&
+    currentModel?.input !== undefined &&
+    !currentModel.input.includes('image');
   const canSend =
     Boolean(agent?.configured) &&
-    (text.trim().length > 0 || commandTag !== null);
+    !attaching &&
+    (text.trim().length > 0 ||
+      commandTag !== null ||
+      images.length > 0 ||
+      files.length > 0);
   const showEmpty = messages.length === 0 && !streaming && !optimisticText;
 
   return (
@@ -390,6 +665,28 @@ function Assistant() {
           ? 'rounded-xl border border-zinc-300/80 dark:border-zinc-700/80'
           : ''
       }`}
+      onDragEnter={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        dragDepth.current += 1;
+        setDragActive(true);
+      }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        setDragActive(true);
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragActive(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDragActive(false);
+        ingestFiles(Array.from(event.dataTransfer.files));
+      }}
     >
       {!floating && <DockResizeHandle />}
       {/* 会话标签栏（单排；浮动态此排即标题栏：把手/空白处拖拽移动） */}
@@ -631,6 +928,79 @@ function Assistant() {
         }`}
       >
         <div className="border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-[#232627] focus-within:border-zinc-400 dark:focus-within:border-zinc-500 flex flex-col flex-1 min-h-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ATTACH_ACCEPT}
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              const picked = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              ingestFiles(picked);
+            }}
+          />
+          {(images.length > 0 || files.length > 0) && (
+            <div className="flex flex-wrap gap-1.5 px-2 pt-1.5">
+              {images.map((image, index) => (
+                <div
+                  key={`${index}-${image.mimeType}`}
+                  className="group relative"
+                >
+                  <img
+                    src={`data:${image.mimeType};base64,${image.data}`}
+                    alt={`附件 ${index + 1}`}
+                    className="h-14 w-14 rounded border border-zinc-200 object-cover dark:border-zinc-700"
+                  />
+                  <button
+                    onClick={() =>
+                      setImages((current) =>
+                        current.filter((_, i) => i !== index),
+                      )
+                    }
+                    className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-600 p-0.5 text-white opacity-80 transition-opacity hover:opacity-100"
+                    title="移除图片"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+              {files.map((file) => (
+                <div
+                  key={file.path}
+                  className="group relative flex h-14 max-w-40 items-center gap-1.5 rounded border border-zinc-200 bg-zinc-50 px-2 dark:border-zinc-700 dark:bg-[#1c1e1f]"
+                  title={file.path}
+                >
+                  <FileText className="w-4 h-4 shrink-0 text-zinc-400" />
+                  <span className="truncate text-[11px] text-zinc-600 dark:text-zinc-300">
+                    {file.name}
+                  </span>
+                  <button
+                    onClick={() =>
+                      setFiles((current) =>
+                        current.filter((item) => item.path !== file.path),
+                      )
+                    }
+                    className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-600 p-0.5 text-white opacity-80 transition-opacity hover:opacity-100"
+                    title="移除附件"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {attaching && (
+            <div className="px-2 pt-1 text-[10px] text-zinc-400">
+              正在保存附件…
+            </div>
+          )}
+          {imageUnsupported && (
+            <div className="px-2 pt-1 text-[10px] text-amber-500 dark:text-amber-400">
+              当前模型未声明图片输入，可能无法理解图片；请在「设置 →
+              模型」中启用 image
+            </div>
+          )}
           <div className="relative flex items-start px-2 pt-1.5 flex-1 min-h-0">
             {acItems.length > 0 && (
               <div className="absolute left-1 right-1 bottom-full z-50 mb-1 max-h-56 overflow-y-auto rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#1E2021] shadow-xl">
@@ -700,6 +1070,29 @@ function Assistant() {
                 onScroll={(event) =>
                   setInputScrollTop(event.currentTarget.scrollTop)
                 }
+                onPaste={(event) => {
+                  const data = event.clipboardData;
+                  if (!data) return;
+                  const items = Array.from(data.items)
+                    .filter((item) => item.kind === 'file')
+                    .map((item) => item.getAsFile())
+                    .filter((file): file is File => Boolean(file));
+                  // Finder 复制文件时个别平台只填 files，不填 items。
+                  const pasted =
+                    items.length > 0 ? items : Array.from(data.files);
+                  if (pasted.length === 0) return;
+                  // 非图片文件（Finder 复制的 docx / xlsx / md 等）直接作为附件落盘。
+                  if (pasted.some((file) => !file.type.startsWith('image/'))) {
+                    event.preventDefault();
+                    ingestFiles(pasted);
+                    return;
+                  }
+                  // Excel / 网页复制会同时带文本与位图：保留文本，避免粘贴丢内容。
+                  const plain = data.getData('text/plain');
+                  if (plain && plain.trim()) return;
+                  event.preventDefault();
+                  void addImages(pasted);
+                }}
                 onChange={(e) => {
                   const next = e.target.value;
                   const match = /^\/(\S+)\s+([\s\S]*)$/.exec(next);
@@ -800,6 +1193,15 @@ function Assistant() {
               title="命令（/）"
             >
               <Terminal className="w-3 h-3" />
+            </button>
+
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!agent?.configured}
+              className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] disabled:opacity-40"
+              title="添加附件（图片直接给模型看；文档保存到工作区交给助手读取）"
+            >
+              <Paperclip className="w-3 h-3" />
             </button>
 
             {/* 思考档位 */}
@@ -936,6 +1338,14 @@ function Assistant() {
           </div>
         </div>
       </div>
+
+      {dragActive && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-white/70 backdrop-blur-[1px] dark:bg-[#202124]/75">
+          <div className="rounded-lg border-2 border-dashed border-[#4F6BED] px-4 py-3 text-[12px] text-[#4F6BED] dark:text-[#8ea2f5]">
+            松开以添加附件（图片直接给模型看，文档保存到工作区）
+          </div>
+        </div>
+      )}
 
       {floating && <ResizeHandles onStart={startResize} />}
     </div>

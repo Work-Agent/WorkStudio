@@ -22,6 +22,8 @@ type ContentBlock = {
   id?: string;
   name?: string;
   input?: unknown;
+  data?: string;
+  mimeType?: string;
 };
 
 function readEntries(path: string): JsonlEntry[] {
@@ -85,6 +87,15 @@ function extractBlocks(
   for (const c of content) {
     if (c.type === 'text' && typeof c.text === 'string') {
       blocks.push({ type: 'text', text: c.text });
+    } else if (c.type === 'image' && typeof c.data === 'string') {
+      blocks.push({
+        type: 'image',
+        data: c.data,
+        mimeType:
+          typeof c.mimeType === 'string' && c.mimeType
+            ? c.mimeType
+            : 'image/png',
+      });
     } else if (c.type === 'thinking' && typeof c.thinking === 'string') {
       blocks.push({ type: 'thinking', text: c.thinking });
     } else if (c.type === 'toolCall' || c.type === 'tool_use') {
