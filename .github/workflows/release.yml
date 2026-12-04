@@ -1,5 +1,9 @@
 name: Release
 
+# 版本以 tag 为准：打包时用 extraMetadata.version 把 tag 写进产物，根
+# package.json 的 version 只服务本地 pnpm package / make。两者刻意解耦，
+# 不要在这里加「package.json 版本必须等于 tag」的校验；需要发版版本时读 tag。
+
 on:
   push:
     tags: ['v*.*.*']
