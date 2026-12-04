@@ -27,13 +27,23 @@ export interface PageLoginOptions {
   timeoutMs?: number;
 }
 
+/** 回跳页：落地即把带 token 的地址从地址栏 / 历史里抹掉，只留一行结果。 */
 const SUCCESS_HTML = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>登录完成</title>
+<script>history.replaceState(null, '', '/login-done')</script>
 <body style="font:14px/1.7 system-ui;padding:48px;text-align:center;background:Canvas;color:CanvasText">
-<h2>登录完成</h2><p>凭证已交给 WorkStudio，可以关闭此页面。</p></body>`;
+<h2>登录完成</h2><p>凭证已交给 WorkStudio，窗口会自动关闭。</p></body>`;
 
 const FAILURE_HTML = `<!doctype html><meta charset="utf-8"><title>登录失败</title>
+<script>history.replaceState(null, '', '/login-failed')</script>
 <body style="font:14px/1.7 system-ui;padding:48px;text-align:center">
 <h2>登录失败</h2><p>授权信息不完整，请回到 WorkStudio 重试。</p></body>`;
+
+/** 回跳页属于一次性结果，别让它进磁盘缓存或被当作 referrer 带出去。 */
+const CALLBACK_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+};
 
 export async function loginViaLoopback(
   options: PageLoginOptions,
@@ -97,26 +107,26 @@ function waitForCallback(
       }
       const state = url.searchParams.get('state');
       if (state !== input.state) {
-        response.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+        response.writeHead(400, CALLBACK_HEADERS);
         response.end(FAILURE_HTML);
         finish(new Error('回调 state 校验失败'));
         return;
       }
       const denied = url.searchParams.get('error');
       if (denied) {
-        response.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+        response.writeHead(400, CALLBACK_HEADERS);
         response.end(FAILURE_HTML);
         finish(new Error(`授权被拒绝：${denied}`));
         return;
       }
       const credential = credentialOf(url);
       if (!credential) {
-        response.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+        response.writeHead(400, CALLBACK_HEADERS);
         response.end(FAILURE_HTML);
         finish(new Error('回调缺少 access token'));
         return;
       }
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.writeHead(200, CALLBACK_HEADERS);
       response.end(SUCCESS_HTML);
       finish(null, credential);
     });
