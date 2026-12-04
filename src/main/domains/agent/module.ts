@@ -16,6 +16,8 @@ import type { SecretVault } from '../../platform/vault.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import type { SettingsManager } from '@earendil-works/pi-coding-agent';
 import type {
+  AskAnswer,
+  AskRequest,
   PiEventFrame,
   ProviderCredentialInput,
 } from '../../../shared/types.ts';
@@ -24,6 +26,7 @@ import { createLog } from '../../log.ts';
 import type { DialogView } from '../shell/domains.ts';
 import type { PluginManager } from '../../plugin/manager.ts';
 import { AgentApp } from './runtime/agent-app.ts';
+import { AskHost, validateAskRequest } from './runtime/ask-host.ts';
 import {
   SessionAgents,
   type SessionAgentInput,
@@ -86,6 +89,10 @@ export class AgentModule implements DomainModule {
   private readonly models: ModelsState = createModelsState();
   private modelResources: ModelResources | null = null;
   private readonly skills: SkillsState = createSkillsState();
+  /** Ask Card：待答卡与结算（一次一卡、fail-closed）。 */
+  private readonly asks = new AskHost({
+    onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
+  });
   private readonly prompts: PromptsState = createPromptsState();
   private readonly themes: ThemesState = createThemesState();
   private readonly thinking: ThinkingState = createThinkingState();
@@ -140,6 +147,40 @@ export class AgentModule implements DomainModule {
     if (!app) throw new Error('agent runtime 未启动');
     await app.logoutProvider(providerId);
     this.refreshAppModels();
+  }
+
+  /**
+   * Ask Card 闸门：提问授权只来自技能「提问建议」。
+   * 缺该节 / 没有已激活技能 → fail-closed；形状与上限不合规也拒。
+   */
+  private async openAsk(
+    workspaceId: string,
+    request: AskRequest,
+  ): Promise<AskAnswer> {
+    const problem = validateAskRequest(request);
+    if (problem) throw new CallFailure('invalid', problem);
+    const skills = this.app?.skills;
+    const domain = request.about?.domain;
+    let skill = request.about?.skill ?? null;
+    if (!skill && domain) {
+      skill = skills?.skillOfDomain(domain) ?? null;
+      if (!skill) {
+        throw new CallFailure(
+          'invalid',
+          `ask-not-allowed：插件 ${domain} 没有已激活的技能`,
+        );
+      }
+    }
+    if (skill) {
+      const guide = skills?.askGuideOf(skill);
+      if (!guide || guide.status !== 'ok') {
+        throw new CallFailure(
+          'invalid',
+          `ask-not-allowed：技能 ${skill} 缺少「提问建议」节`,
+        );
+      }
+    }
+    return this.asks.open(workspaceId, request);
   }
 
   /** 当前工作区的活动会话 agent（App 级视图 / 设置用）。 */
@@ -232,6 +273,12 @@ export class AgentModule implements DomainModule {
       this.sessionPort(),
       this.thinking,
       (workspaceId, key) => this.agents.get(workspaceId, key),
+      {
+        pending: (workspaceId) => this.asks.pendingOf(workspaceId),
+        answer: (workspaceId, input) => this.asks.answer(workspaceId, input),
+        cancel: (workspaceId) => this.asks.cancel(workspaceId),
+        reset: (workspaceId) => this.asks.reset(workspaceId),
+      },
     );
     this.modelResources = defineModelsResources(registry, this.models, () =>
       this.host(),
@@ -261,7 +308,12 @@ export class AgentModule implements DomainModule {
       storage: this.storage,
       vault: this.vault,
       extensionFactories: ({ workspaceId }) => [
-        createAgentToolsExtension(this.tools, this.browser, workspaceId),
+        createAgentToolsExtension(
+          this.tools,
+          this.browser,
+          workspaceId,
+          (req) => this.openAsk(workspaceId, req),
+        ),
       ],
       additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
       skillOwner: (source) => this.plugins?.skillOwner(source) ?? null,
@@ -530,6 +582,7 @@ export class AgentModule implements DomainModule {
       description: skill.description,
       ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
       ...(skill.path ? { path: skill.path } : {}),
+      askGuide: skill.askGuide,
     }));
     this.skills.sources = this.plugins?.skillSources() ?? [];
     this.registry?.define('agent').resource('skills').publish();
@@ -619,6 +672,7 @@ export class AgentModule implements DomainModule {
     this.skills.active = new Set();
     this.skills.disabled = new Set();
     this.skills.catalog = [];
+    this.asks.cancelAll();
     this.prompts.prompts = [];
     this.themes.themes = [];
     this.thinking.level = null;

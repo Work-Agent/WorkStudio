@@ -107,8 +107,12 @@ export class AgentSession {
           );
           return input.skills.filterSkills(base.skills, base.diagnostics);
         },
-        appendSystemPromptOverride: (base) =>
-          input.skills.filterAppendSystemPrompt(base),
+        appendSystemPromptOverride: (base) => [
+          ...input.skills.filterAppendSystemPrompt(base),
+          // 技能「提问建议」进上下文：提问授权与选项语义只在这里，
+          // 不依赖模型去读技能文件（技能目录在工作区外）。
+          ...input.skills.askGuideBlocks(),
+        ],
         agentsFilesOverride: () => ({
           agentsFiles: [
             {

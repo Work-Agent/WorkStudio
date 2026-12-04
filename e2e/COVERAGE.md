@@ -50,6 +50,7 @@
 | 助手   | workStudio、技能资源                | `assistant.bridge`     |
 | 助手   | 会话聚合形状                        | `assistant.sessions`   |
 | 助手   | thinking levels                     | `assistant.thinking`   |
+| 助手   | 提问建议目录 / 诊断 / 待答卡契约    | `agent.ask`            |
 | 助手   | 浮动模式 / 几何提交                 | `assistant.floating`   |
 | Agent  | 扩展 / 工具 / 提示词 / 主题资源     | `agent.resources`      |
 | 工作区 | 搜索资源就绪与目录读取              | `workspace.search`     |

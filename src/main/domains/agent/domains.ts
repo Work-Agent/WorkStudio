@@ -15,12 +15,15 @@ import { AgentContext } from './context.ts';
 import type { ToolSurface } from './tools.ts';
 import type { SessionAgent } from './runtime/session-agent.ts';
 import type {
+  AskAnswer,
+  AskStatus,
   ImageAttachment,
   ModelCatalogItem,
   ModelConfigView,
   ModelOption,
   ModelsConfigView,
   ParsedMessage,
+  PendingAsk,
   PiEventFrame,
   ProviderInfoView,
   SessionMeta,
@@ -254,12 +257,25 @@ export interface SessionsPort {
   allowAttachment(workspaceId: string, path: string): void;
 }
 
+/** Ask Card 的结算端口：宿主实现（runtime/ask-host.ts）。 */
+export interface AskPort {
+  pending(workspaceId: string): PendingAsk | null;
+  answer(
+    workspaceId: string,
+    input: { id: string; status: AskStatus; answers: AskAnswer['answers'] },
+  ): void;
+  cancel(workspaceId: string): void;
+  /** 新一轮开始：清掉跳过计数。 */
+  reset(workspaceId: string): void;
+}
+
 export function defineSessionsResources(
   registry: DomainRegistry,
   states: Map<string, SessionsState>,
   port: SessionsPort,
   thinking: ThinkingState | undefined,
   resolveAgent: (workspaceId: string, key: string) => SessionAgent | null,
+  asks?: AskPort,
 ): {
   ensure: (workspaceId: string) => void;
   remove: (workspaceId: string) => void;
@@ -338,6 +354,8 @@ export function defineSessionsResources(
       opened: state.opened,
       commands: agent?.getCommands() ?? [],
       task: entry?.task ?? null,
+      /** 待答卡：助手对话流内嵌渲染它。 */
+      pendingAsk: asks?.pending(workspaceId) ?? null,
       thinking: {
         level: (agent?.getSnapshot().thinkingLevel ?? null) as string | null,
         levels:
@@ -648,6 +666,8 @@ export function defineSessionsResources(
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
         const text = String(input.text);
+        // 新一轮：上一轮的跳过计数不再延续。
+        asks?.reset(workspaceId);
         const images = readImages(input.images);
         const task: SessionTask = {
           id: ++state.taskSeq,
@@ -694,6 +714,8 @@ export function defineSessionsResources(
       run: async () => {
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
+        // 等人作答的卡片随回合一起作废：工具必须拿到取消结果，不能挂住。
+        asks?.cancel(workspaceId);
         if (entry.task) {
           entry.task.status = 'stopping';
           entry.task.stage = '正在停止';
@@ -733,6 +755,30 @@ export function defineSessionsResources(
           String(input.text),
           readImages(input.images),
         );
+        publish(workspaceId, state.current ?? undefined);
+        return aggregateSnapshot(workspaceId);
+      },
+    });
+    resource.command('answerAsk', {
+      summary: '应答待答卡',
+      args: {
+        id: { type: 'string', required: true },
+        status: { enum: ['answered', 'skipped', 'delegated'] },
+        answers: { type: 'string' },
+      },
+      run: (input) => {
+        if (!asks) throw new CallFailure('failed', 'Ask Card 未接入');
+        const status = (input.status ?? 'answered') as AskStatus;
+        let answers: AskAnswer['answers'] = [];
+        if (typeof input.answers === 'string' && input.answers) {
+          try {
+            const parsed = JSON.parse(input.answers) as AskAnswer['answers'];
+            if (Array.isArray(parsed)) answers = parsed;
+          } catch {
+            throw new CallFailure('invalid', 'answers 不是合法 JSON');
+          }
+        }
+        asks.answer(workspaceId, { id: String(input.id), status, answers });
         publish(workspaceId, state.current ?? undefined);
         return aggregateSnapshot(workspaceId);
       },
@@ -1391,6 +1437,20 @@ export function defineSkillsResource(
     summary: '技能装载诊断',
     args: {},
     run: () => host?.()?.skillsRef().getDiagnostics() ?? [],
+  });
+  resource.command('askGuide', {
+    summary: '查看技能的「提问建议」节（插件作者自检）',
+    args: { name: { type: 'string', required: true } },
+    run: (input) => {
+      const skills = host?.()?.skillsRef();
+      if (!skills) throw new CallFailure('failed', 'agent runtime 未启动');
+      const guide = skills.askGuideOf(String(input.name));
+      return {
+        name: String(input.name),
+        status: guide?.status ?? 'none',
+        text: guide?.text ?? '',
+      };
+    },
   });
   resource.command('openPlugin', {
     summary: '打开技能所属插件',

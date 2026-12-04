@@ -504,6 +504,67 @@ export interface UiNotifyMessage {
   source?: string;
 }
 
+// ─── Ask Card（对话内选项式提问） ──────────────────────────
+//
+// 提问只能由 Agent 发起，答案回到同一轮的工具结果；插件侧不参与提问，
+// 它只在 SKILL.md 的「提问建议」里声明何时该问、选项含义与默认值。
+
+export interface AskOption {
+  /** 回给 Agent 的稳定标识；不做本地化。 */
+  value: string;
+  label: string;
+  /** 选项副标题：这一项意味着什么。 */
+  detail?: string;
+}
+
+export interface AskQuestion {
+  id: string;
+  title: string;
+  /** 为什么问、答案影响什么。 */
+  detail?: string;
+  options: AskOption[];
+  multiple?: boolean;
+  /** 允许「其他」自由输入。 */
+  allowCustom?: boolean;
+}
+
+export interface AskRequest {
+  /** 闸门依据：问题来自哪个技能 / 插件域。 */
+  about?: { skill?: string; domain?: string };
+  title?: string;
+  questions: AskQuestion[];
+  /** 默认 true：整叠可跳过。 */
+  skippable?: boolean;
+  /** 默认 true：显示「帮我决定」。 */
+  allowDelegate?: boolean;
+  /** 默认 600000（10 分钟）。 */
+  timeoutMs?: number;
+}
+
+export type AskStatus =
+  | 'answered'
+  | 'skipped'
+  | 'delegated'
+  | 'cancelled'
+  | 'timeout';
+
+export interface AskAnswer {
+  status: AskStatus;
+  answers: Array<{ questionId: string; values: string[]; custom?: string }>;
+}
+
+/** 会话快照里的待答卡：会话在前台时由对话流内嵌渲染。 */
+export interface PendingAsk {
+  id: string;
+  workspaceId: string;
+  request: AskRequest;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+/** 技能「提问建议」状态：ok 有该节，missing 缺失（该域禁问），none 非插件技能。 */
+export type AskGuideStatus = 'ok' | 'missing' | 'none';
+
 // ─── 交互 ──────────────────────────────────────────────────
 
 /** ws:interaction:update 载荷。 */

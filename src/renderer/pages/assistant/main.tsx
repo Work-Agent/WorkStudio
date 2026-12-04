@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AskAnswer,
+  AskStatus,
   CommandResponse,
   ImageAttachment,
   ResizeDirection,
@@ -37,6 +39,7 @@ import '../../shared/styles/index.css';
 import { bridge } from './bridge.ts';
 import { matchCommands, runBuiltinCommand, useCommands } from './commands.ts';
 import { DockResizeHandle, MessageRow, ResizeHandles } from './components.tsx';
+import { ChoiceCard } from './choice-card.tsx';
 import {
   CONTEXT_WARN_PERCENT,
   contextStatusText,
@@ -45,7 +48,7 @@ import {
   tabLabel,
 } from './format.ts';
 import { useMessages } from './messages.ts';
-import { useAppTask } from './appState.ts';
+import { useAppTask, useAppPendingAsk } from './appState.ts';
 import { useAgent, useModels, useSessions, useShell } from './session.ts';
 
 // 浮动圆角依赖视图透明：页面画布与 body 不得有底色（面板底色由根容器负责）。
@@ -183,6 +186,8 @@ function Assistant() {
   const shell = useShell();
   const agent = useAgent();
   const task = useAppTask();
+  /** 待答卡：Agent 在等人作答，卡片贴在消息流末尾。 */
+  const pendingAsk = useAppPendingAsk();
   const ui = shell?.ui;
   const activePath = ui?.activePath ?? null;
   const [closedPaths, setClosedPaths] = useState<Set<string>>(new Set());
@@ -305,7 +310,7 @@ function Assistant() {
     });
   }, [activePath]);
 
-  // 自动滚动：距底 <80px 才跟随
+  // 自动滚动：距底 <80px 才跟随（待答卡出现时也跟随一次）
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !autoScrollRef.current) return;
@@ -313,7 +318,7 @@ function Assistant() {
       if (scrollRef.current)
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     });
-  }, [messages, messages.length]);
+  }, [messages, messages.length, pendingAsk?.id]);
 
   const closeTabs = (paths: string[]): void => {
     const closing = new Set(paths);
@@ -565,6 +570,27 @@ function Assistant() {
     setAcDismissed(true);
     textareaRef.current?.focus();
   };
+
+  /** 待答卡应答：结果写回会话，等着的工具随之返回。 */
+  const answerAsk = (
+    status: AskStatus,
+    answers: AskAnswer['answers'],
+  ): void => {
+    if (!pendingAsk) return;
+    void bridge?.cmd('session.answerAsk', {
+      id: pendingAsk.id,
+      status,
+      answers: JSON.stringify(answers),
+    });
+  };
+
+  /** 消息流里是否已有发起本次提问的那行工具调用（决定卡片挂在哪）。 */
+  const pendingAskRow = messages.some((message) =>
+    message.blocks.some(
+      (block) =>
+        block.type === 'tool' && block.toolName === 'ask' && !block.result,
+    ),
+  );
 
   const [dragging, setDragging] = useState(false);
 
@@ -828,6 +854,8 @@ function Assistant() {
           <MessageRow
             key={i}
             message={message}
+            pendingAsk={pendingAsk}
+            onAskSubmit={answerAsk}
             onFork={(entryId) => {
               if (
                 window.confirm('从这条消息创建分支？当前会话会切换为分支会话。')
@@ -840,6 +868,11 @@ function Assistant() {
             }}
           />
         ))}
+        {/* 卡片内嵌在 ask 工具调用之后；聊天记录里找不到那行时（如历史/切会话）
+            保底贴在末尾，仍然在对话流内，不弹窗。 */}
+        {pendingAsk && !pendingAskRow && (
+          <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />
+        )}
       </div>
 
       {task && ['failed', 'stopped', 'unconfirmed'].includes(task.status) && (

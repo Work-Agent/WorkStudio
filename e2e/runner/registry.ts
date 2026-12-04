@@ -68,6 +68,7 @@ import settingsAddress from '../cases/settings-address.ts';
 import listSidebar from '../cases/list-sidebar.ts';
 import agentWorkspace from '../cases/agent-workspace.ts';
 import agentSessions from '../cases/agent-sessions.ts';
+import agentAsk from '../cases/agent-ask.ts';
 
 export const cases: readonly E2ECase[] = [
   windowDefaults,
@@ -131,6 +132,7 @@ export const cases: readonly E2ECase[] = [
   listSidebar,
   agentWorkspace,
   agentSessions,
+  agentAsk,
   workspaceSwitch,
   layoutPersist,
   shellCapture,
