@@ -7,15 +7,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { CallFailure } from '../../contract.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import { AgentContext } from './context.ts';
@@ -67,6 +60,11 @@ function attachmentPath(root: string, name: string): string {
     dir,
     `${Date.now()}-${randomUUID()}-${safeAttachmentName(name) || 'attachment'}`,
   );
+}
+
+/** 工作区内的 ref：相对路径、统一 `/` 分隔，工作区搬走后会话仍能定位。 */
+function portablePath(root: string, path: string): string {
+  return relative(root, path).split(sep).join('/');
 }
 
 /** 路径是否在工作区根内（`..` 开头的相对路径不算）。 */
@@ -252,6 +250,8 @@ export interface SessionsPort {
     input: { sessionFile?: string; draftKey?: string },
   ): Promise<SessionAgent>;
   disposeAgent(workspaceId: string, key: string): Promise<void>;
+  /** 用户显式附加的工作区外文件：登记后本次及后续运行都能读。 */
+  allowAttachment(workspaceId: string, path: string): void;
 }
 
 export function defineSessionsResources(
@@ -530,7 +530,7 @@ export function defineSessionsResources(
 
     resource.command('attach', {
       summary:
-        '把附件挂到当前消息：工作区内文件直接引用原路径，工作区外文件复制到工作区',
+        '把附件挂到当前消息：有路径的文件只记原路径（工作区内相对、工作区外绝对），无路径的才写入工作区',
       args: {
         name: { type: 'string', required: true },
         path: { type: 'string', required: false },
@@ -547,25 +547,20 @@ export function defineSessionsResources(
           const absolute = resolve(source);
           const info = statSync(absolute, { throwIfNoEntry: false });
           if (info?.isFile()) {
-            // 工作区内：原路径就能被 agent 的 read 读到，不再存第二份。
+            // 工作区内：相对路径引用，工作区整体搬走后会话仍然可用。
             if (isWithin(root, absolute)) {
               return {
                 path: absolute,
-                ref: pathToFileURL(absolute).toString(),
+                ref: portablePath(root, absolute),
                 name: basename(absolute),
               };
             }
-            // 工作区外：主进程直接复制，内容不必经渲染层往返一遍 base64。
-            const target = attachmentPath(root, name || basename(absolute));
-            copyFileSync(absolute, target);
-            return {
-              path: target,
-              ref: pathToFileURL(target).toString(),
-              name: name || basename(absolute),
-            };
+            // 工作区外：登记后 agent 的 read 才能读到，不复制文件。
+            port.allowAttachment(workspaceId, absolute);
+            return { path: absolute, ref: absolute, name: basename(absolute) };
           }
         }
-        // 没有磁盘来源（截图 / 合成 File）：按字节落到工作区。
+        // 没有磁盘来源（网页版 / 虚拟文件）：只能按字节落到工作区。
         if (typeof input.data !== 'string' || !input.data) {
           throw new CallFailure('invalid', '附件内容缺失');
         }
@@ -574,7 +569,7 @@ export function defineSessionsResources(
         writeFileSync(target, Buffer.from(input.data, 'base64'));
         return {
           path: target,
-          ref: pathToFileURL(target).toString(),
+          ref: portablePath(root, target),
           name: safeName,
         };
       },

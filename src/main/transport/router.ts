@@ -45,6 +45,11 @@ export class TransportRouter {
     this.workspace.setRoots(roots);
   }
 
+  /** 用户显式附加的外部文件：只放开这些路径的读取。 */
+  allowRead(paths: readonly string[]): void {
+    this.workspace.allowRead(paths);
+  }
+
   /** 域注册自己的传输适配器；同一域可覆盖旧实现（热更新）。 */
   register(
     domain: string,

@@ -136,11 +136,11 @@ export function ResizeHandles({
 }
 
 /** 附件行只给助手看 ref，展示时换成芯片，不把原始路径铺在气泡里。 */
-const ATTACHMENT_LINE = /^\[附件\]\s+(file:\/\/\S+)\s*$/;
+const ATTACHMENT_LINE = /^\[附件\]\s+(.+?)\s*$/;
 
 /** ref → 展示名：去掉落盘时的时间戳与 uuid 前缀，并解码中文。 */
 function attachmentNameOf(ref: string): string {
-  const raw = ref.split('/').pop() ?? ref;
+  const raw = ref.split(/[\\/]/).pop() ?? ref;
   let name = raw;
   try {
     name = decodeURIComponent(raw);

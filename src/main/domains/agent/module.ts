@@ -6,6 +6,8 @@
  */
 
 import type { WorkspaceMeta } from '../../../shared/app.ts';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { ToolSurface } from './tools.ts';
@@ -79,6 +81,8 @@ export class AgentModule implements DomainModule {
   } | null = null;
   private readonly agentKeys = new Map<SessionAgent, string>();
   private readonly registeredWorkspaces = new Set<string>();
+  /** 已从磁盘恢复过附件允许清单的工作区。 */
+  private readonly restoredAttachments = new Set<string>();
   private readonly models: ModelsState = createModelsState();
   private modelResources: ModelResources | null = null;
   private readonly skills: SkillsState = createSkillsState();
@@ -188,7 +192,36 @@ export class AgentModule implements DomainModule {
       ensureAgent: (workspaceId, input) =>
         this.ensureSessionAgent(workspaceId, input),
       disposeAgent: (workspaceId, key) => this.agents.dispose(workspaceId, key),
+      allowAttachment: (workspaceId, path) =>
+        this.allowAttachment(workspaceId, path),
     };
+  }
+
+  /** 附件的原路径落在这里：工作区外文件只有登记过才允许 agent 读取。 */
+  private attachmentsFile(workspaceId: string): string {
+    return join(this.storage.workspaceBase(workspaceId), 'attachments.json');
+  }
+
+  private allowAttachment(workspaceId: string, path: string): void {
+    this.tools.allowRead([path]);
+    const file = this.attachmentsFile(workspaceId);
+    const existing = readStringList(file);
+    const next = [...existing.filter((item) => item !== path), path].slice(
+      -MAX_ATTACHMENT_PATHS,
+    );
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
+    } catch (error) {
+      console.warn('[agent] attachment allow-list write failed', error);
+    }
+  }
+
+  /** 打开工作区时恢复允许清单：重载后旧会话里的附件仍然可读。 */
+  private restoreAttachments(workspaceId: string): void {
+    if (this.restoredAttachments.has(workspaceId)) return;
+    this.restoredAttachments.add(workspaceId);
+    this.tools.allowRead(readStringList(this.attachmentsFile(workspaceId)));
   }
 
   attach(registry: DomainRegistry): void {
@@ -445,6 +478,7 @@ export class AgentModule implements DomainModule {
     }
     for (const meta of workspaces) {
       this.registeredWorkspaces.add(meta.id);
+      this.restoreAttachments(meta.id);
       resources.ensure(meta.id);
       const sessions = resources.stateOf(meta.id);
       sessions.items = await this.sessionPort().listItems(meta.id);
@@ -596,9 +630,24 @@ export class AgentModule implements DomainModule {
     }
     this.contexts.clear();
     this.contextResources = null;
+    this.restoredAttachments.clear();
     void this.agents.disposeAll();
     this.currentWorkspaceId = null;
     this.app = null;
     this.registry = null;
+  }
+}
+
+/** 附件允许清单有界：只留最近附加的原路径。 */
+const MAX_ATTACHMENT_PATHS = 200;
+
+function readStringList(file: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
   }
 }

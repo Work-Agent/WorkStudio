@@ -92,10 +92,10 @@ const ATTACH_ACCEPT = [
   '.log',
 ].join(',');
 
-/** 随消息发送的文档附件：工作区内的可读路径，agent 用 ref 读取。 */
+/** 随消息发送的文档附件：有磁盘来源就只记原路径，agent 用 ref 读取。 */
 interface FileAttachment {
   path: string;
-  /** file:// ref：手的 read/grep 只认带协议的地址。 */
+  /** 工作区内是相对路径，工作区外是绝对路径；无来源的才落在附件目录。 */
   ref: string;
   name: string;
 }
@@ -384,8 +384,8 @@ function Assistant() {
   };
 
   /**
-   * 挂载文档附件：有真实磁盘路径时交给主进程处理（工作区内直接引用，
-   * 工作区外复制进工作区）；只有截图 / 合成 File 才在渲染层读成 base64。
+   * 挂载文档附件：有真实磁盘路径时交给主进程处理（只记原路径，不复制）；
+   * 只有截图 / 合成 File 才在渲染层读成 base64 落盘。
    */
   const attachFile = async (file: File): Promise<void> => {
     if (!bridge) return;
@@ -430,7 +430,7 @@ function Assistant() {
     );
   };
 
-  /** 选择 / 拖拽 / 粘贴共用的入口：图片走内联，其余落盘为工作区附件。 */
+  /** 选择 / 拖拽 / 粘贴共用的入口：图片走内联，其余记原路径为附件。 */
   const ingestFiles = (list: File[]): void => {
     const picked = list.filter(
       (file) => file.size > 0 || file.type.startsWith('image/'),

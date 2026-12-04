@@ -2,7 +2,8 @@
  * 工作区文件适配器：file:// ref ↔ 工作区目录。
  *
  * 只做枚举、读取与写入；不解释格式，也不做 codec / presenter。
- * 所有路径必须落在工作区根内，越界一律拒绝。
+ * 路径必须落在工作区根内；只有用户显式附加的工作区外文件（allowRead）
+ * 才能作为读操作的例外。
  */
 
 import type { Stats } from 'node:fs';
@@ -33,10 +34,17 @@ export class WorkspaceFiles implements ResourceAdapter {
   private root: string;
   /** 已登记的工作区根：读操作可跨工作区（多窗口并行）。 */
   private roots: string[];
+  /** 用户显式附加的工作区外文件：只放开这些路径的读取。 */
+  private readonly allowed = new Set<string>();
 
   constructor(root: string) {
     this.root = resolve(root);
     this.roots = [this.root];
+  }
+
+  /** 登记附件路径：工作区外文件只有被用户附加过才可读。 */
+  allowRead(paths: readonly string[]): void {
+    for (const path of paths) this.allowed.add(resolve(path));
   }
 
   /** 工作区切换：只换根，不重建适配器。 */
@@ -186,20 +194,35 @@ export class WorkspaceFiles implements ResourceAdapter {
     await writeFile(path, bytes);
   }
 
-  /** 读操作认所有已登记工作区；写操作只认当前工作区。 */
+  /**
+   * 读操作认所有已登记工作区，外加用户显式附加的外部文件；
+   * 写操作只认当前工作区。
+   */
   private pathOf(ref: string, access: 'read' | 'write' = 'write'): string {
-    let path: string;
-    try {
-      path = fileURLToPath(ref);
-    } catch {
-      throw new CallFailure('invalid', `不是 file:// 地址：${ref}`);
+    const absolute = this.absoluteOf(ref);
+    if (access === 'write') {
+      if (!isWithin(this.root, absolute)) {
+        throw new CallFailure('denied', `路径不在工作区：${ref}`);
+      }
+      return absolute;
     }
-    const absolute = resolve(path);
-    const roots = access === 'read' ? this.roots : [this.root];
-    if (!roots.some((root) => isWithin(root, absolute))) {
+    const known = this.roots.some((root) => isWithin(root, absolute));
+    if (!known && !this.allowed.has(absolute)) {
       throw new CallFailure('denied', `路径不在工作区：${ref}`);
     }
     return absolute;
+  }
+
+  /** ref 可以是 file:// 地址，也可以是工作区相对路径或绝对路径。 */
+  private absoluteOf(ref: string): string {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(ref)) {
+      try {
+        return resolve(fileURLToPath(ref));
+      } catch {
+        throw new CallFailure('invalid', `不是 file:// 地址：${ref}`);
+      }
+    }
+    return isAbsolute(ref) ? resolve(ref) : resolve(this.root, ref);
   }
 
   private async walk(

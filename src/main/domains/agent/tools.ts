@@ -93,6 +93,11 @@ export class ToolSurface implements ResourceAccess {
     return this.transport.resourceRoots();
   }
 
+  /** 用户显式附加的外部文件：登记后本次运行内可直接读。 */
+  allowRead(paths: readonly string[]): void {
+    this.transport.allowRead(paths);
+  }
+
   /**
    * 打开：人看到的就是助手打开的那个页面，两种交互共用同一入口。
    * `workspaceId` 是发起会话的工作区——窗口与工作区 1:1，不能用「当前焦点窗口」猜。
