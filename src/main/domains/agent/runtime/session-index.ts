@@ -153,6 +153,26 @@ export function readSessionPreview(path: string): string {
   return '';
 }
 
+/** 首条用户消息文本（无 session_info 时的标题来源）。 */
+function readFirstUserMessage(entries: JsonlEntry[]): string {
+  for (const entry of entries) {
+    if (entry.type !== 'message' || !entry.message) continue;
+    const msg = entry.message as JsonlMessage;
+    if (msg.role !== 'user') continue;
+    const content = Array.isArray(msg.content)
+      ? (msg.content as ContentBlock[])
+      : [];
+    const text = content
+      .filter(
+        (c) => c.type === 'text' && typeof c.text === 'string' && c.text.trim(),
+      )
+      .map((c) => (c.text as string).trim())
+      .join('\n');
+    if (text) return text;
+  }
+  return '';
+}
+
 /** 会话文件 → UI 元数据。 */
 export function readSessionMeta(path: string): SessionMeta {
   const entries = readEntries(path);
@@ -166,9 +186,18 @@ export function readSessionMeta(path: string): SessionMeta {
     if (entry.type === 'message') messageCount++;
   }
   const preview = readSessionPreview(path);
-  const fallback = preview
-    ? `${preview.slice(0, 30)}${preview.length > 30 ? '…' : ''}`
-    : '未命名会话';
+  // 没有显式命名时，用用户首条消息兜底（与写入侧命名规则一致）。
+  const firstUser = readFirstUserMessage(entries)
+    .split('\n')
+    .filter((line) => !line.startsWith('[附件] '))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const fallback = firstUser
+    ? `${firstUser.slice(0, 30)}${firstUser.length > 30 ? '…' : ''}`
+    : preview
+      ? `${preview.slice(0, 30)}${preview.length > 30 ? '…' : ''}`
+      : '未命名会话';
   const tokens = readSessionTokens(path);
   return {
     path,

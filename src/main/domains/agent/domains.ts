@@ -640,7 +640,10 @@ export function defineSessionsResources(
     });
     resource.command('prompt', {
       summary: '发送消息',
-      args: { text: { type: 'string', required: true } },
+      args: {
+        text: { type: 'string', required: true },
+        newSession: { type: 'boolean' },
+      },
       run: async (input) => {
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
@@ -661,7 +664,11 @@ export function defineSessionsResources(
         entry.task = task;
         publish(workspaceId, state.current ?? undefined);
         try {
-          await agent.prompt({ text, ...(images ? { images } : {}) });
+          await agent.prompt({
+            text,
+            ...(input.newSession === true ? { newSession: true } : {}),
+            ...(images ? { images } : {}),
+          });
           task.status = agent.getSnapshot().isStreaming
             ? 'unconfirmed'
             : 'done';
@@ -672,6 +679,10 @@ export function defineSessionsResources(
           task.stage = '本轮失败';
           throw error;
         } finally {
+          // 刷新列表投影：首条消息写入的会话名与最新预览要回到会话标签上。
+          state.items = await port
+            .listItems(workspaceId)
+            .catch(() => state.items);
           publish(workspaceId, state.current ?? undefined);
         }
         return aggregateSnapshot(workspaceId);

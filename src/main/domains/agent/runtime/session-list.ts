@@ -13,12 +13,7 @@ export async function listSessions(
       const meta = readSessionMeta(info.path);
       return {
         path: info.path,
-        name:
-          info.name ??
-          (meta.name ||
-            (info.firstMessage
-              ? `${info.firstMessage.slice(0, 30)}…`
-              : '未命名会话')),
+        name: info.name ?? meta.name,
         createdAt: info.created.getTime(),
         preview: meta.preview || info.firstMessage,
         ...(meta.tokens ? { tokens: meta.tokens } : {}),

@@ -280,12 +280,13 @@ export class SessionAgent {
     activeSkills?: string[];
     images?: ImageAttachment[];
   }): Promise<void> {
-    const isEmpty = this.session.sessionManager.getEntries().length === 0;
+    // 草稿会话还没有消息，首条消息即为它命名；显式新建的会话同样命名。
+    const isEmpty = this.session.messages.length === 0;
     if (params.newSession && !isEmpty) {
       this.pendingReason = 'new';
       await this.runtime.newSession();
     }
-    if (params.newSession) {
+    if (params.newSession || isEmpty) {
       // 附件注记是给工具看的，不参与会话命名。
       const title = params.text
         .split('\n')
