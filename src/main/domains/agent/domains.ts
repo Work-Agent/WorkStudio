@@ -609,6 +609,30 @@ export function defineSessionsResources(
         return aggregateSnapshot(workspaceId);
       },
     });
+    /**
+     * 打开/切回一个落盘会话：确保 agent、登记标签，并把磁盘消息灌进投影再发布。
+     *
+     * `entry.messages` 平时只随实时事件增长（`reduceSessionFrame` 的 sync 会重读）；
+     * 打开历史会话时没有任何实时事件，不在这里显式灌一次，标签在而对话是空的。
+     */
+    const activate = async (file: string): Promise<string> => {
+      const agent = await port.ensureAgent(workspaceId, { sessionFile: file });
+      const key = agent.sessionKey;
+      const entry = sessionEntryOf(state, key);
+      state.opened = [...new Set([...state.opened, file])];
+      state.current = key;
+      defineSession(workspaceId, key);
+      // 只在投影还没消息时从磁盘回填：避免在流式回复中被旧快照盖掉，
+      // 后续增量由 `reduceSessionFrame` 的 sync 继续维护。
+      if (entry.messages.length === 0) {
+        const messages = await agent.getMessages().catch(() => null);
+        if (messages) entry.messages = messages;
+      }
+      state.items = await port.listItems(workspaceId).catch(() => state.items);
+      publish(workspaceId, key);
+      return key;
+    };
+
     resource.command('open', {
       summary: '打开会话',
       args: {
@@ -629,18 +653,7 @@ export function defineSessionsResources(
           publish(workspaceId);
           throw new CallFailure('not_found', '会话文件不存在');
         }
-        const agent = await port.ensureAgent(workspaceId, {
-          sessionFile: file,
-        });
-        const key = agent.sessionKey;
-        sessionEntryOf(state, key);
-        state.opened = [...new Set([...state.opened, file])];
-        state.current = key;
-        defineSession(workspaceId, key);
-        state.items = await port
-          .listItems(workspaceId)
-          .catch(() => state.items);
-        publish(workspaceId, key);
+        await activate(file);
         return aggregateSnapshot(workspaceId);
       },
     });
@@ -901,17 +914,24 @@ export function defineSessionsResources(
               (item): item is string => typeof item === 'string',
             )
           : [];
+        let needsSwitch = false;
         for (const file of paths) {
           const key = encodeURIComponent(file);
           await port.disposeAgent(workspaceId, key);
           state.opened = state.opened.filter((item) => item !== file);
-          if (state.current === key) {
-            state.current = state.opened[0]
-              ? encodeURIComponent(state.opened[0])
-              : null;
-          }
+          if (state.current === key) needsSwitch = true;
           state.sessions.delete(key);
           domain.remove(`${workspaceId}/session/${key}`);
+        }
+        // 关掉的是当前标签：剩下的标签要重新拉起 agent 并回填历史，
+        // 否则切过去只是一张空白对话（agent 已被 dispose）。
+        if (needsSwitch) {
+          const next = state.opened[0];
+          if (next) {
+            await activate(next);
+            return aggregateSnapshot(workspaceId);
+          }
+          state.current = null;
         }
         publish(workspaceId);
         return aggregateSnapshot(workspaceId);
