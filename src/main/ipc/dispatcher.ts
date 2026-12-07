@@ -131,9 +131,13 @@ export class Dispatcher {
   }
 
   /** 视图销毁：一次性撤销它的全部订阅与投递映射。 */
-  releaseView(viewId: string): void {
-    this.registry.unsubscribeView(viewId);
-    this.senders.delete(viewId);
+  releaseSender(senderId: string): void {
+    for (const [viewId, sender] of this.senders) {
+      if (sender !== senderId) continue;
+      this.senders.delete(viewId);
+      // 同一个 id 已经被新视图接管时不拆，否则会把新视图刚订的地址一并撤销。
+      this.registry.unsubscribeView(viewId);
+    }
   }
 
   private async dispatch(

@@ -26,6 +26,7 @@ import {
   TITLEBAR_OVERLAY_COLORS,
 } from '../../../shared/titlebar.ts';
 import { hardenWebContents } from '../../platform/policy.ts';
+import { recoverFromRendererCrash } from '../../platform/crash-guard.ts';
 import { parsePluginUrl } from '../../../shared/pages.ts';
 import {
   capturePage,
@@ -255,6 +256,7 @@ export class ShellHost {
       },
     });
     hardenWebContents(win.webContents);
+    recoverFromRendererCrash(win.webContents, 'logs');
     // 独立窗口同样是视图来源：不登记就没有命令与订阅权限。
     this.options.origins.register(String(win.webContents.id), {
       type: 'view',
@@ -313,6 +315,7 @@ export class ShellHost {
       },
     });
     hardenWebContents(window.webContents);
+    recoverFromRendererCrash(window.webContents, `shell:${workspaceId}`);
     if (this.options.window?.show !== false) {
       window.once('ready-to-show', () => {
         if (!window.isDestroyed()) window.show();
@@ -652,6 +655,7 @@ export class ShellHost {
         },
       );
     }
+    recoverFromRendererCrash(view.webContents, `${input.type}:${id}`);
     hardenWebContents(view.webContents, {
       allowNavigation: (url) => {
         if (input.type === 'web') {

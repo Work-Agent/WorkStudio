@@ -5,7 +5,7 @@
  * 都在 Dispatcher 中完成。preload 只暴露 window.workStudio。
  */
 
-import { ipcMain, webContents } from 'electron';
+import { app, ipcMain, webContents, type WebContents } from 'electron';
 import type { DomainUpdate } from '../contract.ts';
 import { BRIDGE_CHANNELS } from '../../shared/channels.ts';
 import type { PluginFiles } from '../plugin/files.ts';
@@ -14,6 +14,7 @@ import type { Origins } from './origins.ts';
 
 export class IpcChannel {
   private attached = false;
+  private offContentsCreated: (() => void) | null = null;
 
   constructor(
     private readonly dispatcher: Dispatcher,
@@ -94,11 +95,28 @@ export class IpcChannel {
         );
       },
     );
+
+    // 页面销毁后它的订阅还留在资源里：不摘掉的话，资源每次发布都要白算一遍
+    // 快照并投递给一个不存在的连接。
+    const track = (contents: WebContents): void => {
+      contents.once('destroyed', () => {
+        this.dispatcher.releaseSender(String(contents.id));
+      });
+    };
+    for (const contents of webContents.getAllWebContents()) track(contents);
+    const onCreated = (_event: unknown, contents: WebContents): void =>
+      track(contents);
+    app.on('web-contents-created', onCreated);
+    this.offContentsCreated = () => {
+      app.removeListener('web-contents-created', onCreated);
+    };
   }
 
   detach(): void {
     if (!this.attached) return;
     this.attached = false;
+    this.offContentsCreated?.();
+    this.offContentsCreated = null;
     ipcMain.removeHandler(BRIDGE_CHANNELS.subscribe);
     ipcMain.removeAllListeners(BRIDGE_CHANNELS.unsubscribe);
     ipcMain.removeHandler(BRIDGE_CHANNELS.command);
@@ -111,7 +129,23 @@ export class IpcChannel {
     const senderId = this.origins.senderOfView(viewId);
     if (!senderId) return;
     const target = webContents.fromId(Number(senderId));
-    if (!target || target.isDestroyed()) return;
+    if (!target || !deliverable(target)) return;
     target.send(BRIDGE_CHANNELS.update, update);
+  }
+}
+
+/**
+ * 页面是否还能收消息。
+ *
+ * 窗口关闭、页面重载、渲染进程崩溃的间隙里 webContents 还活着，但主框架已经
+ * 丢弃；这时 send 只会在控制台打一行「Render frame was disposed」然后什么也不做。
+ */
+function deliverable(target: WebContents): boolean {
+  if (target.isDestroyed()) return false;
+  try {
+    // 帧已丢弃时读 mainFrame 本身就会抛，所以整段兜住。
+    return !target.mainFrame.detached;
+  } catch {
+    return false;
   }
 }
