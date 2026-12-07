@@ -63,25 +63,20 @@ import {
   type ThinkingState,
 } from './domains.ts';
 
+/** 只推进流式投影的帧：其余帧重建消息与集合投影。 */
+const STREAM_FRAMES = new Set([
+  'message_update',
+  'tool_execution_start',
+  'tool_execution_end',
+]);
+
 export class AgentModule implements DomainModule {
   readonly id = 'agent';
   readonly dependencies = ['workspace', 'browser', 'plugin'] as const;
 
   private readonly sessionsByWorkspace = new Map<string, SessionsState>();
-  private sessionResources: {
-    ensure: (workspaceId: string) => void;
-    remove: (workspaceId: string) => void;
-    publish: (workspaceId: string, key?: string) => void;
-    event: (
-      workspaceId: string,
-      key: string,
-      name: string,
-      data: unknown,
-    ) => void;
-    stateOf: (workspaceId: string) => SessionsState;
-    rekey: (workspaceId: string, from: string, to: string) => void;
-    absorb: (workspaceId: string, key: string) => void;
-  } | null = null;
+  private sessionResources: ReturnType<typeof defineSessionsResources> | null =
+    null;
   private readonly agentKeys = new Map<SessionAgent, string>();
   private readonly registeredWorkspaces = new Set<string>();
   /** 已从磁盘恢复过附件允许清单的工作区。 */
@@ -473,11 +468,13 @@ export class AgentModule implements DomainModule {
     const changed = reduceSessionFrame(entry, frame, agent, () =>
       this.sessionResources?.publish(workspaceId, key),
     );
-    if (changed) {
-      this.sessionResources?.publish(
-        workspaceId,
-        state.current === key ? key : undefined,
-      );
+    if (!changed) return;
+    const activeKey = state.current === key ? key : undefined;
+    // token 级帧只推 stream：整段历史与集合投影只在边界上重建。
+    if (STREAM_FRAMES.has(frame.event.type)) {
+      this.sessionResources?.publishStream(workspaceId, activeKey);
+    } else {
+      this.sessionResources?.publish(workspaceId, activeKey);
     }
   }
 

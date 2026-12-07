@@ -223,6 +223,8 @@ Agent 运行时分三层：**AgentApp** 是 App 级共享服务（模型运行�
 
 `agent/prompts`、`agent/themes`、`agent/extensions` 是由 cwd 发现决定的 App 级投影，跟随当前工作区 runtime 的加载结果；工作区切换后由同一套资源重新投影，不单独按 wsId 拆分。
 
+会话的消息与流式投影只在单个会话资源上：token 级更新推 `patch`（只含 `stream`），消息与集合投影只在轮次边界重建。这样一帧的体积与历史长度无关，长会话不会因为每个 token 重播整段历史把渲染层拖垮。
+
 Resource 的三种消息：`snapshot`（首次全量）、`patch`（增量）、`event`（一次性事件）。
 
 ### 4.2 System Domain 划分

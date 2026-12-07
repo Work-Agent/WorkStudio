@@ -57,7 +57,7 @@ export function readSessionMessages(path: string): ParsedMessage[] {
       .map((c) => c.text as string)
       .join('\n');
     const toolCallId = String(msg.toolCallId ?? msg.id ?? '');
-    if (text && toolCallId) toolResults.set(toolCallId, text);
+    if (text && toolCallId) toolResults.set(toolCallId, clipToolResult(text));
   }
 
   const messages: ParsedMessage[] = [];
@@ -217,25 +217,43 @@ export function deleteSessionFile(path: string): void {
   }
 }
 
+/**
+ * 工具结果进投影的显示上限（字符）。
+ *
+ * 会话文件保留完整输出；网页正文、截图 base64、构建日志这类结果的体积
+ * 远超阅读需要，原样送进渲染层会让每帧快照都背上几百 KB。
+ */
+export const TOOL_RESULT_LIMIT = 8_000;
+
+/** 超长工具结果截断：留开头一段，末尾标注省略。 */
+export function clipToolResult(text: string): string {
+  if (text.length <= TOOL_RESULT_LIMIT) return text;
+  return `${text.slice(0, TOOL_RESULT_LIMIT)}\n…（结果过长，已截断）`;
+}
+
 /** 工具结果 → 文本（事件载荷 / 工具卡摘要）。 */
 export function stringifyToolResult(result: unknown): string {
   if (result == null) return '';
+  let content: Array<{ type: string; text?: string }> | null = null;
   try {
-    const content = (
-      result as { content?: Array<{ type: string; text?: string }> }
-    ).content;
-    if (Array.isArray(content)) {
-      return content
-        .filter((c) => c.type === 'text' && typeof c.text === 'string')
-        .map((c) => c.text)
-        .join('\n');
-    }
+    const raw = (result as { content?: unknown }).content;
+    if (Array.isArray(raw))
+      content = raw as Array<{ type: string; text?: string }>;
   } catch {
-    /* fallthrough */
+    /* 非结构化结果：走 JSON 兜底 */
+  }
+  // 有 content 数组就只认文本块：图片块（截图 base64）不进文本投影。
+  if (content) {
+    return clipToolResult(
+      content
+        .filter((c) => c.type === 'text' && typeof c.text === 'string')
+        .map((c) => c.text as string)
+        .join('\n'),
+    );
   }
   try {
-    return JSON.stringify(result);
+    return clipToolResult(JSON.stringify(result) ?? '');
   } catch {
-    return String(result);
+    return clipToolResult(String(result));
   }
 }

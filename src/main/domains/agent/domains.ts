@@ -29,6 +29,7 @@ import type {
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { SessionTask } from '../../../shared/session-task.ts';
+import { stringifyToolResult } from './runtime/session-index.ts';
 
 /** 命令参数里的图片附件：只接受 data + image/* mimeType。 */
 function readImages(value: unknown): ImageAttachment[] | undefined {
@@ -82,7 +83,8 @@ export interface SessionToolState {
   id: string;
   name: string;
   args: unknown;
-  result: unknown;
+  /** 工具结果文本（已截断）；完整载荷只存在会话文件里。 */
+  result: string;
   isError: boolean;
   done: boolean;
 }
@@ -196,7 +198,7 @@ export function reduceSessionFrame(
             id: ev.toolCallId,
             name: ev.toolName,
             args: ev.args,
-            result: null,
+            result: '',
             isError: false,
             done: false,
           },
@@ -206,13 +208,16 @@ export function reduceSessionFrame(
     }
     case 'tool_execution_end': {
       const ev = frame.event;
+      // 只留文本：`details` 是给历史留档的原始载荷（网页 HTML、截图 base64），
+      // 原样进投影就会跟着每个 token 的快照重复过一遍 IPC。
+      const result = stringifyToolResult(ev.result);
       next = {
         ...prev,
         tools: prev.tools.map((tool) =>
           tool.id === ev.toolCallId
             ? {
                 ...tool,
-                result: ev.result,
+                result,
                 isError: ev.isError,
                 done: true,
               }
@@ -280,6 +285,8 @@ export function defineSessionsResources(
   ensure: (workspaceId: string) => void;
   remove: (workspaceId: string) => void;
   publish: (workspaceId: string, key?: string) => void;
+  /** 流式增量：只推该会话的 stream，不重播消息与集合投影。 */
+  publishStream: (workspaceId: string, key?: string) => void;
   event: (
     workspaceId: string,
     key: string,
@@ -309,6 +316,16 @@ export function defineSessionsResources(
     }
   };
 
+  const publishStream = (workspaceId: string, key?: string): void => {
+    if (!key) return;
+    const entry = stateOf(workspaceId).sessions.get(key);
+    if (!entry) return;
+    // 消息与集合投影都在边界上发布；token 级只推这一小段。
+    domain
+      .resourceOf(`${workspaceId}/session/${key}`)
+      ?.patch({ stream: entry.stream });
+  };
+
   const entrySnapshot = (state: SessionsState, key: string): unknown => {
     const agent = resolveAgent(state.workspaceId, key);
     if (!agent) return null;
@@ -333,23 +350,11 @@ export function defineSessionsResources(
     const key = state.current;
     const agent = key ? resolveAgent(workspaceId, key) : null;
     const entry = key ? (state.sessions.get(key) ?? null) : null;
-    const file = agent?.getSnapshot().sessionFile ?? null;
     return {
       workspaceId,
       current: agent?.getSnapshot() ?? null,
-      active:
-        agent && key
-          ? {
-              sessionId: file ? encodeURIComponent(file) : null,
-              messages: entry?.messages ?? [],
-              stream: entry?.stream ?? {
-                streaming: false,
-                text: '',
-                thinking: '',
-                tools: [],
-              },
-            }
-          : null,
+      // 只给会话地址（单个会话资源上的 sessionId）：消息与流式投影都在那个资源上。
+      active: agent && key ? { sessionId: key } : null,
       items: state.items,
       opened: state.opened,
       commands: agent?.getCommands() ?? [],
@@ -996,6 +1001,7 @@ export function defineSessionsResources(
       domain.remove(`${workspaceId}/sessions`);
     },
     publish,
+    publishStream,
     event: (workspaceId: string, key: string, name: string, data: unknown) => {
       domain.resourceOf(`${workspaceId}/session/${key}`)?.event(name, data);
     },

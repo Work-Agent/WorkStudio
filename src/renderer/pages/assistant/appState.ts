@@ -23,7 +23,7 @@ interface SessionToolState {
   id: string;
   name: string;
   args: unknown;
-  result: unknown;
+  result: string;
   done: boolean;
 }
 
@@ -47,8 +47,13 @@ export interface AssistantShell {
 
 interface SessionsActive {
   sessionId: string | null;
-  messages: ParsedMessage[];
-  stream: SessionStreamState;
+}
+
+/** 单个会话的投影：消息与流式状态各自增量推送。 */
+interface SessionProjection {
+  sessionId?: string;
+  messages?: ParsedMessage[];
+  stream?: SessionStreamState;
 }
 
 const idleStream = (): SessionStreamState => ({
@@ -143,6 +148,16 @@ function useWorkspace(): WorkspaceMeta | null {
     {},
   );
   return registry.current ?? null;
+}
+
+/** 单会话投影：地址按会话文件（URL 编码）寻址，token 级只收 stream 增量。 */
+function useSessionProjection(sessionId: string | null): SessionProjection {
+  const workspaceId = useWindowWorkspaceId();
+  return useResource<SessionProjection>(
+    'agent',
+    workspaceId && sessionId ? `${workspaceId}/session/${sessionId}` : null,
+    {},
+  );
 }
 
 export function useAppAgent(): AgentSnapshot | null {
@@ -268,16 +283,14 @@ export function useAppMessages(activePath: string | null): {
 } | null {
   const available = useAppAvailable();
   const sessions = useSessions();
-  const active = sessions.active ?? {
-    sessionId: null,
-    messages: [],
-    stream: idleStream(),
-  };
-  const [pending, setPending] = useState<PendingUser | undefined>(undefined);
   const sessionId = activePath ? encodeURIComponent(activePath) : null;
-  const matches = active.sessionId === sessionId;
-  const history = matches ? active.messages : [];
-  const stream = matches ? active.stream : null;
+  const sessionKey = sessions.active?.sessionId ?? null;
+  const projection = useSessionProjection(sessionKey);
+  const [pending, setPending] = useState<PendingUser | undefined>(undefined);
+  // 集合投影与单会话投影都到位才算切到该会话：切页时不会闪现上一条会话。
+  const matches = sessionKey !== null && projection.sessionId === sessionKey;
+  const history = matches ? (projection.messages ?? []) : [];
+  const stream = matches ? (projection.stream ?? idleStream()) : null;
 
   const matchesSession = (value: PendingUser): boolean =>
     value.sessionId === null || value.sessionId === sessionId;
