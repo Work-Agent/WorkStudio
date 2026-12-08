@@ -80,6 +80,12 @@ export interface ModelsConfigView {
 /** 供应商可用的认证路线：OAuth 登录 / API Key 配置 / 仅环境变量。 */
 export type ProviderAuthType = 'oauth' | 'api_key' | 'environment';
 
+export type ProviderConnectionState =
+  | 'authorizing'
+  | 'loading-models'
+  | 'model-error'
+  | 'expired';
+
 /** 授权页交回的凭证：类型由 SDK 定义（插件与宿主共用同一契约）。 */
 export type { ProviderCredentialInput } from '@work-studio/sdk';
 
@@ -93,6 +99,7 @@ export interface ProviderInfoView {
   preset?: boolean;
   baseUrl?: string;
   configured: boolean;
+  connectionState?: ProviderConnectionState;
   /** 配置来源：stored / runtime / environment / models_json_key… */
   authSource?: string;
   authLabel?: string;

@@ -14,28 +14,25 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { command, useResource } from '../../../../shared/api/bridge.ts';
+import { command } from '../../../../shared/api/bridge.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
+import {
+  runSimbalinkAction,
+  SIMBALINK_PROVIDER,
+  useSimbalinkAccount,
+} from '../../../../shared/domains/simbalink.ts';
 import { useScene } from '../../domains/scene.ts';
 import { useTheme } from '../../domains/theme.ts';
 import { ResourceToolbar } from './ResourceToolbar.tsx';
 import { WorkspaceSelect } from './WorkspaceSelect.tsx';
 
-interface ProviderView {
-  id: string;
-  configured: boolean;
-  authLabel?: string;
-}
-
-/** 快捷登录的供应商；登录后 TitleBar 换成用户头像。 */
-const ACCOUNT_PROVIDER = 'simbalink';
-
 export function TitleBar() {
   const { scene, patch } = useScene();
-  const providers = useResource<ProviderView[]>('agent', 'providers', []);
-  const account = providers.find((item) => item.id === ACCOUNT_PROVIDER);
-  const signedIn = account?.configured === true;
-  const accountName = account?.authLabel ?? account?.id ?? '';
+  const { account, ready } = useSimbalinkAccount();
+  const authorizing = account?.connectionState === 'authorizing';
+  const expired = account?.connectionState === 'expired';
+  const signedIn = account?.configured === true && !expired && !authorizing;
+  const accountName = account?.authLabel || account?.name || 'Simbalink';
   const sidebarCollapsed = scene.sidebarCollapsed ?? false;
   const aiOpen = scene.aiOpen ?? true;
   const { theme, toggle } = useTheme();
@@ -54,6 +51,40 @@ export function TitleBar() {
       notifyError(
         error instanceof Error ? error.message : String(error),
         'settings',
+      );
+    }
+  };
+
+  const openAccount = async (): Promise<void> => {
+    if (!account?.configured || authorizing) {
+      await runSimbalinkAction('openLogin');
+      return;
+    }
+    try {
+      const item = await command<string | null>(
+        'shell',
+        'native',
+        'popupMenu',
+        {
+          items: [
+            {
+              id: 'account',
+              label: `${accountName} · ${expired ? '登录已失效' : '已登录'}`,
+              disabled: true,
+            },
+            ...(expired ? [{ id: 'login', label: '重新登录' }] : []),
+            { id: 'logout', label: '退出登录' },
+          ],
+        },
+      );
+      if (item === 'login') await runSimbalinkAction('openLogin');
+      if (item === 'logout') {
+        await command('agent', `provider/${SIMBALINK_PROVIDER}`, 'logout', {});
+      }
+    } catch (error) {
+      notifyError(
+        error instanceof Error ? error.message : String(error),
+        'account',
       );
     }
   };
@@ -117,33 +148,20 @@ export function TitleBar() {
           type="button"
           data-testid="titlebar-user"
           data-signed-in={signedIn ? 'true' : 'false'}
-          title={
-            signedIn
-              ? `已登录 ${accountName || ACCOUNT_PROVIDER}`
-              : '登录 Simbalink'
+          disabled={!ready}
+          aria-haspopup={
+            account?.configured && !authorizing ? 'menu' : undefined
           }
-          onClick={() => {
-            // 已登录：进模型连接页看状态 / 退出；未登录：直接打开供应商登录页。
-            if (signedIn) {
-              void command('settings', 'pages', 'open', {
-                pageId: 'models',
-              }).catch((error: unknown) =>
-                notifyError(
-                  error instanceof Error ? error.message : String(error),
-                  'account',
-                ),
-              );
-              return;
-            }
-            void command('agent', 'providers', 'openLogin', {
-              providerId: ACCOUNT_PROVIDER,
-            }).catch((error: unknown) =>
-              notifyError(
-                error instanceof Error ? error.message : String(error),
-                'account',
-              ),
-            );
-          }}
+          title={
+            authorizing
+              ? '返回扫码登录'
+              : expired
+                ? 'Simbalink 登录已失效'
+                : signedIn
+                  ? `已登录 ${accountName}`
+                  : '登录 Simbalink'
+          }
+          onClick={() => void openAccount()}
           className={
             signedIn
               ? 'ml-1 h-7 w-7 rounded-full flex items-center justify-center bg-[#4F6BED] text-white text-[12px] font-semibold'

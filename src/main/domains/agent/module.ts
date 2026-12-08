@@ -28,6 +28,7 @@ import type { DialogView } from '../shell/domains.ts';
 import type { PluginManager } from '../../plugin/manager.ts';
 import type { CommandGrantStore } from '../../registry/grant-store.ts';
 import { AgentApp } from './runtime/agent-app.ts';
+import type { OpenAuthorizationPage } from './runtime/page-login.ts';
 import { AskHost, validateAskRequest } from './runtime/ask-host.ts';
 import {
   PermissionHost,
@@ -126,7 +127,7 @@ export class AgentModule implements DomainModule {
     private readonly vault: SecretVault,
     private readonly plugins?: PluginManager,
     /** 打开授权页（宿主接到内置标签页，OAuth 授权链路共用）。 */
-    private readonly openUrl?: (url: string) => void | Promise<void>,
+    private readonly openUrl?: OpenAuthorizationPage,
     /** 命令授权存储：设置页的授权列表与撤销入口。 */
     private readonly commandGrants?: CommandGrantStore,
   ) {
@@ -368,15 +369,7 @@ export class AgentModule implements DomainModule {
       skillOwner: (source) => this.plugins?.skillOwner(source) ?? null,
       ...(this.openUrl ? { openUrl: this.openUrl } : {}),
     });
-    this.app.onNotify = (message) => {
-      const workspaceId = this.currentWorkspaceId;
-      if (!workspaceId) return;
-      void this.dispatchShell(workspaceId, 'notices', 'notify', {
-        message,
-        level: 'info',
-        source: 'provider',
-      });
-    };
+    this.app.onProviderStateChanged = () => this.refreshAppModels();
     this.app.onChanged = () => {
       this.refreshAppModels();
       for (const [, agents] of this.agents.entries()) {
@@ -385,6 +378,7 @@ export class AgentModule implements DomainModule {
         }
       }
     };
+    this.app.restoreModelConnections();
     if (current?.id && current.path) {
       this.currentWorkspaceId = current.id;
       this.packages = new PiPackageService({

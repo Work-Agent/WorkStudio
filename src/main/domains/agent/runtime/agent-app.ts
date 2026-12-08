@@ -21,6 +21,7 @@ import type {
   ModelCatalogItem,
   ModelOption,
   ProviderConfigView,
+  ProviderConnectionState,
   ProviderCredentialInput,
   ProviderInfoView,
   SessionMeta,
@@ -36,7 +37,7 @@ import {
   migrateAgentDomain,
   migrateLegacyAuthFile,
 } from './credentials.ts';
-import { loginViaLoopback } from './page-login.ts';
+import { loginViaLoopback, type OpenAuthorizationPage } from './page-login.ts';
 import { isLoginOnly } from './model-catalog.ts';
 import { createLog } from '../../../log.ts';
 
@@ -99,8 +100,15 @@ export interface AgentAppOptions {
   additionalSkillPaths?: () => string[];
   skillOwner?: (source: string) => { id: string; label: string } | null;
   /** 打开 OAuth 授权页；由宿主接到内置标签页。 */
-  openUrl?: (url: string) => void | Promise<void>;
+  openUrl?: OpenAuthorizationPage;
 }
+
+type PageLoginAttempt = {
+  controller: AbortController;
+  tab?: Awaited<ReturnType<OpenAuthorizationPage>>;
+  waiting: boolean;
+  task: Promise<void>;
+};
 
 export class AgentApp {
   readonly agentDir: string;
@@ -112,8 +120,18 @@ export class AgentApp {
   readonly credentials: AgentCredentials;
   /** 模型 / 凭证变化后通知宿主（用于重建各工作区会话）。 */
   onChanged: (() => void) | null = null;
-  /** 登录等流程的提示出口；不传则静默。 */
-  onNotify: ((message: string) => void) | null = null;
+  /** 连接状态更新不需要重建会话。 */
+  onProviderStateChanged: (() => void) | null = null;
+  private readonly pageLogins = new Map<string, PageLoginAttempt>();
+  private readonly connectionStates = new Map<
+    string,
+    ProviderConnectionState
+  >();
+  private readonly credentialGenerations = new Map<string, number>();
+  private readonly modelRefreshes = new Map<
+    string,
+    { controller: AbortController; task: Promise<{ added: number }> }
+  >();
 
   private constructor(
     private readonly modelRuntimeValue: ModelRuntime,
@@ -188,8 +206,67 @@ export class AgentApp {
     return this.options.skillOwner?.(source) ?? null;
   }
 
-  openUrl(url: string): void | Promise<void> {
-    return this.options.openUrl?.(url);
+  async openUrl(url: string, title = '模型供应商授权'): Promise<void> {
+    await this.options.openUrl?.(url, { title, closeOnCallback: true });
+  }
+
+  providerCredentialGeneration(providerId: string): number {
+    return this.credentialGenerations.get(providerId) ?? 0;
+  }
+
+  reportModelAuthFailure(
+    providerId: string,
+    generation: number,
+    error: unknown,
+  ): void {
+    if (generation !== this.providerCredentialGeneration(providerId)) return;
+    if (!isLoginOnly(this.modelStore.readView().providers[providerId])) return;
+    const status = (error as { status?: unknown } | null)?.status;
+    // pi 的流错误可能只保留 SDK 的错误文案，例如「401 Incorrect API key」。
+    if (
+      status !== 401 &&
+      !/^(?:error:\s*)?401\b|\b(?:HTTP(?: status)?|status(?: code)?)[ :]+401\b/i.test(
+        messageOf(error),
+      )
+    )
+      return;
+    this.modelRefreshes.get(providerId)?.controller.abort();
+    this.setConnectionState(providerId, 'expired');
+  }
+
+  private setConnectionState(
+    providerId: string,
+    state?: ProviderConnectionState,
+  ): void {
+    if (this.connectionStates.get(providerId) === state) return;
+    if (state) this.connectionStates.set(providerId, state);
+    else this.connectionStates.delete(providerId);
+    this.onProviderStateChanged?.();
+  }
+
+  private invalidateOldRequests(providerId: string): void {
+    this.credentialGenerations.set(
+      providerId,
+      this.providerCredentialGeneration(providerId) + 1,
+    );
+    const refresh = this.modelRefreshes.get(providerId);
+    this.modelRefreshes.delete(providerId);
+    refresh?.controller.abort();
+  }
+
+  restoreModelConnections(): void {
+    for (const provider of this.getProviderCatalog(
+      Object.keys(this.modelStore.readView().providers),
+    )) {
+      if (
+        provider.configured &&
+        provider.loginUrl &&
+        provider.availableModelCount === 0 &&
+        this.discoversModels(provider.id)
+      ) {
+        this.discoverProviderModels(provider.id);
+      }
+    }
   }
 
   settingsStorageFor(workspaceId: string): AppSpaceSettingsStorage {
@@ -280,7 +357,58 @@ export class AgentApp {
    * 用已存凭证拉取供应商的模型列表，直接按返回的 id 更新 models.json。
    * 发现结果带 `origin: 'provider'`：它是供应商给的目录，不是用户自定义模型。
    */
-  async refreshProviderModels(providerId: string): Promise<{ added: number }> {
+  refreshProviderModels(providerId: string): Promise<{ added: number }> {
+    const pending = this.modelRefreshes.get(providerId);
+    if (pending) return pending.task;
+    if (this.connectionStates.get(providerId) === 'expired') {
+      return Promise.reject(new Error('登录已失效，请重新登录'));
+    }
+    const reportsState = isLoginOnly(
+      this.modelStore.readView().providers[providerId],
+    );
+    const controller = new AbortController();
+    const generation = this.providerCredentialGeneration(providerId);
+    const task = this.loadProviderModels(providerId, controller.signal)
+      .then((result) => {
+        if (reportsState && !controller.signal.aborted) {
+          this.setConnectionState(
+            providerId,
+            this.models().some((model) => model.provider === providerId)
+              ? undefined
+              : 'model-error',
+          );
+        }
+        return result;
+      })
+      .catch((error: unknown) => {
+        if (reportsState && !controller.signal.aborted) {
+          this.reportModelAuthFailure(providerId, generation, error);
+          if (this.connectionStates.get(providerId) !== 'expired') {
+            this.setConnectionState(providerId, 'model-error');
+          }
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (this.modelRefreshes.get(providerId)?.controller === controller) {
+          this.modelRefreshes.delete(providerId);
+        }
+      });
+    this.modelRefreshes.set(providerId, { controller, task });
+    if (reportsState) this.setConnectionState(providerId, 'loading-models');
+    return task;
+  }
+
+  private discoverProviderModels(providerId: string): void {
+    void this.refreshProviderModels(providerId).catch((error: unknown) => {
+      log.warn(`模型发现失败：${providerId} ${messageOf(error)}`);
+    });
+  }
+
+  private async loadProviderModels(
+    providerId: string,
+    signal: AbortSignal,
+  ): Promise<{ added: number }> {
     const credential = await this.credentials.read(providerId);
     const key =
       credential?.type === 'api_key' ? credential.key : credential?.access;
@@ -291,9 +419,13 @@ export class AgentApp {
     endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/`;
     const response = await fetch(new URL('models', endpoint), {
       headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     });
-    if (!response.ok) throw new Error(`模型列表请求失败：${response.status}`);
+    if (!response.ok) {
+      throw Object.assign(new Error(`模型列表请求失败：${response.status}`), {
+        status: response.status,
+      });
+    }
     const body = (await response.json()) as {
       data?: Array<{
         id?: string;
@@ -304,6 +436,7 @@ export class AgentApp {
     const discovered = new Set<string>();
     const imageInput = this.imageInputEnabled(providerId);
     for (const item of body.data ?? []) {
+      signal.throwIfAborted();
       const id = typeof item.id === 'string' ? item.id.trim() : '';
       if (!id) continue;
       discovered.add(id);
@@ -332,10 +465,12 @@ export class AgentApp {
     // 供应商已经下线的模型跟着删（只清发现结果，自定义模型保留）。
     const existing = this.modelStore.readView().providers[providerId]?.models;
     for (const model of existing ?? []) {
+      signal.throwIfAborted();
       if (model.origin !== 'provider') continue;
       if (discovered.has(model.id)) continue;
       await this.modelStore.deleteModel(providerId, model.id);
     }
+    signal.throwIfAborted();
     await this.refreshModels();
     return { added: discovered.size };
   }
@@ -344,7 +479,48 @@ export class AgentApp {
    * 快捷登录：打开供应商登录页，等它 302 回本机回调后直接写密钥库。
    * 全程主进程完成，页面只负责完成登录并跳回。
    */
-  async loginViaPage(providerId: string): Promise<void> {
+  async loginViaPage(providerId: string, windowId?: string): Promise<void> {
+    const active = this.pageLogins.get(providerId);
+    if (active) {
+      await active.tab?.activate();
+      return active.task;
+    }
+    const provider = this.getProviderCatalog(
+      Object.keys(this.modelStore.readView().providers),
+    ).find((item) => item.id === providerId);
+    if (
+      provider?.loginUrl &&
+      provider.configured &&
+      provider.connectionState !== 'expired'
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    const attempt: PageLoginAttempt = {
+      controller,
+      waiting: true,
+      task: Promise.resolve()
+        .then(() => this.completePageLogin(providerId, windowId, attempt))
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) throw error;
+        })
+        .finally(() => {
+          this.pageLogins.delete(providerId);
+          controller.abort();
+          attempt.tab?.close();
+          this.onProviderStateChanged?.();
+        }),
+    };
+    this.pageLogins.set(providerId, attempt);
+    this.onProviderStateChanged?.();
+    return attempt.task;
+  }
+
+  private async completePageLogin(
+    providerId: string,
+    windowId: string | undefined,
+    attempt: PageLoginAttempt,
+  ): Promise<void> {
     // 账号入口是宿主界面上固定的一项，配置被删掉也要能登回来：缺了先补预置配置。
     await this.ensureDefaultProvider(providerId);
     const config = this.modelStore.readView();
@@ -354,12 +530,30 @@ export class AgentApp {
     if (!provider) throw new Error(`未知供应商：${providerId}`);
     if (!provider.loginUrl)
       throw new Error(`该供应商没有登录页：${providerId}`);
+    const open = this.options.openUrl;
+    if (!open) throw new Error('授权页宿主未接入');
+    const { signal } = attempt.controller;
     const credential = await loginViaLoopback({
-      providerId,
       loginUrl: provider.loginUrl,
-      openUrl: (url) => this.openUrl(url),
-      notify: (message) => this.onNotify?.(message),
+      signal,
+      openUrl: async (url) => {
+        const tab = await open(url, {
+          title: `登录 ${provider.name}`,
+          ...(windowId ? { windowId } : {}),
+        });
+        attempt.tab = tab;
+        if (signal.aborted) tab.close();
+        if (tab.closed.aborted) attempt.controller.abort();
+        else
+          tab.closed.addEventListener(
+            'abort',
+            () => attempt.controller.abort(),
+            { once: true },
+          );
+      },
     });
+    signal.throwIfAborted();
+    attempt.waiting = false;
     await this.applyCredential(providerId, credential);
   }
 
@@ -369,7 +563,12 @@ export class AgentApp {
       customProviderIds,
       this.modelStore.readView().providers,
       Object.keys(DEFAULT_PROVIDERS),
-    );
+    ).map((provider) => {
+      const state = this.pageLogins.get(provider.id)?.waiting
+        ? 'authorizing'
+        : this.connectionStates.get(provider.id);
+      return state ? { ...provider, connectionState: state } : provider;
+    });
   }
 
   getModelCatalog(): ModelCatalogItem[] {
@@ -463,18 +662,23 @@ export class AgentApp {
           }
         : { type: 'api_key', key: access };
     await this.credentials.modify(providerId, async () => credential);
+    this.invalidateOldRequests(providerId);
+    this.connectionStates.delete(providerId);
     await this.modelRuntime
       .refresh({ providers: [providerId], allowNetwork: true })
       .catch(() => null);
-    this.onChanged?.();
     if (this.discoversModels(providerId)) {
-      void this.refreshProviderModels(providerId).catch((error: unknown) => {
-        log.warn(`模型发现失败：${providerId} ${messageOf(error)}`);
-      });
+      this.discoverProviderModels(providerId);
     }
+    this.onChanged?.();
   }
 
   async logoutProvider(providerId: string): Promise<void> {
+    const attempt = this.pageLogins.get(providerId);
+    attempt?.controller.abort();
+    await attempt?.task.catch(() => undefined);
+    this.invalidateOldRequests(providerId);
+    this.connectionStates.delete(providerId);
     await this.modelRuntime.logout(providerId);
     await this.modelRuntime.refresh({ providers: [providerId] });
     this.onChanged?.();
@@ -499,7 +703,7 @@ export class AgentApp {
         askDialog: ui.askDialog,
         dialogHost: ui.dialogHost as never,
         notify: (message, level) => ui.notify(message, level),
-        openUrl: this.options.openUrl,
+        openUrl: (url) => this.openUrl(url),
         emitStatus: ui.emitStatus,
       },
       { providerId: input.providerId },

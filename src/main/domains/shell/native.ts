@@ -502,6 +502,21 @@ export class ShellHost {
     return this.mountView(windowEntry, input, true);
   }
 
+  /** pi 内置 OAuth 自己处理凭证，只有显式标记的授权标签按回跳地址收尾。 */
+  closeOnOAuthCallback(windowId: string, id: string): void {
+    const entry = this.viewOf(windowId, id);
+    if (!entry) return;
+    entry.view.webContents.on(
+      'did-navigate',
+      (_event: unknown, url: string) => {
+        if (!isLoopbackCallback(url)) return;
+        setTimeout(() => {
+          if (this.viewOf(windowId, id) === entry) this.closeView(windowId, id);
+        }, 800);
+      },
+    );
+  }
+
   private mountView(
     windowEntry: WindowEntry,
     input: ViewOpenInput,
@@ -588,13 +603,6 @@ export class ShellHost {
       ...(pluginUrl?.ref ? { ref: pluginUrl.ref } : {}),
     });
     if (input.type === 'web') {
-      // OAuth loopback 回调命中后收尾：给服务一点时间响应，再关标签页。
-      // 只认回调路径 / 带 code 的地址——不能把本地开发的普通页面一起关掉。
-      view.webContents.on('did-navigate', (_event: unknown, url: string) => {
-        if (!isLoopbackCallback(url)) return;
-        // 回跳页只是「登录完成」的凭证落地页：让用户看清结果再收标签。
-        setTimeout(() => this.closeView(windowId, id), 800);
-      });
       view.webContents.on('did-stop-loading', () => {
         const load = entry.load;
         // 加载结束不等于页面停下：先记下时间，等过了观望期再算「到了」。

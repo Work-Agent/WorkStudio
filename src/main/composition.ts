@@ -5,6 +5,7 @@
  * 由注册表负责 attach / start / stop / revoke。
  */
 
+import { randomUUID } from 'node:crypto';
 import type { AppearanceStore } from './platform/appearance.ts';
 import type { StorageLayout } from './platform/paths.ts';
 import type { SecretVault } from './platform/vault.ts';
@@ -15,8 +16,8 @@ import { BrowserCapability } from './domains/browser/capability.ts';
 import { WebCapability, configureWebSearch } from './domains/web/capability.ts';
 import { readUserPreferences } from './platform/preferences.ts';
 import { BrowserModule } from './domains/browser/module.ts';
-import { tabsResourceName } from './domains/browser/domains.ts';
 import { AgentModule } from './domains/agent/module.ts';
+import type { OpenAuthorizationPage } from './domains/agent/runtime/page-login.ts';
 import { ToolSurface } from './domains/agent/tools.ts';
 import { PluginModule } from './domains/plugin/module.ts';
 import type { SettingsPage } from './domains/settings/domains.ts';
@@ -236,24 +237,55 @@ export function registerSystemModules(
 function createPageOpener(
   registry: DomainRegistry,
   shellHost: ShellHost | undefined,
-): ((url: string) => Promise<void>) | undefined {
+): OpenAuthorizationPage | undefined {
   if (!shellHost) return undefined;
-  const log = createLog('agent');
-  return async (url: string): Promise<void> => {
-    const windowId = shellHost.activeWindow();
+  const context = {
+    origin: { type: 'service', id: 'agent' } as const,
+    changed: registry.changed.bind(registry),
+    log: createLog('agent'),
+  };
+  return async (url, options) => {
+    const windowId = options.windowId ?? shellHost.activeWindow();
     if (!windowId) throw new Error('没有活动窗口，无法打开授权页');
-    const result = await registry.dispatchCommand(
-      { domain: 'browser', resource: tabsResourceName(windowId) },
-      'open',
-      { url },
-      {
-        origin: { type: 'service', id: 'agent' },
-        changed: (ref, type) => registry.changed(ref, type),
-        log,
-      },
-    );
+    const id = `authorization-${randomUUID()}`;
+    const address = { domain: 'shell', resource: `${windowId}/views` };
+    const closed = new AbortController();
+    const off = shellHost.onViewClosed((closedWindow, closedView) => {
+      if (closedWindow !== windowId || closedView !== id) return;
+      off();
+      closed.abort();
+    });
+    const result = await registry
+      .dispatchCommand(
+        address,
+        'open',
+        { id, type: 'web', title: options.title, url },
+        context,
+      )
+      .catch((error: unknown) => {
+        off();
+        throw error;
+      });
     if (!result.ok) {
+      off();
       throw new Error(`打开授权页失败：${result.error.message}`);
     }
+    if (options.closeOnCallback) shellHost.closeOnOAuthCallback(windowId, id);
+    return {
+      closed: closed.signal,
+      close: () => shellHost.closeView(windowId, id),
+      activate: async () => {
+        if (closed.signal.aborted) return;
+        shellHost.focusWindow(windowId);
+        const active = await registry.dispatchCommand(
+          address,
+          'activate',
+          { id },
+          context,
+        );
+        if (!active.ok && !closed.signal.aborted)
+          throw new Error(active.error.message);
+      },
+    };
   };
 }

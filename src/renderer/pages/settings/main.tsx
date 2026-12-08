@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { DomainUpdate } from '@work-studio/sdk';
+import type { ProviderInfoView } from '../../../shared/types.ts';
 import '../../shared/styles/index.css';
 
 interface SettingsPage {
@@ -83,21 +84,7 @@ interface ModelView {
   available?: boolean;
 }
 
-type ProviderAuthType = 'oauth' | 'api_key' | 'environment';
-
-interface ProviderView {
-  id: string;
-  name: string;
-  configured: boolean;
-  builtin: boolean;
-  /** 宿主预置的账号入口：不可删除。 */
-  preset?: boolean;
-  authTypes: ProviderAuthType[];
-  loginUrl?: string;
-  authType?: ProviderAuthType;
-  authLabel?: string;
-  modelCount: number;
-}
+type ProviderView = ProviderInfoView;
 
 interface ModelsView {
   providers: ProviderView[];
@@ -737,7 +724,13 @@ function ModelsCard() {
   /** 状态文案按路线区分：OAuth 是登录，API Key 只是配置。 */
   const statusOf = (provider: ProviderView): string => {
     const detail = provider.authLabel ? ` · ${provider.authLabel}` : '';
+    if (provider.connectionState === 'authorizing') return '等待扫码';
+    if (provider.connectionState === 'expired') return '登录已失效';
     if (!provider.configured) return '未配置';
+    if (provider.connectionState === 'loading-models')
+      return '已登录 · 正在加载模型';
+    if (provider.connectionState === 'model-error')
+      return '已登录 · 模型加载失败';
     if (provider.authType === 'oauth') return `已登录${detail}`;
     if (provider.authType === 'api_key') return `已配置 API Key${detail}`;
     if (provider.authType === 'environment') return `环境变量${detail}`;
@@ -819,6 +812,7 @@ function ModelsCard() {
             const supportsOAuth = provider.authTypes.includes('oauth');
             const supportsApiKey = provider.authTypes.includes('api_key');
             const oauthActive = provider.authType === 'oauth';
+            const expired = provider.connectionState === 'expired';
             const apiKeyActive = provider.authType === 'api_key';
             const providerModels = models.catalog.filter(
               (model) => model.provider === provider.id,
@@ -917,12 +911,12 @@ function ModelsCard() {
                           清除 API Key
                         </Button>
                       )}
-                      {supportsOAuth && !oauthActive && (
+                      {supportsOAuth && (!oauthActive || expired) && (
                         <Button
                           disabled={busy !== null}
                           onClick={() => login(provider)}
                         >
-                          登录
+                          {expired ? '重新登录' : '登录'}
                         </Button>
                       )}
                       {supportsOAuth && oauthActive && (
