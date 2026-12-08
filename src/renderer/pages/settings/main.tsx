@@ -1478,6 +1478,7 @@ function PreferencesCard() {
   const [locale, setLocale] = useState('');
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
+  const [systemProxy, setSystemProxy] = useState<string | null>();
   const [search, setSearch] = useState<WebSearchView>(DEFAULT_WEB_SEARCH);
   const [domains, setDomains] = useState('');
   useEffect(() => {
@@ -1490,6 +1491,25 @@ function PreferencesCard() {
     setSearch(web);
     setDomains(web.allowedDomains.join(' '));
   }, [preferences]);
+  useEffect(() => {
+    // 跟随系统时要让用户看到实际生效的系统代理，而不是只有一个选项。
+    if (proxyType !== 'system') {
+      setSystemProxy(undefined);
+      return;
+    }
+    let alive = true;
+    setSystemProxy(undefined);
+    void run<{ proxy: string | null }>('settings', 'preferences', 'systemProxy')
+      .then((result) => {
+        if (alive) setSystemProxy(result.proxy);
+      })
+      .catch(() => {
+        if (alive) setSystemProxy(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [proxyType]);
   const patchSearch = (patch: Partial<WebSearchView>): void =>
     setSearch((prev) => ({ ...prev, ...patch }));
   const saveSearch = (): void => {
@@ -1502,13 +1522,21 @@ function PreferencesCard() {
     });
   };
   const manual = proxyType === 'manual';
-  const save = (): void => {
-    if (manual && !proxyUrl.trim()) return;
+  const saveLocale = (): void => {
+    void run('settings', 'preferences', 'set', { locale: locale.trim() });
+  };
+  const saveProxy = (type: ProxySetting['type'], url = proxyUrl): void => {
+    const trimmed = url.trim();
+    if (type === 'manual' && !trimmed) return;
     void run('settings', 'preferences', 'set', {
-      ...(locale.trim() ? { locale: locale.trim() } : {}),
-      proxyMode: proxyType,
-      ...(manual ? { proxyUrl: proxyUrl.trim() } : {}),
+      proxyMode: type,
+      ...(type === 'manual' ? { proxyUrl: trimmed } : {}),
     });
+  };
+  const chooseProxy = (type: ProxySetting['type']): void => {
+    setProxyType(type);
+    // 跟随系统 / 直接连接点选即生效；手动配置等填了地址再保存。
+    if (type !== 'manual' || proxyUrl.trim()) saveProxy(type);
   };
   return (
     <Panel>
@@ -1518,6 +1546,10 @@ function PreferencesCard() {
           <input
             value={locale}
             onChange={(event) => setLocale(event.target.value)}
+            onBlur={saveLocale}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') saveLocale();
+            }}
             placeholder="跟随系统"
             className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
           />
@@ -1526,17 +1558,17 @@ function PreferencesCard() {
           代理
           <Button
             active={proxyType === 'direct'}
-            onClick={() => setProxyType('direct')}
+            onClick={() => chooseProxy('direct')}
           >
             直接连接
           </Button>
           <Button
             active={proxyType === 'system'}
-            onClick={() => setProxyType('system')}
+            onClick={() => chooseProxy('system')}
           >
             跟随系统
           </Button>
-          <Button active={manual} onClick={() => setProxyType('manual')}>
+          <Button active={manual} onClick={() => chooseProxy('manual')}>
             手动配置
           </Button>
         </div>
@@ -1546,19 +1578,27 @@ function PreferencesCard() {
             <input
               value={proxyUrl}
               onChange={(event) => setProxyUrl(event.target.value)}
+              onBlur={() => saveProxy('manual')}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') saveProxy('manual');
+              }}
               placeholder="http://127.0.0.1:7890"
               className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
             />
           </div>
         )}
+        {proxyType === 'system' && (
+          <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            {systemProxy === undefined
+              ? '正在读取系统代理…'
+              : systemProxy
+                ? `当前系统代理：${systemProxy}`
+                : '系统未配置代理，按直连处理'}
+          </p>
+        )}
         <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-          默认直接连接，不经过任何代理；手动配置会同时作用于网页标签、插件与更新下载。
+          代理设置统一作用于网页标签、插件与更新下载；跟随系统时使用系统代理，没有则直连。改动自动保存。
         </p>
-        <div className="mt-3 flex justify-end">
-          <Button onClick={save} disabled={manual && !proxyUrl.trim()}>
-            保存 App 默认
-          </Button>
-        </div>
       </Section>
       <Section title="网络素材检索">
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">

@@ -142,7 +142,7 @@ export class BrowserModule implements DomainModule {
     }
   }
 
-  /** 内置浏览器跟随全局代理偏好（默认直接连接）。 */
+  /** 内置浏览器跟随全局代理偏好（默认跟随系统）。 */
   private applyProxy(setting: ProxySetting): void {
     if (!this.layout) return;
     const key = proxyKey(setting);

@@ -86,7 +86,7 @@ export interface PreferenceValues {
 export function createPreferencesState(): PreferencesState {
   return {
     locale: null,
-    proxy: { type: 'direct' },
+    proxy: { type: 'system' },
     updateSource: 'cos',
     updateMode: 'auto',
     webSearch: DEFAULT_WEB_SEARCH,
@@ -97,6 +97,7 @@ export function definePreferencesResource(
   registry: DomainRegistry,
   state: PreferencesState,
   persist?: (values: PreferenceValues) => void,
+  resolveSystemProxy?: () => Promise<string | null>,
 ): void {
   const resource = registry.define('settings').resource('preferences');
   const snapshot = (): PreferenceValues => ({
@@ -158,6 +159,12 @@ export function definePreferencesResource(
       });
       return values;
     },
+  });
+  resource.command('systemProxy', {
+    summary: '读取当前系统代理',
+    run: resolveSystemProxy
+      ? async () => ({ proxy: await resolveSystemProxy() })
+      : pending('settings/preferences/systemProxy'),
   });
 }
 

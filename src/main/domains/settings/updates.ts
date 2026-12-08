@@ -144,7 +144,7 @@ async function applySessionProxy(layout: StorageLayout): Promise<void> {
 /**
  * HTTP 管线统一走默认 session 的 fetch：Node 原生 fetch 不读任何代理，
  * 大陆网络直连 GitHub 会极慢甚至超时；session fetch 经 applySessionProxy
- * 注入用户偏好代理（默认直接连接），与静默链路行为一致。
+ * 注入用户偏好代理（默认跟随系统），与静默链路行为一致。
  */
 async function sessionFetch(
   layout: StorageLayout,

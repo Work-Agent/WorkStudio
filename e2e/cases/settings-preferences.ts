@@ -26,7 +26,7 @@ export default defineCase({
         value.proxy.url === 'http://127.0.0.1:7890'
       );
     }, '偏好没有写入');
-    // 代理策略可切回直接连接（默认值）。
+    // 代理策略可切回直接连接。
     await ctx.evaluate(async () => {
       await window.workStudio.command('settings', 'preferences', 'set', {
         proxyMode: 'direct',

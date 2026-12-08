@@ -5,7 +5,7 @@
  * 订阅的建立与释放，不依赖 App 调用。
  */
 
-import { app, dialog, shell } from 'electron';
+import { app, dialog, session, shell } from 'electron';
 import { workUrl } from '../../../shared/pages.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import { CallFailure } from '../../contract.ts';
@@ -17,6 +17,7 @@ import type { StorageLayout } from '../../platform/paths.ts';
 import {
   DEFAULT_WEB_SEARCH,
   clearLegacyGithubToken,
+  parseResolvedProxy,
   readUserPreferences,
   writeUserPreferences,
 } from '../../platform/preferences.ts';
@@ -81,8 +82,17 @@ export class SettingsModule implements DomainModule {
     definePagesResource(registry, this.settings, (pageId, origin) =>
       this.openPage(registry, pageId, origin),
     );
-    definePreferencesResource(registry, this.preferences, (values) =>
-      writeUserPreferences(this.options.layout, values),
+    definePreferencesResource(
+      registry,
+      this.preferences,
+      (values) => writeUserPreferences(this.options.layout, values),
+      async () => {
+        // 用独立会话读取系统代理，避免默认会话里残留的旧代理配置干扰结果。
+        const probe = session.fromPartition('system-proxy-probe');
+        return parseResolvedProxy(
+          await probe.resolveProxy('https://github.com'),
+        );
+      },
     );
     defineStorageResource(
       registry,

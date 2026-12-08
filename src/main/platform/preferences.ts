@@ -168,6 +168,20 @@ export function proxyKey(setting: ProxySetting): string {
   return config.proxyRules ?? config.mode ?? 'direct';
 }
 
+/**
+ * Electron resolveProxy 结果 → 可展示的代理地址。
+ * 形如 `PROXY 127.0.0.1:7890; DIRECT`；直连（DIRECT）返回 null。
+ */
+export function parseResolvedProxy(result: string): string | null {
+  const first = result.split(';')[0]?.trim() ?? '';
+  const match = /^(PROXY|HTTPS|SOCKS5?|SOCKS4)\s+(\S+)$/i.exec(first);
+  if (!match) return null;
+  const type = match[1]!.toUpperCase();
+  const scheme =
+    type === 'HTTPS' ? 'https' : type.startsWith('SOCKS') ? 'socks5' : 'http';
+  return `${scheme}://${match[2]}`;
+}
+
 export function readUserPreferences(layout: StorageLayout): UserPreferences {
   const raw = readNamespace(layout.userSettingsFile, SETTINGS_NAMESPACE);
   return {
