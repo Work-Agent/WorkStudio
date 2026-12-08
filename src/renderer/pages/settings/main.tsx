@@ -4,10 +4,6 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { command } from '../../shared/api/bridge.ts';
-import {
-  openResourceNode,
-  useResourceForest,
-} from '../../shared/domains/resources.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import { createRoot } from 'react-dom/client';

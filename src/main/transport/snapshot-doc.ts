@@ -7,7 +7,6 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { SnapshotDoc } from './web-cache.ts';
 
 /** 快照身份：协议 + 主机 + 路径；query / hash 不参与。 */
 export function snapshotKey(url: string): string {
