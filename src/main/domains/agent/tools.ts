@@ -22,10 +22,17 @@ import type { CommandInput } from '../../registry/command.ts';
 import { parseCommandLine } from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type {
+  ImageSearchResult,
+  WebArticle,
+  WebCapability,
+} from '../web/capability.ts';
+import type {
   BrowserCaptureView,
   BrowserCapability,
+  BrowserImage,
   BrowserPageView,
   BrowserTab,
+  ExtractImagesOptions,
 } from '../browser/capability.ts';
 
 export interface ToolInfo {
@@ -62,6 +69,13 @@ const TOOLS: readonly ToolInfo[] = [
   { name: 'browser_type', summary: '输入网页文本', write: true },
   { name: 'browser_screenshot', summary: '截取网页画面', write: false },
   { name: 'browser_read', summary: '读当前网页（不落快照）', write: false },
+  {
+    name: 'browser_extract',
+    summary: '抽当前网页的图片候选（带出处）',
+    write: false,
+  },
+  { name: 'web_search', summary: '站内/全网检索文章', write: false },
+  { name: 'web_image_search', summary: '搜索图片并回候选', write: false },
 ];
 
 export class ToolSurface implements ResourceAccess {
@@ -74,6 +88,7 @@ export class ToolSurface implements ResourceAccess {
     private readonly transport: TransportRouter,
     private readonly registry: DomainRegistry,
     private readonly browser: BrowserCapability,
+    private readonly web: WebCapability,
     /** 打开入口：与侧栏点击同一条路（点位、插件页、外链都由宿主解释）。 */
     private readonly openLocation?: (
       ref: string,
@@ -286,6 +301,46 @@ export class ToolSurface implements ResourceAccess {
     id: string,
   ): Promise<Uint8Array> {
     return this.browser.screenshotIn(workspaceId, id);
+  }
+
+  /** 抽图：候选自带 alt 与出处，供素材选择使用。 */
+  async browserExtractImages(
+    workspaceId: string,
+    id: string,
+    options?: ExtractImagesOptions,
+  ): Promise<BrowserImage[]> {
+    return this.browser.extractImagesIn(workspaceId, id, options);
+  }
+
+  /** 站内/全网检索文章：素材发现的第一步。 */
+  async webSearchArticles(input: {
+    workspaceId: string;
+    query: string;
+    site?: string;
+    max?: number;
+  }): Promise<WebArticle[]> {
+    return this.web.searchArticles(input);
+  }
+
+  /** 图片搜索：候选 +（有视觉时）缩略图。 */
+  async webImageSearch(input: {
+    workspaceId: string;
+    query: string;
+    site?: string;
+    max?: number;
+    withThumbs?: boolean;
+    thumbWidth?: number;
+  }): Promise<ImageSearchResult> {
+    return this.web.searchImages(input);
+  }
+
+  /** 从给定文章页抽图。 */
+  async webExtractPageImages(input: {
+    workspaceId: string;
+    url: string;
+    limit?: number;
+  }) {
+    return this.web.extractFromPage(input);
   }
 
   /**

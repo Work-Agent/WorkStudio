@@ -46,6 +46,22 @@ export interface BrowserCaptureView {
   icon: string;
 }
 
+/** 页面上的一个图片候选：`pageUrl` 是出处，`alt` 常可当图注。 */
+export interface BrowserImage {
+  imageUrl: string;
+  alt: string;
+  width: number;
+  height: number;
+  pageUrl: string;
+  domain: string;
+}
+
+export interface ExtractImagesOptions {
+  limit?: number;
+  /** 小于这个边长的图通常是小图标/间距图，默认 120。 */
+  minSide?: number;
+}
+
 /** 采集会话的状态：paused 等人登录，stopped 是人工终止，done 是队列走完。 */
 export type CrawlStatus = 'running' | 'paused' | 'done' | 'stopped' | 'error';
 
@@ -399,6 +415,53 @@ export class BrowserCapability {
   async screenshotIn(windowId: string, id: string): Promise<Uint8Array> {
     this.requireHost('browser/screenshot');
     return this.host!.screenshotView(windowId, id);
+  }
+
+  /**
+   * 抽当前页的图片候选：图、alt、尺寸、出处。
+   *
+   * 取 `currentSrc`（懒加载会把它填成真图地址）并回退到 `data-src`；
+   * 小于 `minSide` 的图按图标处理，不留进候选。
+   */
+  async extractImagesIn(
+    windowId: string,
+    id: string,
+    options: ExtractImagesOptions = {},
+  ): Promise<BrowserImage[]> {
+    this.requireHost('browser/extract');
+    const limit = Math.max(1, Math.min(options.limit ?? 40, 100));
+    const minSide = Math.max(1, Math.min(options.minSide ?? 120, 2000));
+    const script = `(() => {
+      const out = [];
+      for (const img of document.querySelectorAll('img')) {
+        const src = img.currentSrc || img.src || img.dataset.src || '';
+        if (!/^https?:/i.test(src)) continue;
+        const rect = img.getBoundingClientRect();
+        const width = img.naturalWidth || Math.round(rect.width);
+        const height = img.naturalHeight || Math.round(rect.height);
+        if (width < ${minSide} || height < ${minSide}) continue;
+        out.push({
+          imageUrl: src,
+          alt: (img.alt || '').trim(),
+          width,
+          height,
+          pageUrl: location.href,
+          domain: location.hostname,
+        });
+        if (out.length >= ${limit}) break;
+      }
+      return out;
+    })()`;
+    return this.host!.evaluateView<BrowserImage[]>(windowId, id, script);
+  }
+
+  async extractImages(
+    id: string,
+    options: ExtractImagesOptions = {},
+  ): Promise<BrowserImage[]> {
+    const windowId = this.tabWindow(id);
+    if (!windowId) throw new Error(`网页标签不存在：${id}`);
+    return this.extractImagesIn(windowId, id, options);
   }
 
   async screenshot(id: string): Promise<Uint8Array> {

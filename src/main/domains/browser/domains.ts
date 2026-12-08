@@ -7,6 +7,7 @@
 
 import { snapshotTitle } from '../../../shared/snapshots.ts';
 import { CallFailure } from '../../contract.ts';
+import { WebCapability } from '../web/capability.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import type { ResourceAdapter } from '../../transport/resource.ts';
 import type { WebCache } from '../../transport/web-cache.ts';
@@ -252,9 +253,24 @@ export function defineWebResource(
   removeSite?: (domain: string) => Promise<void>,
 ): void {
   const resource = registry.define('web').resource('web');
+  const search = browser ? new WebCapability(browser) : null;
   /** 快照落到发起窗口的工作区：多窗口下不能用「最近激活」猜。 */
   const writerOf = (ctx: CommandContext): string | undefined =>
     ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined;
+  /** 检索要开标签页：必须有工作区上下文（助手工具与页面都有）。 */
+  const workspaceOf = (ctx: CommandContext): string => {
+    const id = (ctx.origin as { workspaceId?: string }).workspaceId;
+    if (!id)
+      throw new CallFailure(
+        'invalid',
+        '检索需要工作区上下文：请从工作区里发起',
+      );
+    return id;
+  };
+  const searchOrFail = (): WebCapability => {
+    if (!search) throw new CallFailure('failed', '浏览器宿主未接入');
+    return search;
+  };
   /** 站点采集的进行中状态：清单与面板都从快照里读。 */
   let crawl: CrawlProgress | null = null;
   resource.snapshot(() => ({
@@ -449,6 +465,66 @@ export function defineWebResource(
       resource.publish();
       return result;
     },
+  });
+
+  /** 站内/全网检索文章：给「从文章取图」这条路提供入口页。 */
+  resource.command('search', {
+    summary: '检索文章（可限定站点）',
+    args: {
+      query: { type: 'string', required: true },
+      site: { type: 'string' },
+      max: { type: 'number' },
+    },
+    run: async (input, ctx) =>
+      searchOrFail().searchArticles({
+        workspaceId: workspaceOf(ctx),
+        query: String(input['query']),
+        ...(input['site'] ? { site: String(input['site']) } : {}),
+        ...(input['max'] ? { max: Number(input['max']) } : {}),
+      }),
+  });
+  /**
+   * 图片检索：命令行只回候选清单（终端里看不到图）。
+   * 要让模型看图，用 web_image_search 工具；这里给脚本与非 agent 场景留入口。
+   */
+  resource.command('imageSearch', {
+    summary: '搜索图片候选（可限定站点；看图用 web_image_search 工具）',
+    args: {
+      query: { type: 'string', required: true },
+      site: { type: 'string' },
+      max: { type: 'number' },
+    },
+    run: async (input, ctx) => {
+      const result = await searchOrFail().searchImages({
+        workspaceId: workspaceOf(ctx),
+        query: String(input['query']),
+        ...(input['site'] ? { site: String(input['site']) } : {}),
+        ...(input['max'] ? { max: Number(input['max']) } : {}),
+        withThumbs: false,
+      });
+      return {
+        candidates: result.candidates,
+        budgetExhausted: result.budgetExhausted,
+        budgetRemaining: result.budgetRemaining,
+        note: result.budgetExhausted
+          ? '本会话检索预算已用完：改用无图版式或让用户提供素材'
+          : '候选只含地址与出处；看图请用 web_image_search 工具或 open 候选页',
+      };
+    },
+  });
+  /** 从一篇文章抽图：alt 当图注，文章地址当来源与防盗链 Referer。 */
+  resource.command('extractImages', {
+    summary: '从文章页抽图片候选（带出处）',
+    args: {
+      url: { type: 'string', required: true },
+      limit: { type: 'number' },
+    },
+    run: async (input, ctx) =>
+      searchOrFail().extractFromPage({
+        workspaceId: workspaceOf(ctx),
+        url: String(input['url']),
+        ...(input['limit'] ? { limit: Number(input['limit']) } : {}),
+      }),
   });
 }
 

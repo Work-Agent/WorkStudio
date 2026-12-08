@@ -16,9 +16,18 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CallFailure } from '../contract.ts';
+import { MAX_IMAGE_BYTES, imageMimeOf, imageSizeOf } from './image-bytes.ts';
 import type {
   Entry,
   Item,
@@ -115,6 +124,35 @@ export class WorkspaceFiles implements ResourceAdapter {
     if (!info?.isFile())
       throw new CallFailure('not_found', `文件不存在：${ref}`);
     const bytes = await readFile(path);
+    // 图像不走文本解码：PNG 被当 utf-8 切片是有损的，这里先认字节。
+    const mime = imageMimeOf(bytes);
+    if (mime) {
+      const size = imageSizeOf(bytes);
+      const head = {
+        locator: ref,
+        title: basename(path),
+        mimeType: mime,
+        bytes: bytes.byteLength,
+        ...(size ? { width: size.width, height: size.height } : {}),
+      };
+      if (bytes.byteLength > MAX_IMAGE_BYTES) {
+        return [
+          {
+            ...head,
+            note: `图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB，已省略内容`,
+          },
+        ];
+      }
+      return [
+        {
+          ...head,
+          image: {
+            data: Buffer.from(bytes).toString('base64'),
+            mimeType: mime,
+          },
+        },
+      ];
+    }
     const text = decodeText(bytes);
     const lines = text.split('\n');
     const offset = Math.max(0, (options.offset ?? 1) - 1);

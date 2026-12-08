@@ -149,12 +149,34 @@ type ProxySetting =
   | { type: 'system' }
   | { type: 'manual'; url: string };
 
+/** 网络素材检索：与主进程 WebSearchPreferences 对齐（渲染层不 import 主进程）。 */
+interface WebSearchView {
+  imageUrl: string;
+  pageUrl: string;
+  maxCandidates: number;
+  thumbWidth: number;
+  minWidth: number;
+  sessionBudget: number;
+  allowedDomains: string[];
+}
+
+const DEFAULT_WEB_SEARCH: WebSearchView = {
+  imageUrl: 'https://image.baidu.com/search/index?tn=baiduimage&word={q}',
+  pageUrl: 'https://www.baidu.com/s?wd={q}',
+  maxCandidates: 8,
+  thumbWidth: 320,
+  minWidth: 600,
+  sessionBudget: 40,
+  allowedDomains: [],
+};
+
 interface PreferencesView {
   theme: 'light' | 'dark';
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
+  webSearch?: WebSearchView;
 }
 
 interface UpdateView {
@@ -1460,13 +1482,29 @@ function PreferencesCard() {
   const [locale, setLocale] = useState('');
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
+  const [search, setSearch] = useState<WebSearchView>(DEFAULT_WEB_SEARCH);
+  const [domains, setDomains] = useState('');
   useEffect(() => {
     setLocale(preferences.locale ?? '');
     setProxyType(preferences.proxy.type);
     setProxyUrl(
       preferences.proxy.type === 'manual' ? preferences.proxy.url : '',
     );
+    const web = preferences.webSearch ?? DEFAULT_WEB_SEARCH;
+    setSearch(web);
+    setDomains(web.allowedDomains.join(' '));
   }, [preferences]);
+  const patchSearch = (patch: Partial<WebSearchView>): void =>
+    setSearch((prev) => ({ ...prev, ...patch }));
+  const saveSearch = (): void => {
+    const allowedDomains = domains
+      .split(/[\s,，]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    void run('settings', 'preferences', 'set', {
+      webSearch: JSON.stringify({ ...search, allowedDomains }),
+    });
+  };
   const manual = proxyType === 'manual';
   const save = (): void => {
     if (manual && !proxyUrl.trim()) return;
@@ -1524,6 +1562,86 @@ function PreferencesCard() {
           <Button onClick={save} disabled={manual && !proxyUrl.trim()}>
             保存 App 默认
           </Button>
+        </div>
+      </Section>
+      <Section title="网络素材检索">
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          模板里的 <code>{'{q}'}</code>{' '}
+          会被替换成检索词。换成必应/内网搜索只需改这两行。
+        </p>
+        {(
+          [
+            {
+              key: 'imageUrl',
+              label: '图片搜索',
+              hint: 'https://image.baidu.com/search/index?tn=baiduimage&word={q}',
+            },
+            {
+              key: 'pageUrl',
+              label: '网页搜索',
+              hint: 'https://www.baidu.com/s?wd={q}',
+            },
+          ] as const
+        ).map((row) => (
+          <div
+            key={row.key}
+            className="mt-2 flex items-center gap-2 text-[12px]"
+          >
+            <span className="w-16 shrink-0">{row.label}</span>
+            <input
+              value={search[row.key]}
+              onChange={(event) =>
+                patchSearch({
+                  [row.key]: event.target.value,
+                } as Partial<WebSearchView>)
+              }
+              placeholder={row.hint}
+              className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
+            />
+          </div>
+        ))}
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px]">
+          {(
+            [
+              { key: 'maxCandidates', label: '每轮候选', min: 1, max: 12 },
+              { key: 'thumbWidth', label: '缩略图宽', min: 120, max: 1024 },
+              { key: 'minWidth', label: '最小宽度', min: 120, max: 4000 },
+              { key: 'sessionBudget', label: '会话预算', min: 0, max: 500 },
+            ] as const
+          ).map((row) => (
+            <label key={row.key} className="flex items-center gap-1">
+              <span>{row.label}</span>
+              <input
+                type="number"
+                min={row.min}
+                max={row.max}
+                value={search[row.key]}
+                onChange={(event) =>
+                  patchSearch({
+                    [row.key]: Number(event.target.value),
+                  } as Partial<WebSearchView>)
+                }
+                className="w-16 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
+              />
+            </label>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-2 text-[12px]">
+          <span className="w-16 shrink-0">优先站点</span>
+          <input
+            value={domains}
+            onChange={(event) => setDomains(event.target.value)}
+            placeholder="airshow.com.cn www.news.cn www.cctv.com"
+            className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
+          />
+        </div>
+        <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+          优先站点只影响排序（命中排前面，标
+          ★），命中不了时用第一个站补一轮站内检索； 会话预算按工作区 10
+          分钟计数，0 表示不限。
+        </p>
+        <div className="mt-3 flex justify-end">
+          <Button onClick={saveSearch}>保存检索设置</Button>
         </div>
       </Section>
       <p className="text-[12px] text-zinc-500 dark:text-zinc-400"></p>

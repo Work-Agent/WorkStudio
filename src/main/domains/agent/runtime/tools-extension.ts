@@ -51,19 +51,19 @@ export function createAgentToolsExtension(
       name: 'read',
       label: '读取内容',
       description:
-        'Read content entries for a resource ref; returns items with locators.',
+        'Read content entries for a resource ref; returns items with locators. Image files come back as an attached image for vision models.',
       parameters: Type.Object({
         ref: Type.String(),
         offset: Type.Optional(Type.Number()),
         limit: Type.Optional(Type.Number()),
       }),
-      execute: async (_id, input) =>
-        text(
-          await tools.read(input.ref, {
-            offset: input.offset,
-            limit: input.limit,
-          }),
-        ),
+      execute: async (_id, input, _signal, _update, ctx) => {
+        const items = await tools.read(input.ref, {
+          offset: input.offset,
+          limit: input.limit,
+        });
+        return withImages(items, ctx);
+      },
     }),
     defineTool({
       name: 'grep',
@@ -191,13 +191,98 @@ export function createAgentToolsExtension(
     defineTool({
       name: 'browser_screenshot',
       label: '网页截图',
-      description: 'Capture the current browser view as PNG base64.',
+      description: 'Capture the current browser view as a PNG image.',
       parameters: Type.Object({ id: Type.String() }),
-      execute: async (_id, input) => {
+      execute: async (_id, input, _signal, _update, ctx) => {
         const bytes = await browser.screenshotIn(workspaceId, input.id);
-        return text(
-          `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`,
+        return withImages(
+          [
+            {
+              locator: `browser:${input.id}`,
+              mimeType: 'image/png',
+              bytes: bytes.byteLength,
+              image: {
+                data: Buffer.from(bytes).toString('base64'),
+                mimeType: 'image/png',
+              },
+            },
+          ],
+          ctx,
         );
+      },
+    }),
+    defineTool({
+      name: 'browser_extract',
+      label: '抽取网页图片',
+      description:
+        'Extract image candidates from the open page: src, alt, size, and the article URL as provenance. Use it instead of guessing image URLs.',
+      parameters: Type.Object({
+        id: Type.String(),
+        limit: Type.Optional(Type.Number()),
+        minSide: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, input) =>
+        text(
+          await tools.browserExtractImages(workspaceId, input.id, {
+            limit: input.limit,
+            minSide: input.minSide,
+          }),
+        ),
+    }),
+    defineTool({
+      name: 'web_search',
+      label: '检索文章',
+      description:
+        'Find article pages about a topic (optionally scoped to one site). Run this before reaching for images: an article page gives you both the picture and its provenance.',
+      parameters: Type.Object({
+        query: Type.String(),
+        site: Type.Optional(Type.String()),
+        max: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, input) => {
+        const articles = await tools.webSearchArticles({
+          workspaceId,
+          query: input.query,
+          site: input.site,
+          max: input.max,
+        });
+        if (articles.length === 0) return text('(未找到文章)');
+        // ★ 是偏好站点（settings 里的 allowedDomains），优先从它们的页面取图。
+        return text(
+          articles
+            .map(
+              (article, index) =>
+                `${index + 1}. ${article.preferred ? '★ ' : ''}${article.title} · ${article.domain}\n   ${article.url}`,
+            )
+            .join('\n'),
+          articles,
+        );
+      },
+    }),
+    defineTool({
+      name: 'web_image_search',
+      label: '搜索图片',
+      description:
+        'Search web images and return candidates with size, alt and source URL. With a vision model the thumbnails ride along so you can look before choosing; without one it returns a list only and those images must not go into an image layout.',
+      parameters: Type.Object({
+        query: Type.String(),
+        site: Type.Optional(Type.String()),
+        max: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, input, _signal, _update, ctx) => {
+        const vision = supportsVision(ctx);
+        const result = await tools.webImageSearch({
+          workspaceId,
+          query: input.query,
+          site: input.site,
+          max: input.max,
+          withThumbs: vision,
+        });
+        return imageCandidates(result, {
+          vision,
+          query: input.query,
+          site: input.site,
+        });
       },
     }),
     defineTool({
@@ -236,5 +321,139 @@ function text(value: unknown, details?: unknown) {
       },
     ],
     details: details ?? null,
+  };
+}
+
+/**
+ * 图片候选：文本清单照常给，缩略图只在模型有视觉时附上。
+ *
+ * 没有视觉时宁可只给清单 —— 让模型“凭 alt 猜画面”比不给图更差。
+ */
+function imageCandidates(
+  result: {
+    candidates: ReadonlyArray<{
+      imageUrl: string;
+      alt: string;
+      width?: number;
+      height?: number;
+      pageUrl: string;
+      domain: string;
+      preferred?: boolean;
+    }>;
+    thumbs: ReadonlyArray<ImageBlock>;
+    thumbFailures: number;
+    budgetExhausted?: boolean;
+    budgetRemaining?: number;
+  },
+  options: { vision: boolean; query: string; site?: string },
+): {
+  content: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; data: string; mimeType: string }
+  >;
+  details: unknown;
+} {
+  const lines = result.candidates.map((candidate, index) => {
+    const size =
+      candidate.width && candidate.height
+        ? `${candidate.width}x${candidate.height}`
+        : '?x?';
+    const mark = candidate.preferred ? '★ ' : '';
+    return `${index + 1}. ${mark}[${size}] ${candidate.alt || '(no alt)'} · ${candidate.domain}\n   ${candidate.imageUrl}`;
+  });
+  const head = [
+    `query="${options.query}"${options.site ? ` site=${options.site}` : ''} candidates=${result.candidates.length}` +
+      (result.budgetRemaining !== undefined && result.budgetRemaining >= 0
+        ? ` budgetRemaining=${result.budgetRemaining}`
+        : ''),
+    options.vision
+      ? result.thumbFailures > 0
+        ? `缩略图取不到 ${result.thumbFailures} 张，候选仍在清单里`
+        : ''
+      : 'visionAvailable=false：不要凭 alt/URL 判断画面，未确认的图不得放进有图页。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const summary = `${head}\n${
+    result.budgetExhausted
+      ? '本会话检索预算已用完：不要再搜，直接改用无图版式或让用户提供素材。\n'
+      : ''
+  }${lines.length ? lines.join('\n') : '(未找到候选)'}`;
+
+  if (!options.vision || result.thumbs.length === 0) {
+    return text(summary, result.candidates);
+  }
+  return {
+    content: [
+      { type: 'text' as const, text: summary },
+      ...result.thumbs.slice(0, MAX_IMAGES_PER_RESULT).map((thumb) => ({
+        type: 'image' as const,
+        data: thumb.data,
+        mimeType: thumb.mimeType,
+      })),
+    ],
+    details: result.candidates,
+  };
+}
+
+/** 一次工具调用最多带回的图像数：再多就看不清，也白烧 token。 */
+const MAX_IMAGES_PER_RESULT = 6;
+
+interface ImageBlock {
+  data: string;
+  mimeType: string;
+}
+
+function isImageBlock(value: unknown): value is ImageBlock {
+  if (!value || typeof value !== 'object') return false;
+  const block = value as Partial<ImageBlock>;
+  return typeof block.data === 'string' && typeof block.mimeType === 'string';
+}
+
+/** 模型能力：只有声明了 image 输入的模型才把图发过去。 */
+function supportsVision(ctx: unknown): boolean {
+  const model = (ctx as { model?: { input?: readonly string[] } } | undefined)
+    ?.model;
+  return model?.input?.includes('image') ?? false;
+}
+
+/**
+ * 条目里的 `image` 变成真正的图像块；其余字段照旧序列化成文本。
+ *
+ * 文本部分剥掉 base64，否则一份 2MB 的图会把上下文吃掉两遍。
+ * 无视觉能力的模型只看到元数据与一句说明：宁可少图，也不要"凭 alt 猜画面"。
+ */
+function withImages(
+  items: readonly Record<string, unknown>[],
+  ctx: unknown,
+): {
+  content: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; data: string; mimeType: string }
+  >;
+  details: unknown;
+} {
+  const images = items
+    .map((item) => item['image'])
+    .filter((value): value is ImageBlock => isImageBlock(value));
+  if (images.length === 0) return text(items);
+
+  const summary = items.map(({ image: _omitted, ...rest }) => rest);
+  if (!supportsVision(ctx)) {
+    return text({
+      items: summary,
+      imageOmitted: `${images.length} 张图像已省略：当前模型不支持图像输入`,
+    });
+  }
+  return {
+    content: [
+      { type: 'text' as const, text: JSON.stringify(summary, null, 2) },
+      ...images.slice(0, MAX_IMAGES_PER_RESULT).map((image) => ({
+        type: 'image' as const,
+        data: image.data,
+        mimeType: image.mimeType,
+      })),
+    ],
+    details: items,
   };
 }

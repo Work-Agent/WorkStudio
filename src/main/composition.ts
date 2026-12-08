@@ -12,6 +12,8 @@ import type { ResourceNode } from '../shared/resources.ts';
 import type { TransportRouter } from './transport/router.ts';
 import type { WebCache } from './transport/web-cache.ts';
 import { BrowserCapability } from './domains/browser/capability.ts';
+import { WebCapability, configureWebSearch } from './domains/web/capability.ts';
+import { readUserPreferences } from './platform/preferences.ts';
 import { BrowserModule } from './domains/browser/module.ts';
 import { tabsResourceName } from './domains/browser/domains.ts';
 import { AgentModule } from './domains/agent/module.ts';
@@ -95,10 +97,13 @@ export function registerSystemModules(
       return result.data as { id: string; title: string; url?: string };
     },
   );
+  // 检索配置跟着用户偏好走：换搜索引擎/改上限不用改代码（settings.json 的 webSearch）。
+  configureWebSearch(() => readUserPreferences(options.storage).webSearch);
   const tools = new ToolSurface(
     options.transport,
     registry,
     browser,
+    new WebCapability(browser),
     options.openLocation,
   );
   const repo = new WorkspaceRepository(options.storage, options.workspaceRoot);

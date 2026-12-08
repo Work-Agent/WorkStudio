@@ -15,6 +15,7 @@ import { activeWindowId } from '../shell/domains.ts';
 import { UpdatesService } from './updates.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import {
+  DEFAULT_WEB_SEARCH,
   clearLegacyGithubToken,
   readUserPreferences,
   writeUserPreferences,
@@ -105,6 +106,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.proxy = preferences.proxy;
     this.preferences.updateSource = preferences.updateSource;
     this.preferences.updateMode = preferences.updateMode;
+    this.preferences.webSearch = preferences.webSearch;
 
     const initial = registry.snapshot({
       domain: 'workspace',
@@ -184,6 +186,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.proxy = { type: 'direct' };
     this.preferences.updateSource = 'cos';
     this.preferences.updateMode = 'auto';
+    this.preferences.webSearch = DEFAULT_WEB_SEARCH;
     this.updates.status = 'idle';
     this.updates.version = null;
     this.updates.progress = 0;

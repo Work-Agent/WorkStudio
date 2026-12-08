@@ -13,6 +13,11 @@ import type {
   ProxySetting,
   UpdateMode,
   UpdateSource,
+  WebSearchPreferences,
+} from '../../platform/preferences.ts';
+import {
+  DEFAULT_WEB_SEARCH,
+  parseWebSearchPreferences,
 } from '../../platform/preferences.ts';
 import type { UpdatesService } from './updates.ts';
 import { pending } from '../../registry/command.ts';
@@ -67,6 +72,7 @@ export interface PreferencesState {
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
+  webSearch: WebSearchPreferences;
 }
 
 export interface PreferenceValues {
@@ -74,6 +80,7 @@ export interface PreferenceValues {
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
+  webSearch: WebSearchPreferences;
 }
 
 export function createPreferencesState(): PreferencesState {
@@ -82,6 +89,7 @@ export function createPreferencesState(): PreferencesState {
     proxy: { type: 'direct' },
     updateSource: 'cos',
     updateMode: 'auto',
+    webSearch: DEFAULT_WEB_SEARCH,
   };
 }
 
@@ -96,6 +104,7 @@ export function definePreferencesResource(
     proxy: state.proxy,
     updateSource: state.updateSource,
     updateMode: state.updateMode,
+    webSearch: state.webSearch,
   });
   resource.snapshot(snapshot);
   resource.command('set', {
@@ -106,6 +115,8 @@ export function definePreferencesResource(
       proxyUrl: { type: 'string' },
       updateSource: { type: 'string' },
       updateMode: { type: 'string' },
+      /** 网络素材检索：JSON（imageUrl/pageUrl/maxCandidates/thumbWidth/minWidth/sessionBudget/allowedDomains） */
+      webSearch: { type: 'string' },
     },
     run: (input) => {
       if (typeof input.locale === 'string') state.locale = input.locale;
@@ -124,6 +135,18 @@ export function definePreferencesResource(
       if (input.updateMode === 'auto' || input.updateMode === 'manual') {
         state.updateMode = input.updateMode;
       }
+      if (input.webSearch !== undefined) {
+        // 允许传 JSON 文本或对象；解析失败就报错，不静默吞掉配置。
+        let parsed: unknown = input.webSearch;
+        if (typeof input.webSearch === 'string') {
+          try {
+            parsed = JSON.parse(input.webSearch);
+          } catch {
+            throw new CallFailure('invalid', 'webSearch 必须是 JSON 对象');
+          }
+        }
+        state.webSearch = parseWebSearchPreferences(parsed);
+      }
       const values = snapshot();
       persist?.(values);
       resource.patch({
@@ -131,6 +154,7 @@ export function definePreferencesResource(
         proxy: values.proxy,
         updateSource: values.updateSource,
         updateMode: values.updateMode,
+        webSearch: values.webSearch,
       });
       return values;
     },

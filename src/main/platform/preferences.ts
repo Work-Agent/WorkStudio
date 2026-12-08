@@ -28,11 +28,107 @@ export type ProxySetting =
   | { type: 'system' }
   | { type: 'manual'; url: string };
 
+/**
+ * 网络素材检索偏好：模板 + 上限。
+ *
+ * `{q}` 会被替换成 `encodeURIComponent(query)`；换搜索引擎只需要换这两条模板，
+ * 不用改代码。全量候选上限与会话预算防的是"一次 deck 烧掉几十万 token"。
+ */
+export interface WebSearchPreferences {
+  imageUrl: string;
+  pageUrl: string;
+  maxCandidates: number;
+  thumbWidth: number;
+  /** 候选小于这个宽度按图标处理。 */
+  minWidth: number;
+  /** 每个工作区 10 分钟内的候选总数；0 表示不限。 */
+  sessionBudget: number;
+  /**
+   * 优先站点：命中这些域名的候选排到前面（★），不做硬过滤；
+   * 一次检索里一条都没命中时，会用第一个域名补一轮站内检索。
+   */
+  allowedDomains: string[];
+}
+
+export const DEFAULT_WEB_SEARCH: WebSearchPreferences = {
+  imageUrl: 'https://image.baidu.com/search/index?tn=baiduimage&word={q}',
+  pageUrl: 'https://www.baidu.com/s?wd={q}',
+  maxCandidates: 8,
+  thumbWidth: 320,
+  minWidth: 600,
+  sessionBudget: 40,
+  allowedDomains: [],
+};
+
 export interface UserPreferences {
   locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
+  webSearch: WebSearchPreferences;
+}
+
+function clampInt(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(parsed)));
+}
+
+/**
+ * 旧版内建模板：等于它就说明用户没改过，跟着新默认走。
+ * 否则换默认引擎对已装用户永远无效（settings.json 里的旧串会一直生效）。
+ */
+const LEGACY_TEMPLATES = new Set([
+  'https://www.bing.com/search?q={q}',
+  'https://www.bing.com/images/search?q={q}',
+  'https://www.bing.com/images/search?q={q}&form=HDRSC2',
+]);
+
+function templateOr(value: unknown, fallback: string): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  // 模板必须带 {q}，否则检索词无处可去。
+  if (!text.includes('{q}')) return fallback;
+  return LEGACY_TEMPLATES.has(text) ? fallback : text;
+}
+
+export function parseWebSearchPreferences(
+  value: unknown,
+): WebSearchPreferences {
+  const raw = isRecord(value) ? value : {};
+  const domains = Array.isArray(raw['allowedDomains'])
+    ? raw['allowedDomains']
+        .map((item) => (typeof item === 'string' ? item.trim() : ''))
+        .filter((item) => item.length > 0)
+    : [];
+  return {
+    imageUrl: templateOr(raw['imageUrl'], DEFAULT_WEB_SEARCH.imageUrl),
+    pageUrl: templateOr(raw['pageUrl'], DEFAULT_WEB_SEARCH.pageUrl),
+    maxCandidates: clampInt(
+      raw['maxCandidates'],
+      DEFAULT_WEB_SEARCH.maxCandidates,
+      1,
+      12,
+    ),
+    thumbWidth: clampInt(
+      raw['thumbWidth'],
+      DEFAULT_WEB_SEARCH.thumbWidth,
+      120,
+      1024,
+    ),
+    minWidth: clampInt(raw['minWidth'], DEFAULT_WEB_SEARCH.minWidth, 120, 4000),
+    sessionBudget: clampInt(
+      raw['sessionBudget'],
+      DEFAULT_WEB_SEARCH.sessionBudget,
+      0,
+      500,
+    ),
+    allowedDomains: domains,
+  };
 }
 
 /**
@@ -79,6 +175,7 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
     proxy: parseProxySetting(raw['proxy']),
     updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
     updateMode: raw['updateMode'] === 'manual' ? 'manual' : 'auto',
+    webSearch: parseWebSearchPreferences(raw['webSearch']),
   };
 }
 
