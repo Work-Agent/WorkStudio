@@ -76,15 +76,48 @@ export const logBus = new LogBus();
 const SECRET_KEY =
   /(api[-_]?key|token|secret|password|credential|authorization|cookie)/i;
 
+/** 数组超过这个长度只保留开头，避免日志工具把大入参/大返回整个走一遍。 */
+const ARRAY_KEEP = 100;
+
+/**
+ * 二进制只报「类型 + 字节数 + 头部十六进制」。
+ *
+ * TypedArray 没有 `toJSON`，`JSON.stringify` 会把它展开成逐字节的
+ * `{"0":81,"1":75,…}`：25MB 的 pptx 会生成 ~340MB 字符串、耗掉 10s 以上，
+ * 而且截断发生在字符串生成之后——直接把主进程阻塞在 IPC 日志上。
+ */
+function describeBinary(view: ArrayBufferView | ArrayBuffer): string {
+  const name =
+    view instanceof ArrayBuffer
+      ? 'ArrayBuffer'
+      : (view.constructor?.name ?? 'TypedArray');
+  const bytes =
+    view instanceof ArrayBuffer
+      ? new Uint8Array(view)
+      : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  const head = bytes.subarray(0, 8);
+  const hex = Array.from(head, (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  return `<${name} ${bytes.byteLength}B${hex ? ` ${hex}…` : ''}>`;
+}
+
 /**
  * 把任意值转成可读、可检索的一行：脱敏 + 截断。
  * 日志是排查工具，不是数据备份——超过 800 字符的部分和信息量无关。
  */
 export function describeValue(value: unknown, limit = 800): string | undefined {
   if (value === undefined || value === null) return undefined;
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer)
+    return describeBinary(value);
   let text: string;
   try {
     text = JSON.stringify(value, (key, item) => {
+      if (ArrayBuffer.isView(item) || item instanceof ArrayBuffer)
+        return describeBinary(item);
+      if (Array.isArray(item) && item.length > ARRAY_KEEP) {
+        return [...item.slice(0, ARRAY_KEEP), `…(${item.length})`];
+      }
       if (key && SECRET_KEY.test(key) && typeof item === 'string') return '***';
       if (typeof item === 'string' && item.length > 200) {
         return `${item.slice(0, 200)}…(${item.length})`;

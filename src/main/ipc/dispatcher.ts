@@ -185,12 +185,12 @@ export class Dispatcher {
     );
 
     const inputText = describeValue(input);
+    // 摘要只算一次：大返回（如文档字节）走 describeValue 也有成本。
+    const resultText = result.ok ? describeValue(result.data) : undefined;
     if (result.ok) {
       this.write(op, senderId, addr, action, started, 'ok', {
         ...(inputText ? { input: inputText } : {}),
-        ...(describeValue(result.data) === undefined
-          ? {}
-          : { result: describeValue(result.data)! }),
+        ...(resultText ? { result: resultText } : {}),
       });
     } else {
       this.write(op, senderId, addr, action, started, 'error', {
