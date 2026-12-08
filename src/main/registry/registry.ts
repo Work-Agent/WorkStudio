@@ -217,6 +217,11 @@ export class DomainRegistry {
     return [...this.commands.values()];
   }
 
+  /** 只读查询：授权重试前比对命令是否仍然存在、描述是否变化。 */
+  commandEntry(address: Address, action: string): CommandEntry | null {
+    return this.commands.get(commandKey(address, action)) ?? null;
+  }
+
   resolve(address: Address): Target | null {
     const domain = this.domains.get(address.domain);
     if (!domain) return null;
@@ -281,8 +286,8 @@ export class DomainRegistry {
       };
     }
 
-    const denial = commandDenialOf(ctx.origin, entry, input);
-    if (denial) return failure('denied', denial);
+    const denial = commandDenialOf(ctx.origin, entry, input, ctx.grants);
+    if (denial) return failure('denied', denial.message, denial.details);
 
     const coerced = coerceCommandInput(entry.decl, input);
     const invalid = validateCommandInput(entry.decl, coerced);

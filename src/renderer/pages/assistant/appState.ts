@@ -15,6 +15,7 @@ import type {
   ParsedBlock,
   ParsedMessage,
   PendingAsk,
+  PendingPermission,
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { DomainUpdate } from '@work-studio/sdk';
@@ -133,6 +134,8 @@ interface SessionsAggregate {
   pendingAsk?: PendingAsk | null;
   /** 侧栏「AI 引用」队列：非空就取走，落进待发附件。 */
   citations?: ChatCitation[];
+  /** 待确认授权卡：只有助手页可应答。 */
+  pendingPermission?: PendingPermission | null;
 }
 
 function useSessions(): SessionsAggregate {
@@ -179,6 +182,11 @@ export function useAppPendingAsk(): PendingAsk | null {
 /** 待取引用：由助手取走后清空（侧栏「AI 引用」的去向）。 */
 export function useAppCitations(): ChatCitation[] {
   return useSessions().citations ?? [];
+}
+
+/** 待确认的命令授权卡（同一工作区最多一张）。 */
+export function useAppPendingPermission(): PendingPermission | null {
+  return useSessions().pendingPermission ?? null;
 }
 
 export function useAppModels(): ModelOption[] | null {

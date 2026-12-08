@@ -51,6 +51,12 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
     icon: 'book',
   },
   {
+    id: 'grants',
+    label: '命令授权',
+    desc: '助手命令授权 · 单条 / 全部撤销',
+    icon: 'shield-check',
+  },
+  {
     id: 'sessions',
     label: '会话历史',
     desc: '会话列表 · 切换 · 删除与停止',

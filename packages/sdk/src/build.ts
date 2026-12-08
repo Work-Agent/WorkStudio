@@ -62,6 +62,8 @@ export async function buildPlugin(root: string): Promise<BuildResult> {
     }
   }
 
+  warnExposurePolicies(manifest, contribution);
+
   const commands: CommandDescriptor[] = Object.entries(
     contribution.commands,
   ).map(([name, command]) => ({
@@ -91,6 +93,32 @@ export async function buildPlugin(root: string): Promise<BuildResult> {
     commands,
     files: [commandsFile, apiFile, typesFile],
   };
+}
+
+/**
+ * 暴露策略告警：不阻断构建，但这些组合在运行时不会按作者预期生效。
+ *
+ * - 没有技能：技能门永远拦下，`agent: true` 也看不到命令；
+ * - `agent: false` 再声明 `maxGrant`：硬拒绝优先，`maxGrant` 无意义。
+ */
+function warnExposurePolicies(
+  manifest: WorkStudioManifest,
+  contribution: PluginContribution,
+): void {
+  const hasSkills = (manifest.skills ?? []).length > 0;
+  for (const [name, command] of Object.entries(contribution.commands)) {
+    const expose = command.expose;
+    if (expose?.agent === true && !hasSkills) {
+      console.warn(
+        `[workstudio-plugin] ${manifest.id}: ${name} 声明 agent:true，但插件没有技能；助手不会加载该命令。`,
+      );
+    }
+    if (expose?.agent === false && expose.maxGrant) {
+      console.warn(
+        `[workstudio-plugin] ${manifest.id}: ${name} 声明 agent:false，maxGrant 将被忽略。`,
+      );
+    }
+  }
 }
 
 async function validateSkills(

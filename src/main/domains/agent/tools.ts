@@ -7,7 +7,13 @@
  */
 
 import type { ResourceAccess } from '@work-studio/sdk';
-import { CallFailure, exitCodeOf, type CallResult } from '../../contract.ts';
+import type { PermissionDecision } from '../../../shared/types.ts';
+import {
+  CallFailure,
+  exitCodeOf,
+  failure,
+  type CallResult,
+} from '../../contract.ts';
 import type {
   Entry,
   Item,
@@ -18,8 +24,18 @@ import type {
 import { TransportAccess } from '../../transport/access.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import { createLog } from '../../log.ts';
-import type { CommandInput } from '../../registry/command.ts';
-import { parseCommandLine } from '../../registry/command.ts';
+import type {
+  CommandContext,
+  CommandInput,
+  GrantReader,
+} from '../../registry/command.ts';
+import {
+  coerceCommandInput,
+  commandAccessOf,
+  commandInputFingerprint,
+  parseCommandLine,
+  validateCommandInput,
+} from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type {
   ImageSearchResult,
@@ -34,6 +50,20 @@ import type {
   BrowserTab,
   ExtractImagesOptions,
 } from '../browser/capability.ts';
+import type { PermissionOpenInput } from './runtime/permission-host.ts';
+import {
+  PERMISSION_MAX_TARGETS,
+  permissionRequestOf,
+  permissionTargetsOf,
+} from './runtime/permission-request.ts';
+
+/** 授权卡端口：由 agent 模块实现，卡片状态与结算都不在工具面里。 */
+export interface PermissionPort {
+  open(
+    workspaceId: string,
+    input: PermissionOpenInput,
+  ): Promise<PermissionDecision>;
+}
 
 export interface ToolInfo {
   name: string;
@@ -81,6 +111,8 @@ const TOOLS: readonly ToolInfo[] = [
 export class ToolSurface implements ResourceAccess {
   /** 插件引擎命令的开关：已激活的插件技能所属插件。 */
   private skillOwners: () => readonly string[] = () => [];
+  /** 授权卡：组合根在 agent 模块装配完成后回填。 */
+  private permission: PermissionPort | null = null;
   /** 取数面：与页面 bridge、插件上下文同一份实现。 */
   private readonly access: TransportAccess;
 
@@ -95,6 +127,8 @@ export class ToolSurface implements ResourceAccess {
       locator?: string,
       workspaceId?: string,
     ) => Promise<unknown>,
+    /** 命令授权读取；缺省时插件命令按未授权处理。 */
+    private readonly grants?: GrantReader,
   ) {
     this.access = new TransportAccess(transport);
   }
@@ -102,6 +136,11 @@ export class ToolSurface implements ResourceAccess {
   /** 技能在 AgentApp 里才就绪：组合根在装配完成后回填这个开关。 */
   bindSkillOwners(owners: () => readonly string[]): void {
     this.skillOwners = owners;
+  }
+
+  /** 授权卡由 agent 模块持有：工具面只发起请求，不管理卡片状态。 */
+  bindPermission(permission: PermissionPort | null): void {
+    this.permission = permission;
   }
 
   list(): readonly ToolInfo[] {
@@ -151,7 +190,7 @@ export class ToolSurface implements ResourceAccess {
    * bash：argv 由框架解析，落到同一张命令表。
    * 退出码：0 成功、1 失败、2 用法、3 未找到。
    */
-  commandList(): Array<{
+  commandList(workspaceId?: string): Array<{
     domain: string;
     resource: string;
     action: string;
@@ -162,12 +201,15 @@ export class ToolSurface implements ResourceAccess {
     return (
       this.registry
         .commandTable()
-        // 插件引擎命令随技能开启：选中某个技能，它的域才进命令表。
+        // 系统命令保持缺省开放；插件命令的技能激活后可见，执行时再按授权判断。
         .filter(
           (entry) =>
-            entry.agentExposed !== false ||
-            (entry.address.resource === entry.owner &&
-              owners.includes(entry.owner)),
+            commandAccessOf(entry, {
+              activeOwners: owners,
+              ...(this.grants ? { grants: this.grants } : {}),
+              ...(workspaceId ? { workspaceId } : {}),
+              mode: 'peek',
+            }).visible,
         )
         .map((entry) => ({
           domain: entry.address.domain,
@@ -182,10 +224,12 @@ export class ToolSurface implements ResourceAccess {
   async bash(
     argv: readonly string[],
     workspaceId?: string,
+    sessionId?: string,
+    toolCallId?: string,
   ): Promise<CommandOutcome> {
     const target = argv[1];
     if (argv[0] === 'ws' && (target === '--help' || target === 'help')) {
-      return { stdout: this.helpLines(argv[2]), exitCode: 0 };
+      return { stdout: this.helpLines(argv[2], workspaceId), exitCode: 0 };
     }
     const parsed = parseCommandLine(argv);
     if (!parsed) {
@@ -200,12 +244,14 @@ export class ToolSurface implements ResourceAccess {
       parsed.input,
       'bash',
       workspaceId,
+      sessionId,
+      toolCallId,
     );
   }
 
   /** `ws --help [domain/resource]`：直接给出命令表，省掉试错。 */
-  private helpLines(target?: string): string {
-    const scoped = this.commandList().filter(
+  private helpLines(target?: string, workspaceId?: string): string {
+    const scoped = this.commandList(workspaceId).filter(
       (row) =>
         !target ||
         `${row.domain}/${row.resource}` === target ||
@@ -240,8 +286,43 @@ export class ToolSurface implements ResourceAccess {
     input: CommandInput,
     tool: 'bash',
     workspaceId?: string,
+    sessionId?: string,
+    toolCallId?: string,
   ): Promise<CommandOutcome> {
-    const result = await this.registry.dispatchCommand(address, action, input, {
+    let result = await this.registry.dispatchCommand(
+      address,
+      action,
+      input,
+      this.contextOf(tool, address, workspaceId),
+    );
+
+    if (needsGrant(result) && this.permission && workspaceId) {
+      result = await this.authorizeAndRetry(
+        address,
+        action,
+        input,
+        tool,
+        workspaceId,
+        sessionId,
+        toolCallId,
+      );
+    }
+
+    const outcome = outcomeOf(result);
+    if (result.ok || result.error.code !== 'unknown') return outcome;
+    return {
+      ...outcome,
+      stdout: `${outcome.stdout}\n${this.unknownHint(address, workspaceId)}`,
+    };
+  }
+
+  /** 工具来源的命令上下文；重试前会用最新的技能集合重建。 */
+  private contextOf(
+    tool: 'bash',
+    address: { domain: string; resource: string },
+    workspaceId?: string,
+  ): CommandContext {
+    return {
       origin: {
         type: 'tool',
         name: tool,
@@ -250,17 +331,99 @@ export class ToolSurface implements ResourceAccess {
       },
       changed: (ref, type) => this.registry.changed(ref, type),
       log: createLog(`tool:${tool}:${address.domain}`),
-    });
-    const outcome = outcomeOf(result);
-    if (result.ok || result.error.code !== 'unknown') return outcome;
-    return {
-      ...outcome,
-      stdout: `${outcome.stdout}\n${this.unknownHint(address)}`,
+      ...(this.grants ? { grants: this.grants } : {}),
     };
   }
 
-  private unknownHint(address: { domain: string; resource: string }): string {
-    const rows = this.commandList();
+  /**
+   * needs-grant：先归一校验，再弹卡；用户同意后创建 grant 并重试一次。
+   *
+   * 重试与 grant 使用同一份 coerced 输入，保证 once 指纹一致；
+   * 等待期间技能变化或命令描述变化时拒绝，并撤销未被使用的 once。
+   */
+  private async authorizeAndRetry(
+    address: { domain: string; resource: string },
+    action: string,
+    input: CommandInput,
+    tool: 'bash',
+    workspaceId: string,
+    sessionId?: string,
+    toolCallId?: string,
+  ): Promise<CallResult> {
+    const permission = this.permission;
+    if (!permission)
+      return failure('denied', '命令需要用户授权，但授权卡未接入');
+    const entry = this.registry.commandEntry(address, action);
+    if (!entry || entry.ownerType !== 'plugin') {
+      return failure('denied', '命令需要用户授权');
+    }
+
+    // 不拿非法参数去问用户；卡片只展示合法输入。
+    const coerced = coerceCommandInput(entry.decl, input);
+    const invalid = validateCommandInput(entry.decl, coerced);
+    if (invalid) return failure('invalid', invalid);
+    if (permissionTargetsOf(coerced) > PERMISSION_MAX_TARGETS) {
+      return failure(
+        'invalid',
+        `一次最多确认 ${PERMISSION_MAX_TARGETS} 个目标`,
+      );
+    }
+
+    let decision: PermissionDecision;
+    try {
+      decision = await permission.open(workspaceId, {
+        sessionId: sessionId ?? '',
+        ...(toolCallId ? { toolCallId } : {}),
+        commandSignature: entry.commandSignature ?? '',
+        ...(entry.pluginVersion !== undefined
+          ? { pluginVersion: entry.pluginVersion }
+          : {}),
+        request: permissionRequestOf(entry, coerced),
+      });
+    } catch (error) {
+      return failure(
+        'denied',
+        error instanceof Error ? error.message : '授权未完成',
+      );
+    }
+    if (decision === 'deny') return failure('denied', '用户拒绝了命令执行');
+
+    const granted = this.grants?.grant(
+      entry,
+      decision,
+      workspaceId,
+      commandInputFingerprint(entry, coerced),
+    );
+    if (!granted) return failure('denied', '授权未生效');
+
+    // 等卡期间技能被取消 / 插件重载：命令签名变化时旧卡作废。
+    const current = this.registry.commandEntry(address, action);
+    if (!current || current.commandSignature !== entry.commandSignature) {
+      if (decision === 'once') {
+        this.grants?.revoke(entry, 'once', workspaceId);
+      }
+      return failure('denied', '命令已变化，请重新发起');
+    }
+
+    // 只重试一次；技能门在 registry 里用最新的 skillOwners 重新判断。
+    const result = await this.registry.dispatchCommand(
+      address,
+      action,
+      coerced,
+      this.contextOf(tool, address, workspaceId),
+    );
+    if (decision === 'once' && !result.ok && result.error.code === 'denied') {
+      // 重试未执行：不能把 once 留到技能重新启用后复用。
+      this.grants?.revoke(entry, 'once', workspaceId);
+    }
+    return result;
+  }
+
+  private unknownHint(
+    address: { domain: string; resource: string },
+    workspaceId?: string,
+  ): string {
+    const rows = this.commandList(workspaceId);
     const scoped = rows.filter(
       (entry) =>
         entry.domain === address.domain && entry.resource === address.resource,
@@ -361,6 +524,14 @@ export class ToolSurface implements ResourceAccess {
   ): Promise<BrowserPageView> {
     return this.browser.readIn(workspaceId, id);
   }
+}
+
+function needsGrant(result: CallResult): boolean {
+  return (
+    !result.ok &&
+    result.error.code === 'denied' &&
+    result.error.details?.reason === 'needs-grant'
+  );
 }
 
 function outcomeOf(result: CallResult): CommandOutcome {

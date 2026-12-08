@@ -36,6 +36,9 @@ import type { PluginStore } from './plugin/store.ts';
 import { pluginIconUrl } from './plugin/manifest.ts';
 import type { ResourceForestService } from './domains/workspace/resources.ts';
 import type { DomainRegistry } from './registry/registry.ts';
+import { CommandGrantStore } from './registry/grant-store.ts';
+import { readNamespace, writeNamespace } from './platform/json.ts';
+import { SETTINGS_NAMESPACE } from './platform/preferences.ts';
 import { createLog } from './log.ts';
 
 export type { SettingsPage };
@@ -99,12 +102,27 @@ export function registerSystemModules(
   );
   // 检索配置跟着用户偏好走：换搜索引擎/改上限不用改代码（settings.json 的 webSearch）。
   configureWebSearch(() => readUserPreferences(options.storage).webSearch);
+  // always 授权写 settings.json 的 workspaceStudio 命名空间；session / once 在内存。
+  const commandGrants = new CommandGrantStore({
+    storage: {
+      load: () =>
+        readNamespace(options.storage.userSettingsFile, SETTINGS_NAMESPACE)[
+          'commandGrants'
+        ],
+      save: (value) => {
+        writeNamespace(options.storage.userSettingsFile, SETTINGS_NAMESPACE, {
+          commandGrants: value,
+        });
+      },
+    },
+  });
   const tools = new ToolSurface(
     options.transport,
     registry,
     browser,
     new WebCapability(browser),
     options.openLocation,
+    commandGrants,
   );
   const repo = new WorkspaceRepository(options.storage, options.workspaceRoot);
 
@@ -199,6 +217,7 @@ export function registerSystemModules(
     options.vault,
     options.plugins,
     createPageOpener(registry, options.shellHost),
+    commandGrants,
   );
   registry.registerModule(agent);
   // 技能层是插件引擎命令的开关：技能未选中时，它的域不进命令表也拒绝执行。

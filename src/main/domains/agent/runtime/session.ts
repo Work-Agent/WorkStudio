@@ -105,7 +105,19 @@ export class AgentSession {
             base.diagnostics,
             input.skillOwner ?? (() => null),
           );
-          return input.skills.filterSkills(base.skills, base.diagnostics);
+          const filtered = input.skills.filterSkills(
+            base.skills,
+            base.diagnostics,
+          );
+          // 提示里的 <location> 由 pi 用 filePath 原样生成；宿主的 read 只认
+          // 资源 ref，裸绝对路径不会被任何适配器认领。交给 pi 之前换成 file://。
+          return {
+            ...filtered,
+            skills: filtered.skills.map((skill) => ({
+              ...skill,
+              filePath: pathToFileURL(skill.filePath).href,
+            })),
+          };
         },
         appendSystemPromptOverride: (base) => [
           ...input.skills.filterAppendSystemPrompt(base),

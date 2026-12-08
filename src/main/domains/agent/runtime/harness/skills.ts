@@ -2,7 +2,7 @@
  * 技能激活过滤（architecture.md §6.3.3）。
  *
  * 装载走 pi 官方链（additionalSkillPaths + ResourceLoader），本模块只做激活语义：
- *   空选中 = 全量注入（pi 官方默认）；有选中 = 按名过滤 appendSystemPrompt 段与清单。
+ *   插件技能只有被选中才注入；非插件（内置）技能始终注入；disabled 一律剔除。
  */
 import type {
   ResourceDiagnostic,
@@ -168,18 +168,21 @@ export class SkillsManager {
       .filter((block): block is string => Boolean(block));
   }
 
+  /** 技能是否进入当前会话：disabled 一律剔除；插件技能必须已被选中。 */
+  isVisible(name: string): boolean {
+    return (
+      !this.disabled.has(name) &&
+      (!this.pluginSkillNames.has(name) || this.active.has(name))
+    );
+  }
+
   /** skillsOverride 过滤体（命令注册面）：插件技能只有被选中才进入。 */
   filterSkills(
     skills: Skill[],
     diagnostics: ResourceDiagnostic[],
   ): { skills: Skill[]; diagnostics: ResourceDiagnostic[] } {
     return {
-      skills: skills.filter(
-        (skill) =>
-          !this.disabled.has(skill.name) &&
-          (!this.pluginSkillNames.has(skill.name) ||
-            this.active.has(skill.name)),
-      ),
+      skills: skills.filter((skill) => this.isVisible(skill.name)),
       diagnostics,
     };
   }

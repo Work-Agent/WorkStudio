@@ -18,6 +18,7 @@ import type { SettingsManager } from '@earendil-works/pi-coding-agent';
 import type {
   AskAnswer,
   AskRequest,
+  PermissionDecision,
   PiEventFrame,
   ProviderCredentialInput,
 } from '../../../shared/types.ts';
@@ -25,8 +26,13 @@ import { CallFailure } from '../../contract.ts';
 import { createLog } from '../../log.ts';
 import type { DialogView } from '../shell/domains.ts';
 import type { PluginManager } from '../../plugin/manager.ts';
+import type { CommandGrantStore } from '../../registry/grant-store.ts';
 import { AgentApp } from './runtime/agent-app.ts';
 import { AskHost, validateAskRequest } from './runtime/ask-host.ts';
+import {
+  PermissionHost,
+  type PermissionOpenInput,
+} from './runtime/permission-host.ts';
 import {
   SessionAgents,
   type SessionAgentInput,
@@ -42,6 +48,7 @@ import {
   createSkillsState,
   createThemesState,
   createThinkingState,
+  defineCommandGrantsResource,
   defineExtensionsResource,
   defineModelsResources,
   definePromptsResource,
@@ -88,6 +95,10 @@ export class AgentModule implements DomainModule {
   private readonly asks = new AskHost({
     onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
   });
+  /** 命令授权卡：与 Ask Card 分开，只确认执行。 */
+  private readonly permissions = new PermissionHost({
+    onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
+  });
   private readonly prompts: PromptsState = createPromptsState();
   private readonly themes: ThemesState = createThemesState();
   private readonly thinking: ThinkingState = createThinkingState();
@@ -116,6 +127,8 @@ export class AgentModule implements DomainModule {
     private readonly plugins?: PluginManager,
     /** 打开授权页（宿主接到内置标签页，OAuth 授权链路共用）。 */
     private readonly openUrl?: (url: string) => void | Promise<void>,
+    /** 命令授权存储：设置页的授权列表与撤销入口。 */
+    private readonly commandGrants?: CommandGrantStore,
   ) {
     this.agents = new SessionAgents((input) => this.bootstrapSession(input));
   }
@@ -176,6 +189,30 @@ export class AgentModule implements DomainModule {
       }
     }
     return this.asks.open(workspaceId, request);
+  }
+
+  /** 授权卡：补齐插件名与当前激活技能，便于用户判断上下文。 */
+  private openPermission(
+    workspaceId: string,
+    input: PermissionOpenInput,
+  ): Promise<PermissionDecision> {
+    const pluginId = input.request.command.pluginId;
+    const plugin = this.plugins?.plugin(pluginId);
+    const active = this.skills.active;
+    const skills = this.skills.catalog
+      .filter((skill) => skill.pluginId === pluginId && active.has(skill.name))
+      .map((skill) => skill.name);
+    return this.permissions.open(workspaceId, {
+      ...input,
+      request: {
+        ...input.request,
+        command: {
+          ...input.request.command,
+          ...(plugin?.label ? { pluginName: plugin.label } : {}),
+        },
+        ...(skills.length > 0 ? { skills } : {}),
+      },
+    });
   }
 
   /** 当前工作区的活动会话 agent（App 级视图 / 设置用）。 */
@@ -274,11 +311,27 @@ export class AgentModule implements DomainModule {
         cancel: (workspaceId) => this.asks.cancel(workspaceId),
         reset: (workspaceId) => this.asks.reset(workspaceId),
       },
+      {
+        pending: (workspaceId) => this.permissions.pendingOf(workspaceId),
+        answer: (workspaceId, input) =>
+          this.permissions.answer(workspaceId, input),
+        cancel: (workspaceId) => this.permissions.cancel(workspaceId),
+      },
     );
+    // 命令授权的卡片状态由本模块持有：工具面只负责发起请求。
+    this.tools.bindPermission({
+      open: (workspaceId, input) => this.openPermission(workspaceId, input),
+    });
     this.modelResources = defineModelsResources(registry, this.models, () =>
       this.host(),
     );
-    defineSkillsResource(registry, this.skills, () => this.host());
+    defineSkillsResource(
+      registry,
+      this.skills,
+      () => this.host(),
+      () => this.permissions.cancelAll(),
+    );
+    defineCommandGrantsResource(registry, this.commandGrants);
     defineToolsResource(registry, this.tools);
     definePromptsResource(registry, this.prompts, () => this.host());
     defineThemesResource(registry, this.themes, () => this.host());
@@ -302,12 +355,13 @@ export class AgentModule implements DomainModule {
     this.app = await AgentApp.create({
       storage: this.storage,
       vault: this.vault,
-      extensionFactories: ({ workspaceId }) => [
+      extensionFactories: ({ workspaceId, sessionId }) => [
         createAgentToolsExtension(
           this.tools,
           this.browser,
           workspaceId,
           (req) => this.openAsk(workspaceId, req),
+          sessionId,
         ),
       ],
       additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
@@ -670,6 +724,8 @@ export class AgentModule implements DomainModule {
     this.skills.disabled = new Set();
     this.skills.catalog = [];
     this.asks.cancelAll();
+    this.permissions.cancelAll();
+    this.tools.bindPermission(null);
     this.prompts.prompts = [];
     this.themes.themes = [];
     this.thinking.level = null;

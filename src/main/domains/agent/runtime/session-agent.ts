@@ -6,12 +6,14 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   SessionManager,
   SettingsManager,
   createAgentSessionRuntime,
+  stripFrontmatter,
   type AgentSession as PiAgentSession,
   type AgentSessionRuntime,
   type CreateAgentSessionRuntimeFactory,
@@ -302,7 +304,10 @@ export class SessionAgent {
     }
     const images = this.toImages(params.images);
     try {
-      await this.session.prompt(params.text, images ? { images } : undefined);
+      await this.session.prompt(
+        this.expandSkillCommand(params.text),
+        images ? { images } : undefined,
+      );
       const error = this.session.agent.state.errorMessage;
       if (error) throw new Error(error);
     } finally {
@@ -317,11 +322,47 @@ export class SessionAgent {
   }
 
   async steer(text: string, images?: ImageAttachment[]): Promise<void> {
-    await this.session.steer(text, this.toImages(images));
+    await this.session.steer(
+      this.expandSkillCommand(text),
+      this.toImages(images),
+    );
   }
 
   async followUp(text: string, images?: ImageAttachment[]): Promise<void> {
-    await this.session.followUp(text, this.toImages(images));
+    await this.session.followUp(
+      this.expandSkillCommand(text),
+      this.toImages(images),
+    );
+  }
+
+  /**
+   * 宿主侧展开 /skill:<name>。
+   *
+   * 提示里的技能 filePath 已改成 file://（read 工具只认资源 ref），而 pi 自带的
+   * 展开逻辑用 filePath 读文件，会读不到。这里用登记的真实路径展开，location
+   * 同样给 file://；未激活或已禁用的技能保持原样交给 pi。
+   */
+  private expandSkillCommand(text: string): string {
+    if (!text.startsWith('/skill:')) return text;
+    const space = text.indexOf(' ');
+    const name = space === -1 ? text.slice(7) : text.slice(7, space);
+    if (!name) return text;
+    if (!this.options.app.skills.isVisible(name)) return text;
+    const skill = this.options.app.skills
+      .getSkillInfos()
+      .find((item) => item.name === name);
+    if (!skill?.path) return text;
+    try {
+      const body = stripFrontmatter(readFileSync(skill.path, 'utf-8')).trim();
+      const location = pathToFileURL(skill.path).href;
+      const block = `<skill name="${name}" location="${location}">\nReferences are relative to ${dirname(skill.path)}.\n\n${body}\n</skill>`;
+      return space === -1
+        ? block
+        : `${block}\n\n${text.slice(space + 1).trim()}`;
+    } catch {
+      // 读取失败保持原文：与 pi 的处理一致，交给后续流程报错。
+      return text;
+    }
   }
 
   async newSession(): Promise<void> {
@@ -676,7 +717,10 @@ export class SessionAgent {
     return async ({ cwd, sessionManager }) => {
       const workspaceId = this.options.workspaceId ?? workspaceIdOf(cwd);
       const settingsManager = this.app.settingsManagerFor(workspaceId);
-      const extensionFactories = this.app.extensionFactoriesFor(workspaceId);
+      const extensionFactories = this.app.extensionFactoriesFor(
+        workspaceId,
+        () => this.sessionKey,
+      );
       const additionalSkillPaths = this.app.additionalSkillPaths();
       const session = await WorkAgentSession.assemble({
         cwd,

@@ -83,6 +83,41 @@ export const workstudio = definePlugin({
 
 `skills` 只列技能目录（相对插件根），不写名称、描述或命令；这些都在 `SKILL.md` 的 frontmatter / 正文里。插件技能默认不进入模型上下文，`agent/skills` 的 `setActive` 选中后才按需注入，适合命令很多、需要把说明拆成技能包的插件。构建时会校验目录、`SKILL.md` 与 frontmatter。
 
+### 助手暴露与授权
+
+`expose` 决定命令对助手（Agent）的暴露方式。技能是前置门：插件至少一个技能被选中且未禁用前，所有插件命令都不可见、不可执行；没有技能的插件不贡献任何助手命令。
+
+| `expose.agent` | 含义                                            |
+| -------------- | ----------------------------------------------- |
+| `true`         | 技能激活后免授权执行；`maxGrant` 收紧时仍需确认 |
+| 未声明         | 技能激活后出现在 `ws --help`，执行时弹授权卡    |
+| `false`        | 永不暴露，授权卡也无法放行                      |
+
+`maxGrant` 是命令级授权上限，缺省 `always`：
+
+| 范围      | 含义                                       |
+| --------- | ------------------------------------------ |
+| `once`    | 每次执行都确认；绑定本次输入，5 分钟内有效 |
+| `session` | 本工作区本次应用运行内复用                 |
+| `always`  | 可被用户持久授权                           |
+
+删除、覆盖类命令建议声明 `maxGrant: 'once'`：
+
+```ts
+commands: {
+  'mail.delete': {
+    summary: '删除邮件',
+    args: { refs: { type: 'string', required: true } },
+    expose: { agent: true, maxGrant: 'once' },
+    run: async ({ refs }) => {
+      // ...
+    },
+  },
+}
+```
+
+`expose` 只存在于动态实现，不写进 `commands.json`；构建工具会对「无技能却声明 `agent: true`」与「`agent: false` 同时声明 `maxGrant`」给出 warning。授权记录绑定命令签名与插件版本，修改摘要、参数或暴露策略后旧授权自动失效。
+
 ### 提问建议（要提问就必须写）
 
 `SKILL.md` 正文的 `## 提问建议` 节是 Agent 可以向你提问的唯一授权来源。不写不会挡住插件发布，但宿主按 fail-closed 处理：该插件域禁止提问（装载诊断为 warning），Agent 只能按默认值办事——想让人参与选择，就写这一节；空节等同没写。

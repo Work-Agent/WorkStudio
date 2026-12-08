@@ -10,12 +10,20 @@ export type {
   CallErrorCode,
   CallResult,
   ChangeType,
+  CommandDenialDetails,
+  CommandDenialReason,
   DomainUpdate,
   FileToken,
   WorkStudioBridge,
 } from './bridge.ts';
 export type { ResourceAccess } from './access.ts';
-export type { ArgSpec, CommandDecl, CommandDescriptor } from './command.ts';
+export type {
+  ArgDisplay,
+  ArgSpec,
+  CommandDecl,
+  CommandDescriptor,
+} from './command.ts';
+export type { GrantScope } from './grant.ts';
 export type {
   Log,
   PluginContext,

@@ -20,6 +20,7 @@ import {
   Palette,
   Puzzle,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
@@ -199,6 +200,7 @@ const ICONS: Record<string, LucideIcon> = {
   messages: MessagesSquare,
   folder: FolderOpen,
   'folder-tree': FolderOpen,
+  'shield-check': ShieldCheck,
 };
 
 function useResource<T>(domain: string, resource: string, initial: T): T {
@@ -1297,6 +1299,86 @@ function ProviderModels({
   );
 }
 
+interface CommandGrantView {
+  scope: 'session' | 'always';
+  owner: string;
+  /** domain/resource/action */
+  command: string;
+  workspaceId?: string;
+  grantedAt: string;
+  pluginVersion?: string;
+}
+
+function GrantsCard() {
+  const state = useResource<{ grants?: CommandGrantView[] }>(
+    'agent',
+    'commandGrants',
+    { grants: [] },
+  );
+  const grants = state.grants ?? [];
+  const revoke = (grant: CommandGrantView): void => {
+    void run('agent', 'commandGrants', 'revoke', {
+      command: grant.command,
+      scope: grant.scope,
+      ...(grant.workspaceId ? { workspaceId: grant.workspaceId } : {}),
+    }).catch((error: unknown) =>
+      notifyError(error instanceof Error ? error.message : '撤销失败', 'agent'),
+    );
+  };
+  return (
+    <Panel>
+      <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
+        助手执行插件命令时获得的授权。命令描述变化或插件升级后，旧授权自动失效。
+        「仅这次」的授权不在这里显示。
+      </p>
+      <div className="flex justify-end">
+        <Button
+          disabled={grants.length === 0}
+          onClick={() =>
+            void run('agent', 'commandGrants', 'revokeAll').catch(
+              (error: unknown) =>
+                notifyError(
+                  error instanceof Error ? error.message : '撤销失败',
+                  'agent',
+                ),
+            )
+          }
+        >
+          全部撤销
+        </Button>
+      </div>
+      <Section title={`已授予（${grants.length}）`}>
+        <div className="space-y-1">
+          {grants.map((grant) => (
+            <div
+              key={`${grant.scope}:${grant.owner}:${grant.command}:${grant.workspaceId ?? ''}`}
+              className="flex items-center gap-2 rounded border border-zinc-200 px-2 py-1.5 text-[11px] dark:border-[#2c3039]"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block break-all font-mono text-zinc-600 dark:text-zinc-300">
+                  {grant.command}
+                </span>
+                <span className="mt-0.5 block text-zinc-400 dark:text-zinc-500">
+                  {grant.owner}
+                  {grant.pluginVersion ? ` · v${grant.pluginVersion}` : ''}
+                  {' · '}
+                  {new Date(grant.grantedAt).toLocaleString()}
+                  {grant.scope === 'session' ? ' · 本次会话' : ' · 始终'}
+                  {grant.workspaceId ? ` · 工作区 ${grant.workspaceId}` : ''}
+                </span>
+              </span>
+              <Button onClick={() => revoke(grant)}>撤销</Button>
+            </div>
+          ))}
+          {grants.length === 0 && (
+            <p className="text-[12px] text-zinc-500">暂无已授予的命令</p>
+          )}
+        </div>
+      </Section>
+    </Panel>
+  );
+}
+
 function SkillsCard() {
   const state = useResource<{
     catalog?: Array<{
@@ -2042,6 +2124,7 @@ const CONTENT: Record<string, () => ReactNode> = {
   sessions: () => <SessionsCard />,
   models: () => <ModelsCard />,
   skills: () => <SkillsCard />,
+  grants: () => <GrantsCard />,
   resources: () => <ResourcesCard />,
   updates: () => <UpdatesCard />,
   preferences: () => <PreferencesCard />,

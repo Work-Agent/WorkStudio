@@ -84,6 +84,8 @@ async function assistantCommand(
       return command('agent', sessionsResource(), 'abort');
     case 'session.answerAsk':
       return command('agent', sessionsResource(), 'answerAsk', input);
+    case 'session.answerPermission':
+      return command('agent', sessionsResource(), 'answerPermission', input);
     case 'session.retry':
       return command('agent', sessionsResource(), 'retry', input);
     case 'session.compact':

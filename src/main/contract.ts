@@ -5,13 +5,21 @@
  * 具体传输（ipcMain / preload / net）不进入契约。
  */
 
-import type { CallErrorCode, CallResult, ChangeType } from '@work-studio/sdk';
+import type {
+  CallErrorCode,
+  CallResult,
+  ChangeType,
+  CommandDenialDetails,
+} from '@work-studio/sdk';
 export type {
   CallError,
   CallErrorCode,
   CallResult,
   ChangeType,
+  CommandDenialDetails,
+  CommandDenialReason,
   DomainUpdate,
+  GrantScope,
 } from '@work-studio/sdk';
 
 /** 系统视图种类：内容页统一归 page。 */
@@ -65,24 +73,34 @@ export function exitCodeOf(code: CallErrorCode): number {
 
 export class CallFailure extends Error {
   readonly code: CallErrorCode;
+  readonly details?: CommandDenialDetails;
 
-  constructor(code: CallErrorCode, message: string) {
+  constructor(
+    code: CallErrorCode,
+    message: string,
+    details?: CommandDenialDetails,
+  ) {
     super(message);
     this.name = 'CallFailure';
     this.code = code;
+    this.details = details;
   }
 }
 
 export function failure(
   code: CallErrorCode,
   message: string,
+  details?: CommandDenialDetails,
 ): CallResult<never> {
-  return { ok: false, error: { code, message } };
+  return {
+    ok: false,
+    error: details ? { code, message, details } : { code, message },
+  };
 }
 
 export function errorResult(error: unknown): CallResult<never> {
   if (error instanceof CallFailure) {
-    return failure(error.code, error.message);
+    return failure(error.code, error.message, error.details);
   }
   return failure(
     'failed',

@@ -22,7 +22,13 @@ import type { TransportRouter } from '../transport/router.ts';
 import { TransportAccess } from '../transport/access.ts';
 import type { Address } from '../registry/address.ts';
 import { parseAddress } from '../registry/address.ts';
-import type { CommandContext, CommandInput } from '../registry/command.ts';
+import {
+  commandSignatureOf,
+  type AgentExposure,
+  type CommandContext,
+  type CommandInput,
+  type GrantScope,
+} from '../registry/command.ts';
 import type { DomainRegistry, Target } from '../registry/registry.ts';
 import type { Resource } from '../registry/resource.ts';
 import type { ResourceForestService } from '../domains/workspace/resources.ts';
@@ -52,6 +58,23 @@ export interface PluginManagerOptions {
 export interface PluginRegistration {
   package: PluginPackage;
   contribution: PluginContribution;
+}
+
+/** 非法 maxGrant 按最严格的 once 处理，避免插件笔误放大授权。 */
+function normalizeMaxGrant(value: unknown): GrantScope {
+  if (value === undefined) return 'always';
+  if (value === 'once' || value === 'session' || value === 'always') {
+    return value;
+  }
+  return 'once';
+}
+
+function exposureOf(
+  command: PluginContribution['commands'][string],
+): AgentExposure {
+  if (command.expose?.agent === true) return 'allow';
+  if (command.expose?.agent === false) return 'deny';
+  return 'default';
 }
 
 export class PluginManager {
@@ -140,6 +163,10 @@ export class PluginManager {
     // Biz 命令地址固定为 <domain>/<domain>/<action>：CLI 只有 domain 与 action，
     // 具体的 ref 放进入参，由域自己解释。
     const commandResource = domainName;
+    // 技能门只看真实装好的 SKILL.md，不信任清单自述。
+    const ownerHasSkills = (pkg.manifest.skills ?? []).some((dir) =>
+      existsSync(join(pkg.root, dir, 'SKILL.md')),
+    );
 
     if (!this.settings.has(id)) {
       this.settings.set(id, this.options.store?.readSettings(id) ?? {});
@@ -167,7 +194,9 @@ export class PluginManager {
           settings.command('set', {
             summary: '更新插件设置',
             args: {},
+            ownerType: 'plugin',
             // 插件命令默认不进助手；设置写入只供插件页面调用。
+            // 插件命令不带 agentExposure 时按 deny 处理。
             agentExposed: false,
             run: (input) => {
               const next = this.applySettings(id, input);
@@ -197,13 +226,28 @@ export class PluginManager {
           for (const [key, command] of Object.entries(contribution.commands)) {
             const dot = key.indexOf('.');
             const action = dot < 0 ? key : key.slice(dot + 1);
+            const decl = { summary: command.summary, args: command.args ?? {} };
+            const agentExposure = exposureOf(command);
+            // agent:false 优先，maxGrant 无意义，统一按缺省值记录。
+            const maxGrant =
+              agentExposure === 'deny'
+                ? 'always'
+                : normalizeMaxGrant(command.expose?.maxGrant);
             registry.declareCommand({
               address: { domain: domainName, resource: commandResource },
               action,
-              decl: { summary: command.summary, args: command.args ?? {} },
+              decl,
               owner: id,
-              // 插件命令默认不向助手开放；文本读取走资源适配器。
-              agentExposed: command.expose?.agent === true,
+              ownerType: 'plugin',
+              agentExposure,
+              maxGrant,
+              ownerHasSkills,
+              commandSignature: commandSignatureOf(
+                decl,
+                agentExposure,
+                maxGrant,
+              ),
+              pluginVersion: pkg.version,
               run: (input, ctx) =>
                 command.run(
                   input as PluginCommandInput,

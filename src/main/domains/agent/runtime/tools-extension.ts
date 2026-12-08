@@ -21,6 +21,8 @@ export function createAgentToolsExtension(
   workspaceId: string,
   /** Ask Card：受技能「提问建议」闸门约束的选项式提问。 */
   ask: (request: AskRequest) => Promise<AskAnswer>,
+  /** 会话地址键：授权卡按会话结算。 */
+  sessionId?: () => string,
 ): InlineExtension {
   const definitions: ToolDefinition[] = [
     defineTool({
@@ -93,12 +95,17 @@ export function createAgentToolsExtension(
       name: 'bash',
       label: '执行命令',
       description:
-        'The write channel: run an engine command in line form ws <domain>/<resource> <action> <ref> [--arg value]. Not an OS shell; the skill for the document type names the command and its arguments.',
+        'The write channel: run an engine command in line form ws <domain>/<resource> <action> <ref> [--arg value]. Not an OS shell; the skill for the document type names the command and its arguments. Some commands wait for the user to approve execution; a denial is final for that call.',
       parameters: Type.Object({
         argv: Type.Array(Type.String()),
       }),
       execute: async (_id, input) => {
-        const result = await tools.bash(input.argv, workspaceId);
+        const result = await tools.bash(
+          input.argv,
+          workspaceId,
+          sessionId?.(),
+          _id,
+        );
         return text(result.stdout, {
           exitCode: result.exitCode,
           ...(result.data === undefined ? {} : { data: result.data }),

@@ -5,14 +5,23 @@
  * 插件只实现 run，不解析 argv。
  */
 
+/** 授权卡上的参数展示方式；只影响展示，不参与校验。 */
+export type ArgDisplay = 'text' | 'ref' | 'digest' | 'secret';
+
 export type ArgSpec =
   | {
       type: 'string' | 'number' | 'boolean';
       required?: boolean;
       default?: unknown;
+      display?: ArgDisplay;
     }
-  | { type: 'locator'; scheme: string; required?: boolean }
-  | { enum: readonly string[]; default?: string };
+  | {
+      type: 'locator';
+      scheme: string;
+      required?: boolean;
+      display?: ArgDisplay;
+    }
+  | { enum: readonly string[]; default?: string; display?: ArgDisplay };
 
 export interface CommandDecl {
   summary: string;

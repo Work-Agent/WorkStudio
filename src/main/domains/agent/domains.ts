@@ -36,12 +36,16 @@ import type {
   ModelsConfigView,
   ParsedMessage,
   PendingAsk,
+  PendingPermission,
+  PermissionDecision,
   PiEventFrame,
   ProviderInfoView,
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { SessionTask } from '../../../shared/session-task.ts';
 import { stringifyToolResult } from './runtime/session-index.ts';
+import type { CommandGrantStore } from '../../registry/grant-store.ts';
+import type { GrantScope } from '../../registry/command.ts';
 
 /** 命令参数里的图片附件：只接受 data + image/* mimeType。 */
 function readImages(value: unknown): ImageAttachment[] | undefined {
@@ -328,6 +332,16 @@ export interface AskPort {
   reset(workspaceId: string): void;
 }
 
+/** 命令授权卡的结算端口：宿主实现（runtime/permission-host.ts）。 */
+export interface PermissionPort {
+  pending(workspaceId: string): PendingPermission | null;
+  answer(
+    workspaceId: string,
+    input: { id: string; decision: PermissionDecision; sessionId: string },
+  ): void;
+  cancel(workspaceId: string): void;
+}
+
 export function defineSessionsResources(
   registry: DomainRegistry,
   states: Map<string, SessionsState>,
@@ -335,6 +349,7 @@ export function defineSessionsResources(
   thinking: ThinkingState | undefined,
   resolveAgent: (workspaceId: string, key: string) => SessionAgent | null,
   asks?: AskPort,
+  permissions?: PermissionPort,
 ): {
   ensure: (workspaceId: string) => void;
   remove: (workspaceId: string) => void;
@@ -399,7 +414,11 @@ export function defineSessionsResources(
     };
   };
 
-  const aggregateSnapshot = (workspaceId: string): unknown => {
+  const aggregateSnapshot = (
+    workspaceId: string,
+    /** 工具来源的快照不携带可应答的授权卡 id：卡片只给助手页。 */
+    forAgent = false,
+  ): unknown => {
     const state = stateOf(workspaceId);
     const key = state.current;
     const agent = key ? resolveAgent(workspaceId, key) : null;
@@ -417,6 +436,10 @@ export function defineSessionsResources(
       pendingAsk: asks?.pending(workspaceId) ?? null,
       /** 侧栏引用队列：助手订阅到就取走。 */
       citations: state.citations,
+      /** 待确认授权卡：只有助手页可应答。 */
+      pendingPermission: forAgent
+        ? null
+        : (permissions?.pending(workspaceId) ?? null),
       thinking: {
         level: (agent?.getSnapshot().thinkingLevel ?? null) as string | null,
         levels:
@@ -760,7 +783,7 @@ export function defineSessionsResources(
         id: { type: 'string' },
         sessionId: { type: 'string' },
       },
-      run: async (input) => {
+      run: async (input, ctx) => {
         const file = String(input.id ?? input.sessionId ?? '');
         if (!file) throw new CallFailure('invalid', '缺少会话文件');
         // 文件不在了：只清掉这个标签，不新建会话（否则点击等于开新任务）。
@@ -775,19 +798,19 @@ export function defineSessionsResources(
           throw new CallFailure('not_found', '会话文件不存在');
         }
         await activate(file);
-        return aggregateSnapshot(workspaceId);
+        return aggregateSnapshot(workspaceId, ctx.origin.type === 'tool');
       },
     });
     resource.command('refresh', {
       summary: '刷新会话投影',
       args: {},
-      run: async () => {
+      run: async (_input, ctx) => {
         pruneOpened(state);
         state.items = await port
           .listItems(workspaceId)
           .catch(() => state.items);
         publish(workspaceId);
-        return aggregateSnapshot(workspaceId);
+        return aggregateSnapshot(workspaceId, ctx.origin.type === 'tool');
       },
     });
     resource.command('prompt', {
@@ -848,8 +871,9 @@ export function defineSessionsResources(
       run: async () => {
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
-        // 等人作答的卡片随回合一起作废：工具必须拿到取消结果，不能挂住。
+        // 等人作答 / 等确认的卡片随回合一起作废：工具必须拿到结果，不能挂住。
         asks?.cancel(workspaceId);
+        permissions?.cancel(workspaceId);
         if (entry.task) {
           entry.task.status = 'stopping';
           entry.task.stage = '正在停止';
@@ -913,6 +937,36 @@ export function defineSessionsResources(
           }
         }
         asks.answer(workspaceId, { id: String(input.id), status, answers });
+        publish(workspaceId, state.current ?? undefined);
+        return aggregateSnapshot(workspaceId);
+      },
+    });
+    resource.command('answerPermission', {
+      summary: '应答命令授权卡',
+      args: {
+        id: { type: 'string', required: true },
+        decision: {
+          enum: ['once', 'session', 'always', 'deny'],
+          required: true,
+        },
+      },
+      // 只能由助手页 UI 发起；模型不能通过 bash 自批授权。
+      agentExposed: false,
+      run: (input, ctx) => {
+        if (!permissions) throw new CallFailure('failed', '授权卡未接入');
+        if (ctx.origin.type !== 'view' || ctx.origin.viewType !== 'assistant') {
+          throw new CallFailure('denied', '只有助手页可以应答授权卡');
+        }
+        if (!ctx.origin.workspaceId || ctx.origin.workspaceId !== workspaceId) {
+          throw new CallFailure('denied', '授权卡不属于当前工作区');
+        }
+        const sessionId = state.current;
+        if (!sessionId) throw new CallFailure('denied', '没有活动会话');
+        permissions.answer(workspaceId, {
+          id: String(input.id),
+          decision: input.decision as PermissionDecision,
+          sessionId,
+        });
         publish(workspaceId, state.current ?? undefined);
         return aggregateSnapshot(workspaceId);
       },
@@ -1515,10 +1569,52 @@ export function createSkillsState(): SkillsState {
   return { active: new Set(), disabled: new Set(), catalog: [], sources: [] };
 }
 
+/** 命令授权的只读投影与撤销：授权本体在 registry/grant-store。 */
+export function defineCommandGrantsResource(
+  registry: DomainRegistry,
+  store?: CommandGrantStore,
+): void {
+  const resource = registry.define('agent').resource('commandGrants');
+  resource.snapshot(() => ({ grants: store?.list() ?? [] }));
+  // 授权管理只给设置页：模型不能在 bash 里给自己扩权或撤销用户的授权。
+  resource.command('revoke', {
+    summary: '撤销一条命令授权',
+    args: {
+      command: { type: 'string', required: true },
+      scope: { enum: ['session', 'always'], required: true },
+      workspaceId: { type: 'string' },
+    },
+    agentExposed: false,
+    run: (input) => {
+      if (!store) throw new CallFailure('failed', '命令授权未接入');
+      store.revokeCommand(
+        String(input.command),
+        input.scope as GrantScope,
+        typeof input.workspaceId === 'string' ? input.workspaceId : undefined,
+      );
+      resource.publish();
+      return { grants: store.list() };
+    },
+  });
+  resource.command('revokeAll', {
+    summary: '撤销全部命令授权',
+    args: {},
+    agentExposed: false,
+    run: () => {
+      if (!store) throw new CallFailure('failed', '命令授权未接入');
+      store.revokeAll();
+      resource.publish();
+      return { grants: store.list() };
+    },
+  });
+}
+
 export function defineSkillsResource(
   registry: DomainRegistry,
   state: SkillsState,
   host?: () => SessionAgent | null,
+  /** 技能集合变化后回调：授权卡等的等待上下文随之失效。 */
+  onChanged?: () => void,
 ): void {
   const domain = registry.define('agent');
   const resource = domain.resource('skills');
@@ -1538,6 +1634,7 @@ export function defineSkillsResource(
           )
         : [];
       state.active = new Set(names.filter((name) => !state.disabled.has(name)));
+      onChanged?.();
       const runtime = host?.();
       runtime?.skillsRef().setActive([...state.active]);
       await runtime?.reloadResources();
@@ -1563,6 +1660,7 @@ export function defineSkillsResource(
         state.disabled.add(name);
         state.active.delete(name);
       }
+      onChanged?.();
       const runtime = host?.();
       runtime?.skillsRef().setDisabled([...state.disabled]);
       await runtime?.reloadResources();

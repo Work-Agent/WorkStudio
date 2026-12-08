@@ -6,6 +6,7 @@
  */
 
 import type { ResourceAccess } from './access.ts';
+import type { GrantScope } from './grant.ts';
 
 export type CallErrorCode =
   | 'unknown'
@@ -14,9 +15,28 @@ export type CallErrorCode =
   | 'not_found'
   | 'failed';
 
+/** 命令被拒的结构化原因：工具层据此决定弹授权卡还是直接报错。 */
+export type CommandDenialReason =
+  | 'not-exposed'
+  | 'skill-inactive'
+  | 'needs-grant';
+
+export interface CommandDenialDetails {
+  reason: CommandDenialReason;
+  ownerType?: 'system' | 'plugin';
+  pluginId?: string;
+  /** domain/resource/action */
+  command?: string;
+  maxGrant?: GrantScope;
+  /** 仅用于文案：插件是否声明了技能。不参与授权判断。 */
+  hasSkills?: boolean;
+}
+
 export interface CallError {
   code: CallErrorCode;
   message: string;
+  /** 命令拒绝的结构化详情；其他错误不带。 */
+  details?: CommandDenialDetails;
 }
 
 export type CallResult<T = unknown> =

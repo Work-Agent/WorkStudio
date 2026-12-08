@@ -7,16 +7,29 @@
 
 import type { CommandDecl } from './command.ts';
 import type { PluginContext } from './context.ts';
+import type { GrantScope } from './grant.ts';
 import type { PluginResourceGroup } from './resource-tree.ts';
 import type { ResourceAdapter } from './resource.ts';
 import type { PluginScope } from './scope.ts';
 
 export type PluginCommandInput = { ref: string } & Record<string, unknown>;
 
-/** 命令的调用面控制；助手默认看不到插件命令。 */
+/**
+ * 命令对助手的暴露策略；技能未激活时所有插件命令都不可用。
+ *
+ * - `true`：技能激活后免授权直接执行（仍受 `maxGrant` 收紧）；
+ * - `false`：硬拒绝，助手看不到也调不动；
+ * - 未声明：技能激活后可见，执行前由用户授权。
+ */
 export interface PluginCommandExposure {
-  /** 是否暴露给助手命令表；缺省 false。 */
   agent?: boolean;
+  /**
+   * 命令级授权上限，缺省 `always`。
+   *
+   * 声明 `once` 表示每次执行都要确认（如删除类命令）；
+   * `session` 表示本次运行内可复用；`always` 允许持久授权。
+   */
+  maxGrant?: GrantScope;
 }
 
 export interface PluginCommand extends CommandDecl {

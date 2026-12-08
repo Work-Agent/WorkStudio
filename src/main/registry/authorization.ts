@@ -7,33 +7,65 @@
  */
 
 import { parsePluginUrl } from '../../shared/pages.ts';
-import type { Origin } from '../contract.ts';
-import type { CommandEntry, CommandInput } from './command.ts';
+import type { CommandDenialDetails, Origin } from '../contract.ts';
+import {
+  commandAccessOf,
+  commandDenialDetailsOf,
+  type CommandEntry,
+  type CommandInput,
+  type GrantReader,
+} from './command.ts';
 
 const NATIVE_ALLOW = new Set(['saveFile', 'openExternal']);
 function pluginIdOf(origin: Origin): string | null {
   return origin.type === 'view' && origin.pluginId ? origin.pluginId : null;
 }
 
+export interface CommandDenial {
+  message: string;
+  /** 只有 tool 来源带结构化原因；视图鉴权仍只用文案。 */
+  details?: CommandDenialDetails;
+}
+
 export function commandDenialOf(
   origin: Origin,
   entry: CommandEntry,
   input?: CommandInput,
-): string | null {
+  grants?: GrantReader,
+): CommandDenial | null {
   if (origin.type === 'tool') {
-    // 插件引擎命令随技能开启：选中技能 = 授权它的域给助手。
-    // 只认域级地址（<plugin>/<plugin>/<action>），插件自己的设置写入不在此列。
-    if (entry.agentExposed === false) {
-      const engine = entry.address.resource === entry.owner;
-      if (engine && origin.skills?.includes(entry.owner)) return null;
-      return `命令未向助手开放：${entry.address.domain}/${entry.address.resource}/${entry.action}`;
+    // 系统命令沿用旧规则；插件命令先过技能门，再看三态与 grant。
+    const access = commandAccessOf(entry, {
+      activeOwners: origin.skills ?? [],
+      ...(grants ? { grants } : {}),
+      ...(origin.workspaceId ? { workspaceId: origin.workspaceId } : {}),
+      input: input ?? {},
+      mode: 'dispatch',
+    });
+    if (access.allowed) return null;
+
+    const address = `${entry.address.domain}/${entry.address.resource}/${entry.action}`;
+    const reason = access.reason ?? 'not-exposed';
+    let message = `命令未向助手开放：${address}`;
+    if (reason === 'skill-inactive') {
+      message =
+        entry.ownerType === 'plugin' && entry.ownerHasSkills === false
+          ? `插件未提供技能，命令不对助手开放：${address}`
+          : `请先启用该插件的技能：${address}`;
+    } else if (reason === 'needs-grant') {
+      message = `命令需要用户授权：${address}`;
     }
-    return null;
+    return {
+      message,
+      details: commandDenialDetailsOf(entry, reason, access.maxGrant),
+    };
   }
   // 外部网页只开放「回传授权凭证」：provider 由地址决定，主进程再校验其存在。
   // 外部网页不注入 bridge，也没有任何可调用命令。
   if (origin.type === 'view' && origin.viewType === 'web') {
-    return `网页视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`;
+    return {
+      message: `网页视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`,
+    };
   }
   const pluginId = pluginIdOf(origin);
   if (!pluginId || origin.type !== 'view') return null;
@@ -63,7 +95,9 @@ export function commandDenialOf(
     const target = typeof input?.['url'] === 'string' ? input['url'] : '';
     if (parsePluginUrl(target)?.id === pluginId) return null;
   }
-  return `插件视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`;
+  return {
+    message: `插件视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`,
+  };
 }
 
 export function subscriptionDenialOf(

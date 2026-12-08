@@ -583,6 +583,56 @@ export interface PendingAsk {
 /** 技能「提问建议」状态：ok 有该节，missing 缺失（该域禁问），none 非插件技能。 */
 export type AskGuideStatus = 'ok' | 'missing' | 'none';
 
+// ─── 命令授权卡 ────────────────────────────────────────────
+
+/** 授权范围：一次 / 本工作区本次运行 / 始终。 */
+export type PermissionGrantScope = 'once' | 'session' | 'always';
+
+/** 用户在授权卡上的选择；deny 不创建 grant。 */
+export type PermissionDecision = PermissionGrantScope | 'deny';
+
+/** 授权卡上的一行参数摘要；值由宿主裁剪，不渲染模型原文。 */
+export interface PermissionInputRow {
+  name: string;
+  value: string;
+  type: 'text' | 'boolean' | 'number' | 'ref' | 'digest' | 'redacted';
+  truncated?: boolean;
+}
+
+export interface PermissionRequest {
+  command: {
+    domain: string;
+    resource: string;
+    action: string;
+    summary: string;
+    pluginId: string;
+    pluginName?: string;
+  };
+  /** 当前激活的、属于该插件的技能名。 */
+  skills?: string[];
+  input: PermissionInputRow[];
+  maxGrant: PermissionGrantScope;
+  /** default：命令未声明；max-grant：agent:true 但上限要求确认。 */
+  reason: 'default' | 'max-grant';
+  expiresAt: number | null;
+}
+
+/** 会话快照里的待确认授权卡；只有助手页可以应答。 */
+export interface PendingPermission {
+  id: string;
+  workspaceId: string;
+  /** 触发本次授权的助手会话（会话地址键）。 */
+  sessionId: string;
+  /** 触发本次授权的 bash 工具调用；无对应行时为空。 */
+  toolCallId?: string;
+  /** 创建时的命令签名与插件版本；重试前比对。 */
+  commandSignature: string;
+  pluginVersion?: string;
+  request: PermissionRequest;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
 // ─── 交互 ──────────────────────────────────────────────────
 
 /** ws:interaction:update 载荷。 */

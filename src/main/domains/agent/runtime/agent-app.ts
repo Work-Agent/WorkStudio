@@ -91,7 +91,11 @@ export interface AgentAppOptions {
   vault: SecretVault;
   skills?: SkillsManager;
   /** 按会话装配内联扩展：工具要拿会话绑定的工作区，不能做成 App 级单例。 */
-  extensionFactories?: (scope: { workspaceId: string }) => InlineExtension[];
+  extensionFactories?: (scope: {
+    workspaceId: string;
+    /** 会话地址键：工厂执行时 runtime 尚未就绪，用 getter 延迟读取。 */
+    sessionId: () => string;
+  }) => InlineExtension[];
   additionalSkillPaths?: () => string[];
   skillOwner?: (source: string) => { id: string; label: string } | null;
   /** 打开 OAuth 授权页；由宿主接到内置标签页。 */
@@ -169,8 +173,11 @@ export class AgentApp {
     return app;
   }
 
-  extensionFactoriesFor(workspaceId: string): InlineExtension[] {
-    return this.options.extensionFactories?.({ workspaceId }) ?? [];
+  extensionFactoriesFor(
+    workspaceId: string,
+    sessionId: () => string,
+  ): InlineExtension[] {
+    return this.options.extensionFactories?.({ workspaceId, sessionId }) ?? [];
   }
 
   additionalSkillPaths(): string[] {
