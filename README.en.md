@@ -399,10 +399,11 @@ plugin-docx.zip
 
 - One JSON entry per plugin; CI validates fields, id, version and sha256, then generates `index.json` on merge;
 - Entry fields: `id` / `name` / `description` / `version` / `source` / `sha256` / `repo` / `tags` / `category`; `source` must be a self-contained zip and `sha256` pins the exact artifact;
-- The app reads only its cache at startup; it fetches `index.json` when the plugin settings page opens or on manual refresh. It uses GitHub raw by default, busts the branch cache on explicit refresh, sends conditional requests, and falls back to the stale cache;
+- The app reads only its cache at startup; it fetches `index.json` when the plugin panel opens or on manual refresh. It uses the Tencent COS mirror by default and can switch to GitHub raw in the plugin panel; explicit refresh busts both branch and mirror caches, sends conditional requests, and falls back to the stale cache;
 - The catalog is for discovery only: installation always trusts the zip manifest, and the catalog id must match the manifest id;
-- The registry marks plugins that ship with the installer with `builtin: true`; packaging downloads each entry, verifies sha256, places it under `out/plugins/`, and startup seeds it into `installed/`. Their ids are reserved and external packages cannot replace them;
-- No auto-update: when the catalog version is newer than the installed version the UI shows "update"; installation only happens when the user clicks.
+- Each channel publishes a self-consistent `index.json`: entries in the COS mirror point `source` at zips inside the mirror, while the GitHub channel points at Releases. The app downloads the entry URL as-is and never rewrites it;
+- The registry marks plugins that ship with the installer with `builtin: true`; packaging downloads each entry, verifies sha256, places it under `out/plugins/`, and startup seeds it into `installed/`. Their ids are reserved and external packages cannot replace them; built-in plugins update with the app and never appear under "available / update";
+- No auto-update: when a non-built-in catalog version is newer than the installed version the UI shows "update"; installation only happens when the user clicks.
 
 The registry contract is in [`docs/plugin-registry.md`](./docs/plugin-registry.md).
 
@@ -513,21 +514,22 @@ node node_modules/electron/install.js
 
 ### 7.2 Scripts
 
-| Command              | Description                                                 |
-| -------------------- | ----------------------------------------------------------- |
-| `pnpm dev`           | Development mode with Vite HMR                              |
-| `pnpm dev:plugins`   | Sync builtin plugins, then start development mode           |
-| `pnpm run build`     | Compile main / preload / renderer into `out/`, no packaging |
-| `pnpm run preview`   | Start the app from built output (verify production build)   |
-| `pnpm run package`   | Package an unpacked app directory into `dist/`              |
-| `pnpm plugins:sync`  | Sync registry `builtin` plugins into `out/plugins/`         |
-| `pnpm icons`         | Regenerate platform icons and bitmaps from `build/icon.svg` |
-| `pnpm run make`      | Build the installer for the current platform into `dist/`   |
-| `pnpm run release`   | Build and publish (needs publish credentials)               |
-| `pnpm run typecheck` | TypeScript type check                                       |
-| `pnpm run lint`      | oxlint + oxfmt checks                                       |
-| `pnpm run lint:fix`  | Auto-fix style issues                                       |
-| `pnpm run verify`    | Run the same checks as CI (typecheck / lint / build)        |
+| Command               | Description                                                                 |
+| --------------------- | --------------------------------------------------------------------------- |
+| `pnpm dev`            | Development mode with Vite HMR                                              |
+| `pnpm dev:plugins`    | Sync builtin plugins, then start development mode                           |
+| `pnpm run build`      | Compile main / preload / renderer into `out/`, no packaging                 |
+| `pnpm run preview`    | Start the app from built output (verify production build)                   |
+| `pnpm run package`    | Package an unpacked app directory into `dist/`                              |
+| `pnpm plugins:sync`   | Sync registry `builtin` plugins into `out/plugins/`                         |
+| `pnpm plugins:mirror` | Mirror registry plugin zips and `index.json` to COS (needs COS credentials) |
+| `pnpm icons`          | Regenerate platform icons and bitmaps from `build/icon.svg`                 |
+| `pnpm run make`       | Build the installer for the current platform into `dist/`                   |
+| `pnpm run release`    | Build and publish (needs publish credentials)                               |
+| `pnpm run typecheck`  | TypeScript type check                                                       |
+| `pnpm run lint`       | oxlint + oxfmt checks                                                       |
+| `pnpm run lint:fix`   | Auto-fix style issues                                                       |
+| `pnpm run verify`     | Run the same checks as CI (typecheck / lint / build)                        |
 
 `pnpm verify` runs `typecheck → lint → build`, the same order as the CI `js` job.
 

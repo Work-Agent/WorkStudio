@@ -1,0 +1,59 @@
+name: Plugin mirror
+
+# 注册表更新后，把最新插件包与 index.json 镜像到 COS。客户端默认读镜像渠道，
+# 镜像落后会让用户看到旧版本，所以每天定时同步一次，也可以在 Actions 里手动触发。
+# 注册表在 Work-Agent/PluginRegistry，与应用的发版节奏无关，因此独立成 workflow。
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 已存在的对象也重新上传
+        type: boolean
+        default: false
+  schedule:
+    - cron: '20 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror plugins to COS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install mirror dependencies
+        # 仓库 package.json 含 workspace:* 协议，npm 无法在根目录安装；
+        # 装到临时目录后复制 node_modules，供脚本按就近规则解析。
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/plugin-mirror" --no-package-lock --no-audit \
+            --no-fund --ignore-scripts cos-nodejs-sdk-v5 undici
+          mkdir -p "$GITHUB_WORKSPACE/node_modules"
+          cp -R "$RUNNER_TEMP/plugin-mirror/node_modules/." "$GITHUB_WORKSPACE/node_modules/"
+
+      - name: Mirror registry to COS
+        env:
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COS_SECRET_ID:-}" || -z "${COS_SECRET_KEY:-}" ]]; then
+            echo "::notice::未配置 COS_SECRET_ID / COS_SECRET_KEY，跳过插件镜像。"
+            exit 0
+          fi
+          args=()
+          if [[ "$FORCE" == "true" ]]; then args+=(--force); fi
+          node scripts/plugin-mirror.mjs "${args[@]}"

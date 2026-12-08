@@ -398,10 +398,11 @@ plugin-docx.zip
 
 - 一个插件一个条目 JSON，CI 校验字段、id、版本与 sha256，合并后生成 `index.json`；
 - 条目字段：`id` / `name` / `description` / `version` / `source` / `sha256` / `repo` / `tags` / `category`；`source` 必须是自包含 zip，`sha256` 固定具体产物；
-- 应用启动只读缓存；打开插件设置页或手动刷新时才拉取 `index.json`；默认走 GitHub raw，显式刷新会穿透分支缓存；请求带条件头，失败回退缓存并标记 `stale`；
+- 应用启动只读缓存；打开插件面板或手动刷新时才拉取 `index.json`；默认从腾讯云 COS 镜像读取，可在插件面板切到 GitHub raw；显式刷新会穿透分支与镜像缓存；请求带条件头，失败回退缓存并标记 `stale`；
 - 清单只负责发现：安装仍以 zip 内的 manifest 为准，清单 id 与 manifest id 必须一致；
-- 注册表用 `builtin: true` 标记随安装包分发的插件；打包时按条目下载、校验 sha256 后放入 `out/plugins/`，启动时播种到 `installed/`，其 id 保留，外部包不可覆盖；
-- 无自动更新：目录版本高于已安装版本时显示「可更新」，用户点击后才安装。
+- 两个渠道各自提供自洽的 `index.json`：COS 镜像条目的 `source` 指向镜像内的 zip，GitHub 渠道指向 Releases；应用按条目地址下载，不改写 URL；
+- 注册表用 `builtin: true` 标记随安装包分发的插件；打包时按条目下载、校验 sha256 后放入 `out/plugins/`，启动时播种到 `installed/`，其 id 保留，外部包不可覆盖；内置插件随应用升级，不出现在「可安装 / 可更新」列表；
+- 无自动更新：非内置插件的目录版本高于已安装版本时显示「可更新」，用户点击后才安装。
 
 注册表契约见 [`docs/plugin-registry.md`](./docs/plugin-registry.md)。
 
@@ -512,21 +513,22 @@ node node_modules/electron/install.js
 
 ### 7.2 常用脚本
 
-| 命令                 | 说明                                             |
-| -------------------- | ------------------------------------------------ |
-| `pnpm dev`           | 启动开发模式（支持 Vite HMR）                    |
-| `pnpm dev:plugins`   | 先同步内置插件，再启动开发模式                   |
-| `pnpm run build`     | 仅编译三端产物到 `out/`（不打包）                |
-| `pnpm run preview`   | 用已编译产物启动应用（验证生产构建）             |
-| `pnpm run package`   | 打包为未压缩应用目录，输出到 `dist/`             |
-| `pnpm plugins:sync`  | 按注册表 `builtin` 同步内置插件到 `out/plugins/` |
-| `pnpm icons`         | 由 `build/icon.svg` 重生成各平台图标与位图       |
-| `pnpm run make`      | 生成当前平台的安装包，输出到 `dist/`             |
-| `pnpm run release`   | 构建并发布（需配置 publish 凭据）                |
-| `pnpm run typecheck` | TypeScript 类型检查                              |
-| `pnpm run lint`      | oxlint + oxfmt 代码检查                          |
-| `pnpm run lint:fix`  | 自动修复代码风格                                 |
-| `pnpm run verify`    | 一次性跑 CI 同款检查（typecheck / lint / build） |
+| 命令                  | 说明                                                    |
+| --------------------- | ------------------------------------------------------- |
+| `pnpm dev`            | 启动开发模式（支持 Vite HMR）                           |
+| `pnpm dev:plugins`    | 先同步内置插件，再启动开发模式                          |
+| `pnpm run build`      | 仅编译三端产物到 `out/`（不打包）                       |
+| `pnpm run preview`    | 用已编译产物启动应用（验证生产构建）                    |
+| `pnpm run package`    | 打包为未压缩应用目录，输出到 `dist/`                    |
+| `pnpm plugins:sync`   | 按注册表 `builtin` 同步内置插件到 `out/plugins/`        |
+| `pnpm plugins:mirror` | 把注册表插件包与 `index.json` 镜像到 COS（需 COS 凭据） |
+| `pnpm icons`          | 由 `build/icon.svg` 重生成各平台图标与位图              |
+| `pnpm run make`       | 生成当前平台的安装包，输出到 `dist/`                    |
+| `pnpm run release`    | 构建并发布（需配置 publish 凭据）                       |
+| `pnpm run typecheck`  | TypeScript 类型检查                                     |
+| `pnpm run lint`       | oxlint + oxfmt 代码检查                                 |
+| `pnpm run lint:fix`   | 自动修复代码风格                                        |
+| `pnpm run verify`     | 一次性跑 CI 同款检查（typecheck / lint / build）        |
 
 `pnpm verify` 按 `typecheck → lint → build` 顺序执行，与 CI 的 js job 同源。
 

@@ -19,6 +19,8 @@ export interface PluginRegistryEntry {
   state: PluginRegistryState;
   installedVersion?: string;
   icon?: string;
+  /** 使用说明（Markdown 原文）地址；打开详情时按需拉取。 */
+  readme?: string;
   builtin?: boolean;
   hasConfig?: boolean;
   error?: string;
@@ -38,8 +40,13 @@ export interface PluginTaskView {
   finishedAt: number | null;
 }
 
+/** 插件目录渠道：cos 为国内镜像，github 为官方 raw。 */
+export type PluginCatalogSource = 'cos' | 'github';
+
 export interface PluginCatalogView {
-  /** 当前目录地址：来源下拉框据此回显。 */
+  /** 当前渠道：来源切换据此回显。 */
+  source?: PluginCatalogSource;
+  /** 当前目录地址。 */
   url?: string;
   fetchedAt: number | null;
   stale: boolean;

@@ -11,6 +11,7 @@ import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
 } from '@work-studio/sdk';
+import type { PluginSource } from '../../../shared/plugin-sources.ts';
 import type { CatalogEntry } from '../../plugin/catalog.ts';
 import { compareVersions } from '../../plugin/catalog.ts';
 import type { PluginStore } from '../../plugin/store.ts';
@@ -40,6 +41,7 @@ export interface CatalogItemView extends CatalogEntry {
 
 export interface PluginCatalogView {
   entries: CatalogItemView[];
+  source: PluginSource;
   url: string;
   fetchedAt: number | null;
   stale: boolean;
@@ -152,11 +154,18 @@ export function definePluginResources(
     },
   });
   catalog.command('setSource', {
-    summary: '设置插件目录地址',
-    args: { url: { type: 'string' } },
+    summary: '切换插件目录来源',
+    args: {
+      source: { enum: ['cos', 'github'] },
+      url: { type: 'string' },
+    },
     run: async (input) => {
-      const url = typeof input.url === 'string' ? input.url : '';
-      const result = await service.setCatalogUrl(url);
+      const result =
+        input.source === 'cos' || input.source === 'github'
+          ? await service.setCatalogSource(input.source)
+          : await service.setCatalogUrl(
+              typeof input.url === 'string' ? input.url : '',
+            );
       catalog.publish();
       return result;
     },
@@ -233,9 +242,16 @@ export function definePluginResources(
   });
   pluginRegistry.command('setSource', {
     summary: '切换插件目录来源',
-    args: { url: { type: 'string', required: true } },
+    args: {
+      source: { enum: ['cos', 'github'] },
+      url: { type: 'string' },
+    },
     run: async (input) => {
-      await service.setCatalogUrl(String(input.url));
+      if (input.source === 'cos' || input.source === 'github') {
+        await service.setCatalogSource(input.source);
+      } else {
+        await service.setCatalogUrl(String(input.url ?? ''));
+      }
       pluginRegistry.publish();
       return null;
     },
@@ -314,6 +330,7 @@ function catalogView(
         builtin: builtinIds.has(entry.id),
       };
     }),
+    source: result.source,
     url: result.url,
     fetchedAt: result.fetchedAt,
     stale: result.stale,
@@ -358,6 +375,8 @@ function registrySnapshot(
   const catalog = service.catalog();
   const available: PluginRegistryEntry[] = [];
   for (const entry of catalog.entries) {
+    // 内置插件随安装包分发，不出现在可安装 / 可更新列表。
+    if (entry.builtin || builtinIds.has(entry.id)) continue;
     const installedVersion = versions.get(entry.id);
     if (!installedVersion) {
       available.push({
@@ -366,8 +385,9 @@ function registrySnapshot(
         version: entry.version,
         description: entry.description,
         ...(entry.icon ? { icon: entry.icon } : {}),
+        ...(entry.readme ? { readme: entry.readme } : {}),
         state: 'available',
-        builtin: builtinIds.has(entry.id),
+        builtin: false,
         hasConfig: false,
       });
       continue;
@@ -379,9 +399,10 @@ function registrySnapshot(
         version: entry.version,
         description: entry.description,
         ...(entry.icon ? { icon: entry.icon } : {}),
+        ...(entry.readme ? { readme: entry.readme } : {}),
         installedVersion,
         state: 'update',
-        builtin: builtinIds.has(entry.id),
+        builtin: false,
         hasConfig: false,
       });
     }
@@ -391,6 +412,7 @@ function registrySnapshot(
     installed,
     available,
     catalog: {
+      source: catalog.source,
       url: catalog.url,
       fetchedAt: catalog.fetchedAt,
       stale: catalog.stale,

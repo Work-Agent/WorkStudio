@@ -10,6 +10,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PluginContribution } from '@work-studio/sdk';
+import type { PluginSource } from '../../shared/plugin-sources.ts';
 import { CallFailure } from '../contract.ts';
 import type { CatalogResult } from './catalog.ts';
 import { mergeStaticCommands } from './commands.ts';
@@ -162,10 +163,16 @@ export class PluginService {
     this.notify('installed');
   }
 
-  async refreshCatalog(url?: string): Promise<CatalogResult> {
-    const result = await this.options.catalog.load(url, { fresh: true });
+  async refreshCatalog(): Promise<CatalogResult> {
+    const result = await this.options.catalog.load({ fresh: true });
     this.notify('catalog');
     return result;
+  }
+
+  /** 切换官方渠道（COS / GitHub）并立即拉取。 */
+  async setCatalogSource(source: PluginSource): Promise<CatalogResult> {
+    await this.options.catalog.setSource(source);
+    return this.refreshCatalog();
   }
 
   async setCatalogUrl(url: string): Promise<CatalogResult> {

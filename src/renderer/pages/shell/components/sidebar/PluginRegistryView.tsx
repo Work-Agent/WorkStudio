@@ -24,7 +24,7 @@ const INITIAL: PluginRegistrySnapshot = {
   revision: 0,
   installed: [],
   available: [],
-  catalog: { fetchedAt: null, stale: false },
+  catalog: { source: 'cos', fetchedAt: null, stale: false },
   task: null,
 };
 
@@ -205,6 +205,30 @@ export function PluginRegistryView({
       await run('open', { id: entry.id });
     });
 
+  // 切换渠道后要等网络刷新完成才回快照；先按目标渠道渲染，避免点了像没反应。
+  const [pendingSource, setPendingSource] = useState<'cos' | 'github' | null>(
+    null,
+  );
+  const catalogSource = pendingSource ?? state.catalog.source ?? 'cos';
+  useEffect(() => {
+    if (pendingSource && state.catalog.source === pendingSource) {
+      setPendingSource(null);
+    }
+  }, [pendingSource, state.catalog.source]);
+
+  const changeSource = (next: 'cos' | 'github'): Promise<void> => {
+    if (catalogSource === next) return Promise.resolve();
+    setPendingSource(next);
+    return act(async () => {
+      try {
+        await run('setSource', { source: next });
+      } catch (cause) {
+        setPendingSource(null);
+        throw cause;
+      }
+    });
+  };
+
   const installManual = (): Promise<void> =>
     act(async () => {
       await run('installSource', { source });
@@ -293,8 +317,6 @@ export function PluginRegistryView({
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        {/* 目录来源切换（GitHub / 国内线路）暂时下线；
-            后端 plugin/registry 的 setSource 与 shared/plugin-sources.ts 保留。 */}
         <span
           className="min-w-0 flex-1 truncate text-[11px] text-zinc-500 dark:text-zinc-400"
           title={
@@ -308,6 +330,21 @@ export function PluginRegistryView({
             : '插件目录未加载'}
           {state.catalog.stale ? ' · 离线缓存' : ''}
         </span>
+        {/* 目录来源：单个按钮显示当前渠道，点击在 COS 镜像与 GitHub 之间切换。 */}
+        <button
+          type="button"
+          data-testid="plugin-registry-source-toggle"
+          disabled={locked}
+          title={`目录来源：${
+            catalogSource === 'cos' ? '腾讯云 COS 镜像' : 'GitHub raw'
+          }，点击切换到${catalogSource === 'cos' ? ' GitHub' : ' COS 镜像'}`}
+          onClick={() =>
+            void changeSource(catalogSource === 'cos' ? 'github' : 'cos')
+          }
+          className={`${BUTTON} h-6 shrink-0`}
+        >
+          {catalogSource === 'cos' ? 'COS' : 'GitHub'}
+        </button>
         <button
           type="button"
           data-testid="plugin-registry-manual-toggle"
@@ -329,7 +366,11 @@ export function PluginRegistryView({
           刷新
         </button>
       </div>
-      {/* 目录拉取失败的提示暂时不展示：离线缓存可用，失败原因留在快照里。 */}
+      {!state.catalog.fetchedAt && state.catalog.error && (
+        <p className="px-1 text-[11px] text-amber-600 dark:text-amber-400">
+          {state.catalog.error}
+        </p>
+      )}
 
       {manualOpen && (
         <div
@@ -527,10 +568,7 @@ export function PluginRegistryView({
                   </div>
                   <button
                     type="button"
-                    // 内置插件同样要能升级：只有目录里没有新版本时才禁用。
-                    disabled={
-                      locked || (entry.builtin && entry.state !== 'update')
-                    }
+                    disabled={locked}
                     className={PRIMARY}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -539,11 +577,7 @@ export function PluginRegistryView({
                         : install(entry));
                     }}
                   >
-                    {entry.state === 'update'
-                      ? '更新'
-                      : entry.builtin
-                        ? '内置'
-                        : '安装'}
+                    {entry.state === 'update' ? '更新' : '安装'}
                   </button>
                 </div>
               </div>

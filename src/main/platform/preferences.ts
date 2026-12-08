@@ -12,6 +12,10 @@ import {
   writeJson,
   isRecord,
 } from './json.ts';
+import {
+  DEFAULT_PLUGIN_SOURCE,
+  type PluginSource,
+} from '../../shared/plugin-sources.ts';
 import type { StorageLayout } from './paths.ts';
 
 export const SETTINGS_NAMESPACE = 'workspaceStudio';
@@ -65,6 +69,8 @@ export interface UserPreferences {
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
+  /** 插件目录渠道：默认国内 COS 镜像，可切 GitHub。 */
+  pluginSource: PluginSource;
   webSearch: WebSearchPreferences;
 }
 
@@ -189,6 +195,8 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
     proxy: parseProxySetting(raw['proxy']),
     updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
     updateMode: raw['updateMode'] === 'manual' ? 'manual' : 'auto',
+    pluginSource:
+      raw['pluginSource'] === 'github' ? 'github' : DEFAULT_PLUGIN_SOURCE,
     webSearch: parseWebSearchPreferences(raw['webSearch']),
   };
 }

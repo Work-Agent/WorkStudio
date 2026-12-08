@@ -71,6 +71,20 @@ node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*
 node scripts/cos-release.mjs manifest --tag v0.3.5
 ```
 
+## 插件目录镜像
+
+插件注册表（`Work-Agent/PluginRegistry`）的 `index.json` 与最新插件包同样镜像到该桶的 `data/plugins/`，客户端默认渠道读这里。插件发版与 App 发版无关，由 `.github/workflows/plugin-mirror.yml` 每天定时同步，也可在 Actions 手动触发（`force` 可重传已存在的包）。
+
+```bash
+export COS_SECRET_ID=...
+export COS_SECRET_KEY=...
+# 国内网络访问 GitHub 可先 export HTTPS_PROXY=http://127.0.0.1:7897
+pnpm plugins:mirror                 # 上传缺失的包并刷新 data/plugins/index.json
+pnpm plugins:mirror --dry-run       # 只下载校验并打印计划，不访问 COS
+```
+
+脚本按条目 `id` / `version` 生成不可变 key，先传包后写索引；已存在的包默认跳过。镜像版索引里的 `source` 指向镜像地址，图标等外链保持原样；条目带 `readme` 时内容同步到 `data/plugins/<id>/README.md` 并改写成镜像地址。注册表条目结构与校验规则见 [docs/plugin-registry.md](docs/plugin-registry.md)。
+
 ## SDK 发布判定
 
 `scripts/release-sdk.mjs` 在 `verify` 里运行，规则：

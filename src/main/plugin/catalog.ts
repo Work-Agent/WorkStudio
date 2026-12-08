@@ -8,16 +8,26 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createLog } from '../log.ts';
-import { PLUGIN_CATALOG_SOURCES } from '../../shared/plugin-sources.ts';
+import {
+  DEFAULT_PLUGIN_SOURCE,
+  PLUGIN_CATALOG_SOURCES,
+  catalogSourceOf,
+  type PluginSource,
+} from '../../shared/plugin-sources.ts';
+import {
+  readUserPreferences,
+  writeUserPreferences,
+} from '../platform/preferences.ts';
 import { isReservedPluginId } from './manifest.ts';
 import type { StorageLayout } from '../platform/paths.ts';
 import type { PluginFetcher } from './network.ts';
 
 const log = createLog('plugin-catalog');
 
-export const DEFAULT_CATALOG_URL = PLUGIN_CATALOG_SOURCES.github;
+export const DEFAULT_CATALOG_URL =
+  PLUGIN_CATALOG_SOURCES[DEFAULT_PLUGIN_SOURCE];
 
-/** 旧默认地址：启动时迁移到 GitHub raw，避免继续使用 CDN / API 代理。 */
+/** 旧默认地址：启动时丢弃这些地址的缓存，改用当前渠道。 */
 const LEGACY_DEFAULT_URLS = new Set([
   'https://cdn.jsdelivr.net/gh/Work-Agent/PluginRegistry@main/index.json',
   'https://api.github.com/repos/Work-Agent/PluginRegistry/contents/index.json',
@@ -32,7 +42,7 @@ const FETCH_TIMEOUT = 15_000;
 export interface CatalogEntry {
   id: string;
   name: string;
-  /** 随宿主发布的插件（目录里 builtin: true）：允许以同一 id 更新。 */
+  /** 随宿主发布的插件（目录里 builtin: true）：随安装包分发，不提供安装入口。 */
   builtin?: boolean;
   description: string;
   version: string;
@@ -40,6 +50,8 @@ export interface CatalogEntry {
   sha256: string;
   repo?: string;
   icon?: string;
+  /** 使用说明（Markdown 原文）地址；打开详情时按需拉取。 */
+  readme?: string;
   category?: string;
   tags: string[];
   deprecated?: boolean;
@@ -47,6 +59,8 @@ export interface CatalogEntry {
 
 export interface CatalogResult {
   entries: CatalogEntry[];
+  /** 当前目录所属渠道；自定义地址沿用偏好里的渠道值。 */
+  source: PluginSource;
   url: string;
   fetchedAt: number | null;
   stale: boolean;
@@ -62,10 +76,11 @@ interface CatalogMeta {
 }
 
 export class PluginCatalogService {
-  private url =
-    process.env['WS_PLUGIN_CATALOG_URL']?.trim() || DEFAULT_CATALOG_URL;
+  private source: PluginSource = DEFAULT_PLUGIN_SOURCE;
+  private url: string = DEFAULT_CATALOG_URL;
   private last: CatalogResult = {
     entries: [],
+    source: DEFAULT_PLUGIN_SOURCE,
     url: this.url,
     fetchedAt: null,
     stale: false,
@@ -76,27 +91,25 @@ export class PluginCatalogService {
     private readonly fetcher: PluginFetcher = (url, init) => fetch(url, init),
   ) {}
 
-  /** 只读缓存，不联网。 */
+  /** 只读缓存，不联网；渠道取自偏好，自定义地址（测试 / 开发）沿用上次写入的 URL。 */
   async start(): Promise<void> {
+    this.source = readUserPreferences(this.layout).pluginSource;
     const meta = await this.readMeta();
     const env = process.env['WS_PLUGIN_CATALOG_URL']?.trim();
-    const target = env || meta?.url;
-    if (!env && target && LEGACY_DEFAULT_URLS.has(target)) {
-      this.url = DEFAULT_CATALOG_URL;
-      this.last = {
-        entries: [],
-        url: this.url,
-        fetchedAt: null,
-        stale: false,
-      };
-      await this.clearCache();
-      await this.writeMeta(null);
-      return;
-    }
-    if (target) this.url = target;
+    const customUrl =
+      !env &&
+      meta &&
+      !LEGACY_DEFAULT_URLS.has(meta.url) &&
+      catalogSourceOf(meta.url) === null
+        ? meta.url
+        : null;
+    this.url = env || customUrl || PLUGIN_CATALOG_SOURCES[this.source];
     if (!meta || meta.url !== this.url || meta.fetchedAt === null) {
+      // 渠道或地址变了：上一份缓存不属于当前渠道，直接丢弃。
+      if (meta && meta.url !== this.url) await this.clearCache();
       this.last = {
         entries: [],
+        source: this.source,
         url: this.url,
         fetchedAt: null,
         stale: false,
@@ -107,6 +120,7 @@ export class PluginCatalogService {
     const parsed = cached ? parseIndex(cached) : null;
     this.last = {
       entries: parsed?.entries ?? [],
+      source: this.source,
       url: this.url,
       fetchedAt: meta.fetchedAt,
       stale: false,
@@ -122,6 +136,23 @@ export class PluginCatalogService {
     return this.last.entries.find((item) => item.id === id) ?? null;
   }
 
+  /** 切换官方渠道并持久化到偏好；清掉上一渠道的缓存。 */
+  async setSource(source: PluginSource): Promise<void> {
+    this.source = source;
+    this.url = PLUGIN_CATALOG_SOURCES[source];
+    writeUserPreferences(this.layout, { pluginSource: source });
+    this.last = {
+      entries: [],
+      source,
+      url: this.url,
+      fetchedAt: null,
+      stale: false,
+    };
+    await this.clearCache();
+    await this.writeMeta(null);
+  }
+
+  /** 自定义目录地址（测试 / 本地服务）；官方渠道请用 setSource。 */
   async setUrl(value: string): Promise<void> {
     const target = value.trim();
     if (!target) {
@@ -150,9 +181,13 @@ export class PluginCatalogService {
   }
 
   async resetUrl(): Promise<void> {
+    this.source = DEFAULT_PLUGIN_SOURCE;
     this.url = DEFAULT_CATALOG_URL;
+    // 恢复默认地址等于回到默认渠道，偏好要一起写回，否则重启后又切回旧渠道。
+    writeUserPreferences(this.layout, { pluginSource: DEFAULT_PLUGIN_SOURCE });
     this.last = {
       entries: [],
+      source: DEFAULT_PLUGIN_SOURCE,
       url: this.url,
       fetchedAt: null,
       stale: false,
@@ -161,15 +196,11 @@ export class PluginCatalogService {
     await this.writeMeta(null);
   }
 
-  /** 拉取 index.json；fresh 时用查询参数绕过分支地址的缓存。 */
-  async load(
-    url?: string,
-    options: { fresh?: boolean } = {},
-  ): Promise<CatalogResult> {
-    if (url !== undefined) await this.setUrl(url);
+  /** 拉取 index.json；fresh 时用查询参数绕过分支 / 镜像缓存。 */
+  async load(options: { fresh?: boolean } = {}): Promise<CatalogResult> {
     const target = this.url;
     const requestUrl =
-      options.fresh && isBranchUrl(target) ? withCacheBust(target) : target;
+      options.fresh && needsCacheBust(target) ? withCacheBust(target) : target;
     const previous = this.last;
     const meta = await this.readMeta();
     const headers: Record<string, string> = {
@@ -190,6 +221,7 @@ export class PluginCatalogService {
       if (response.status === 304) {
         this.last = {
           ...previous,
+          source: this.source,
           url: target,
           fetchedAt: Date.now(),
           stale: false,
@@ -201,7 +233,9 @@ export class PluginCatalogService {
         });
         return this.last;
       }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new Error(httpError(response.status, this.source));
+      }
       const length = Number(response.headers.get('content-length') ?? '0');
       if (length > MAX_INDEX_BYTES) throw new Error('目录文件超过 2MB');
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -216,6 +250,7 @@ export class PluginCatalogService {
       });
       this.last = {
         entries: parsed.entries,
+        source: this.source,
         url: target,
         fetchedAt: Date.now(),
         stale: false,
@@ -228,6 +263,7 @@ export class PluginCatalogService {
       log.warn(`目录拉取失败：${target} ${raw}`);
       this.last = {
         ...previous,
+        source: this.source,
         url: target,
         stale: true,
         error: message,
@@ -283,14 +319,26 @@ export class PluginCatalogService {
   }
 }
 
-/** 分支地址（GitHub raw / CDN）显式刷新时穿透缓存。 */
-function isBranchUrl(url: string): boolean {
+/** 分支地址（GitHub raw / CDN）和 COS 加速域名显式刷新时穿透缓存。 */
+function needsCacheBust(url: string): boolean {
   try {
     const host = new URL(url).hostname;
-    return host === 'raw.githubusercontent.com' || host === 'cdn.jsdelivr.net';
+    return (
+      host === 'raw.githubusercontent.com' ||
+      host === 'cdn.jsdelivr.net' ||
+      host.endsWith('.myqcloud.com')
+    );
   } catch {
     return false;
   }
+}
+
+/** COS 镜像未发布目录时给出可操作的提示，而不是裸 403。 */
+function httpError(status: number, source: PluginSource): string {
+  if (source === 'cos' && (status === 403 || status === 404)) {
+    return '镜像尚未发布插件目录，请切换到 GitHub 或稍后重试';
+  }
+  return `HTTP ${status}`;
 }
 
 function withCacheBust(url: string): string {
@@ -374,6 +422,13 @@ function normalizeEntry(value: unknown): CatalogEntry | string {
   }
   const icon = value['icon'];
   if (icon !== undefined && typeof icon !== 'string') return 'icon 非法';
+  const readme = value['readme'];
+  if (
+    readme !== undefined &&
+    (typeof readme !== 'string' || !isHttps(readme))
+  ) {
+    return 'readme 必须是 https 链接';
+  }
   const category = value['category'];
   if (category !== undefined && typeof category !== 'string') {
     return 'category 非法';
@@ -401,6 +456,7 @@ function normalizeEntry(value: unknown): CatalogEntry | string {
     sha256,
     ...(typeof repo === 'string' ? { repo } : {}),
     ...(typeof icon === 'string' ? { icon } : {}),
+    ...(typeof readme === 'string' ? { readme } : {}),
     ...(typeof category === 'string' ? { category } : {}),
     tags: Array.isArray(tagsValue)
       ? tagsValue.filter((tag): tag is string => typeof tag === 'string')
