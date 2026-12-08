@@ -103,6 +103,26 @@ interface FileAttachment {
   name: string;
 }
 
+/** 剪贴板里的文件：Finder 复制文件时个别平台只填 files，不填 items。 */
+function readClipboardFiles(data: DataTransfer): File[] {
+  const items = Array.from(data.items)
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
+  return items.length > 0 ? items : Array.from(data.files);
+}
+
+/** 焦点在可编辑元素时保留原生粘贴，避免和输入框自身的粘贴逻辑重复。 */
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
 /** Blob → base64 附件。 */
 function readAsAttachment(
   blob: Blob,
@@ -459,6 +479,30 @@ function Assistant() {
       }
     }
   };
+
+  /**
+   * 粘贴不要求焦点在输入框：焦点不在可编辑元素时，剪贴板里的文件 / 图片
+   * 直接进入当前会话的待发附件，并把光标送回输入框。
+   */
+  const ingestRef = useRef(ingestFiles);
+  useEffect(() => {
+    ingestRef.current = ingestFiles;
+  });
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent): void => {
+      // 输入框有自己的粘贴逻辑；其它可编辑元素（如待答卡）保留原生行为。
+      if (isEditableTarget(event.target)) return;
+      const data = event.clipboardData;
+      if (!data) return;
+      const pasted = readClipboardFiles(data);
+      if (pasted.length === 0) return;
+      event.preventDefault();
+      ingestRef.current(pasted);
+      textareaRef.current?.focus();
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
 
   /** 选择文件 / 粘贴截图共用的图片入库路径。 */
   const addImages = async (files: File[]): Promise<void> => {
@@ -1106,13 +1150,7 @@ function Assistant() {
                 onPaste={(event) => {
                   const data = event.clipboardData;
                   if (!data) return;
-                  const items = Array.from(data.items)
-                    .filter((item) => item.kind === 'file')
-                    .map((item) => item.getAsFile())
-                    .filter((file): file is File => Boolean(file));
-                  // Finder 复制文件时个别平台只填 files，不填 items。
-                  const pasted =
-                    items.length > 0 ? items : Array.from(data.files);
+                  const pasted = readClipboardFiles(data);
                   if (pasted.length === 0) return;
                   // 非图片文件（Finder 复制的 docx / xlsx / md 等）直接作为附件落盘。
                   if (pasted.some((file) => !file.type.startsWith('image/'))) {
