@@ -1450,10 +1450,13 @@ export function defineModelsResources(
   providers.command('openLogin', {
     summary: '打开供应商登录页并等待回调',
     args: { providerId: { type: 'string', required: true } },
-    run: async (input) => {
+    run: async (input, ctx) => {
       const runtime = host?.();
       if (!runtime) throw new CallFailure('failed', 'agent runtime 未启动');
-      await runtime.loginViaPage(String(input.providerId));
+      await runtime.loginViaPage(
+        String(input.providerId),
+        ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined,
+      );
       sync();
       return { ok: true };
     },

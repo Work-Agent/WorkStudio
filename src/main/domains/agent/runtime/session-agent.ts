@@ -303,6 +303,10 @@ export class SessionAgent {
       }
     }
     const images = this.toImages(params.images);
+    const provider = this.session.model?.provider;
+    const generation = provider
+      ? this.app.providerCredentialGeneration(provider)
+      : 0;
     try {
       await this.session.prompt(
         this.expandSkillCommand(params.text),
@@ -310,6 +314,10 @@ export class SessionAgent {
       );
       const error = this.session.agent.state.errorMessage;
       if (error) throw new Error(error);
+    } catch (error) {
+      if (provider)
+        this.app.reportModelAuthFailure(provider, generation, error);
+      throw error;
     } finally {
       this.bridge.flush();
       this.options.onTurnFinished?.();
@@ -480,8 +488,8 @@ export class SessionAgent {
     return this.app.refreshProviderModels(providerId);
   }
 
-  async loginViaPage(providerId: string): Promise<void> {
-    await this.app.loginViaPage(providerId);
+  async loginViaPage(providerId: string, windowId?: string): Promise<void> {
+    await this.app.loginViaPage(providerId, windowId);
     this.emitStatus();
   }
 

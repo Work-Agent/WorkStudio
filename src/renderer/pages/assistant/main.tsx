@@ -38,6 +38,11 @@ import type {
 } from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
+import {
+  runSimbalinkAction,
+  SIMBALINK_PROVIDER,
+  useSimbalinkAccount,
+} from '../../shared/domains/simbalink.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import '../../shared/styles/index.css';
 import { bridge } from './bridge.ts';
@@ -217,6 +222,13 @@ interface PopupItem {
 function Assistant() {
   const shell = useShell();
   const agent = useAgent();
+  const { account } = useSimbalinkAccount();
+  const connectionState =
+    !agent?.configured || agent.provider === SIMBALINK_PROVIDER
+      ? account?.connectionState
+      : undefined;
+  const loginRequired =
+    connectionState === 'expired' || connectionState === 'authorizing';
   const task = useAppTask();
   /** 待答卡：Agent 在等人作答，卡片贴在消息流末尾。 */
   const pendingAsk = useAppPendingAsk();
@@ -672,6 +684,7 @@ function Assistant() {
       }
     }
     if (!full && attachments.length === 0) return;
+    if (loginRequired) return;
     setText('');
     setCommandTag(null);
     setImages([]);
@@ -845,6 +858,7 @@ function Assistant() {
     !currentModel.input.includes('image');
   const canSend =
     Boolean(agent?.configured) &&
+    !loginRequired &&
     !attaching &&
     (text.trim().length > 0 ||
       commandTag !== null ||
@@ -1005,7 +1019,7 @@ function Assistant() {
         onScroll={onScroll}
         className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3"
       >
-        {showEmpty && agent?.configured && (
+        {showEmpty && !connectionState && agent?.configured && (
           <div className="h-full flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-600 gap-2">
             <span className="text-[13px]">描述一个任务开始工作</span>
             <span className="text-[11px]">
@@ -1013,7 +1027,7 @@ function Assistant() {
             </span>
           </div>
         )}
-        {showEmpty && !agent?.configured && (
+        {showEmpty && !connectionState && !agent?.configured && (
           <div className="h-full flex items-center justify-center text-zinc-400 dark:text-zinc-600">
             ⚠ 未配置模型（请在模型设置中配置）
           </div>
@@ -1042,6 +1056,44 @@ function Assistant() {
           <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />
         )}
       </div>
+
+      {connectionState && (
+        <div
+          role="status"
+          data-testid="simbalink-connection"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-zinc-200 px-4 py-2 text-[12px] text-zinc-700 dark:border-zinc-800 dark:text-zinc-300"
+        >
+          <span>
+            {
+              {
+                authorizing: '等待钉钉扫码',
+                'loading-models': '正在加载模型…',
+                'model-error': '暂时无法加载 Simbalink 模型',
+                expired: 'Simbalink 登录已失效',
+              }[connectionState]
+            }
+          </span>
+          {connectionState !== 'loading-models' && (
+            <button
+              type="button"
+              className="rounded px-1 text-[#3D56E0] hover:underline dark:text-[#8ea2f5]"
+              onClick={() =>
+                void runSimbalinkAction(
+                  connectionState === 'model-error'
+                    ? 'refreshModels'
+                    : 'openLogin',
+                )
+              }
+            >
+              {connectionState === 'expired'
+                ? '重新登录'
+                : connectionState === 'authorizing'
+                  ? '返回扫码页'
+                  : '重试加载模型'}
+            </button>
+          )}
+        </div>
+      )}
 
       {task && ['failed', 'stopped', 'unconfirmed'].includes(task.status) && (
         <div className="shrink-0 px-3 pt-1 flex items-center gap-2 text-[10.5px] text-zinc-500 dark:text-zinc-400">
@@ -1272,11 +1324,13 @@ function Assistant() {
                 }`}
                 rows={inputExpanded ? undefined : 3}
                 placeholder={
-                  !agent?.configured
-                    ? '未配置模型'
-                    : commandTag
-                      ? '输入参数…'
-                      : '描述任务，或 / 命令'
+                  loginRequired
+                    ? '登录后可继续发送'
+                    : !agent?.configured
+                      ? '未配置模型'
+                      : commandTag
+                        ? '输入参数…'
+                        : '描述任务，或 / 命令'
                 }
                 value={text}
                 disabled={!agent?.configured}

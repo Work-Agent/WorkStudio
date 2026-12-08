@@ -6,7 +6,7 @@
  *   2. 打开 `loginUrl?redirect_uri=…&state=…`；
  *   3. 等 `redirect_uri` 命中：校验 state，取 access_token / refresh_token / expires_in；
  *      90 秒等不到就失败退出，避免 UI 一直挂在登录中；
- *   4. 交给调用方写密钥库，页面只看到一句「登录完成」。
+ *   4. 交给调用方保存凭证并关闭授权页，页面只显示处理进度。
  *
  * 供应商侧只需要在登录成功后把 token（或 code + 可换取的接口）带回来。
  */
@@ -20,18 +20,22 @@ export interface PageLoginCredential {
 }
 
 export interface PageLoginOptions {
-  providerId: string;
   loginUrl: string;
   openUrl(url: string): void | Promise<void>;
-  notify(message: string): void;
+  signal: AbortSignal;
   timeoutMs?: number;
 }
 
+export type OpenAuthorizationPage = (
+  url: string,
+  options: { title: string; closeOnCallback?: boolean; windowId?: string },
+) => Promise<{ activate(): Promise<void>; close(): void; closed: AbortSignal }>;
+
 /** 回跳页：落地即把带 token 的地址从地址栏 / 历史里抹掉，只留一行结果。 */
-const SUCCESS_HTML = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>登录完成</title>
+const SUCCESS_HTML = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>正在完成登录</title>
 <script>history.replaceState(null, '', '/login-done')</script>
 <body style="font:14px/1.7 system-ui;padding:48px;text-align:center;background:Canvas;color:CanvasText">
-<h2>登录完成</h2><p>凭证已交给 WorkStudio，窗口会自动关闭。</p></body>`;
+<h2>正在完成登录</h2><p>WorkStudio 正在保存授权，完成后会返回原页面。</p></body>`;
 
 const FAILURE_HTML = `<!doctype html><meta charset="utf-8"><title>登录失败</title>
 <script>history.replaceState(null, '', '/login-failed')</script>
@@ -48,21 +52,30 @@ const CALLBACK_HEADERS = {
 export async function loginViaLoopback(
   options: PageLoginOptions,
 ): Promise<PageLoginCredential> {
+  options.signal.throwIfAborted();
   const state = randomUUID();
   const { server, port } = await listen();
-  const redirectUri = `http://127.0.0.1:${port}/callback`;
-  const target = new URL(options.loginUrl);
-  target.searchParams.set('redirect_uri', redirectUri);
-  target.searchParams.set('state', state);
+  const waiting = new AbortController();
 
   try {
-    options.notify(`在打开的授权页完成登录，完成后会自动回到应用`);
-    await options.openUrl(target.href);
-    return await waitForCallback(server, {
-      state,
-      timeoutMs: options.timeoutMs ?? 90_000,
-    });
+    options.signal.throwIfAborted();
+    const target = new URL(options.loginUrl);
+    target.searchParams.set(
+      'redirect_uri',
+      `http://127.0.0.1:${port}/callback`,
+    );
+    target.searchParams.set('state', state);
+    const [credential] = await Promise.all([
+      waitForCallback(server, {
+        state,
+        timeoutMs: options.timeoutMs ?? 90_000,
+        signal: AbortSignal.any([options.signal, waiting.signal]),
+      }),
+      Promise.resolve().then(() => options.openUrl(target.href)),
+    ]);
+    return credential;
   } finally {
+    waiting.abort();
     server.close();
   }
 }
@@ -85,7 +98,7 @@ function listen(): Promise<{ server: Server; port: number }> {
 
 function waitForCallback(
   server: Server,
-  input: { state: string; timeoutMs: number },
+  input: { state: string; timeoutMs: number; signal: AbortSignal },
 ): Promise<PageLoginCredential> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -94,10 +107,13 @@ function waitForCallback(
 
     const finish = (error: Error | null, value?: PageLoginCredential): void => {
       clearTimeout(timer);
+      input.signal.removeEventListener('abort', cancel);
       server.removeAllListeners('request');
       if (error) reject(error);
       else if (value) resolve(value);
     };
+    const cancel = (): void => finish(new Error('登录已取消'));
+    input.signal.addEventListener('abort', cancel, { once: true });
 
     server.on('request', (request, response) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');

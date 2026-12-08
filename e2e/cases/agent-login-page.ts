@@ -55,6 +55,24 @@ export default defineCase({
       return provider?.configured === true;
     }, '回调后供应商仍未写入凭证');
     await ctx.expect.attribute('titlebar-user', 'data-signed-in', 'true');
+    await ctx.expect.poll(
+      async () =>
+        (await ctx.windowUrls()).every(
+          (url) => !url.startsWith('https://titan-token.simbalink.cn/login'),
+        ),
+      '凭证保存后授权页仍然打开',
+    );
+    const welcome = await ctx.waitForPage(
+      /^(work:\/\/studio\/welcome|.*pages\/welcome\/index\.html)/,
+    );
+    await ctx.expect.poll(
+      () =>
+        welcome.evaluate(
+          () =>
+            !document.querySelector('[data-testid="welcome-login-simbalink"]'),
+        ),
+      '登录后欢迎页仍提示登录',
+    );
 
     // 清理
     const logout = (await ctx.evaluate(() =>

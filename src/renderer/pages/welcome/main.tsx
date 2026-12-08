@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { FolderOpen, KeyRound, Settings, Sparkles } from 'lucide-react';
 import { command } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
+import {
+  runSimbalinkAction,
+  useSimbalinkAccount,
+} from '../../shared/domains/simbalink.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import {
   useWindowWorkspaceId,
@@ -22,6 +26,9 @@ function run(task: () => Promise<unknown>): void {
 
 function Welcome() {
   const { list, current: registryCurrent, open } = useWorkspaces();
+  const { account, ready } = useSimbalinkAccount();
+  const authorizing = account?.connectionState === 'authorizing';
+  const expired = account?.connectionState === 'expired';
   // 本窗口名下的工作区：最近激活的那个可能属于另一个窗口。
   const windowWorkspaceId = useWindowWorkspaceId();
   const current =
@@ -67,24 +74,26 @@ function Welcome() {
               选择本地目录作为当前工作区
             </div>
           </button>
-          <button
-            type="button"
-            data-testid="welcome-login-simbalink"
-            onClick={() =>
-              run(() =>
-                command('agent', 'providers', 'openLogin', {
-                  providerId: 'simbalink',
-                }),
-              )
-            }
-            className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
-          >
-            <KeyRound className="mb-3 h-5 w-5 text-[#4F6BED]" />
-            <div className="text-[13px] font-medium">登录 Simbalink</div>
-            <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              在应用内标签页完成登录，凭证只留在主进程
-            </div>
-          </button>
+          {ready && (!account?.configured || expired || authorizing) && (
+            <button
+              type="button"
+              data-testid="welcome-login-simbalink"
+              onClick={() => void runSimbalinkAction('openLogin')}
+              className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
+            >
+              <KeyRound className="mb-3 h-5 w-5 text-[#4F6BED]" />
+              <div className="text-[13px] font-medium">
+                {authorizing
+                  ? '返回扫码登录'
+                  : expired
+                    ? '重新登录 Simbalink'
+                    : '登录 Simbalink'}
+              </div>
+              <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                使用钉钉扫码连接公司模型
+              </div>
+            </button>
+          )}
           <button
             type="button"
             data-testid="welcome-open-settings"
