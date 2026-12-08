@@ -58,6 +58,7 @@ import settingsModels from '../cases/settings-models.ts';
 import tabsBulk from '../cases/tabs-bulk.ts';
 import tabsCloseOthers from '../cases/tabs-close-others.ts';
 import resourcesDiagnostics from '../cases/resources-diagnostics.ts';
+import resourcesCite from '../cases/resources-cite.ts';
 import settingsBinding from '../cases/settings-binding.ts';
 import assistantThinking from '../cases/assistant-thinking.ts';
 import assistantModels from '../cases/assistant-models.ts';
@@ -120,6 +121,7 @@ export const cases: readonly E2ECase[] = [
   tabsBulk,
   tabsCloseOthers,
   resourcesDiagnostics,
+  resourcesCite,
   settingsBinding,
   assistantThinking,
   assistantModels,

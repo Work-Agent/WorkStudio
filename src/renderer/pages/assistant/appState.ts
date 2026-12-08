@@ -9,6 +9,7 @@ import { useWindowWorkspaceId } from '../../shared/domains/workspaces.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type {
   AgentSnapshot,
+  ChatCitation,
   ImageAttachment,
   ModelOption,
   ParsedBlock,
@@ -130,6 +131,8 @@ interface SessionsAggregate {
   active?: SessionsActive;
   /** 待答卡：Agent 正在等人作答时为非空。 */
   pendingAsk?: PendingAsk | null;
+  /** 侧栏「AI 引用」队列：非空就取走，落进待发附件。 */
+  citations?: ChatCitation[];
 }
 
 function useSessions(): SessionsAggregate {
@@ -171,6 +174,11 @@ export function useAppTask(): SessionTask | null {
 /** 待答的 Ask Card（一次一卡：同一窗口最多一张）。 */
 export function useAppPendingAsk(): PendingAsk | null {
   return useSessions().pendingAsk ?? null;
+}
+
+/** 待取引用：由助手取走后清空（侧栏「AI 引用」的去向）。 */
+export function useAppCitations(): ChatCitation[] {
+  return useSessions().citations ?? [];
 }
 
 export function useAppModels(): ModelOption[] | null {

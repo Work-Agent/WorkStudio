@@ -23,6 +23,7 @@ import { askConfirm, askInput } from '../../../../shared/api/dialog.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useActiveWorkspaceId } from '../../domains/windows.ts';
+import { useScene } from '../../domains/scene.ts';
 import { groupIconOf } from './groupIcon.ts';
 import { formatTime } from './time.ts';
 
@@ -49,6 +50,10 @@ function menuItemsOf(target: MenuTarget): Array<{
   }
   const ref = typeof node.meta?.['ref'] === 'string' ? node.meta['ref'] : '';
   const items = [{ id: 'open', label: '打开' }];
+  // 引用是「把这份材料带进对话」：目录没有内容可读，不列。
+  if (node.type === 'file' && ref.startsWith('file://')) {
+    items.push({ id: 'cite', label: 'AI引用' });
+  }
   if (ref.startsWith('file://')) {
     items.push(
       { id: 'reveal', label: '在文件管理器中显示' },
@@ -324,6 +329,7 @@ export function ResourceTree({
   collapsed?: boolean;
 }) {
   const wsId = useActiveWorkspaceId();
+  const { patch } = useScene();
   const [state, setState] = useState<Record<string, boolean>>({});
   const menuTarget = useRef<MenuTarget | null>(null);
 
@@ -339,6 +345,17 @@ export function ResourceTree({
     try {
       if (actionId === 'open' && target.node) {
         await openResourceNode(target.node);
+        return;
+      }
+      if (actionId === 'cite') {
+        // 引用落进主进程队列，助手取走即成为待发附件；面板收起时一并展开。
+        // 图标跟着节点走：树上是插件自带的 icon.svg，chip 上就是它。
+        const icon = target.node?.icon;
+        await command('agent', `${wsId}/sessions`, 'cite', {
+          ref,
+          ...(typeof icon === 'string' ? { icon } : {}),
+        });
+        patch({ aiOpen: true });
         return;
       }
       if (actionId === 'reveal') {

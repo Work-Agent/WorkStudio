@@ -149,11 +149,11 @@ Conclusion: the primary subject is files, sessions are the process, plugins are 
 
 The workbench follows “material → processing → checking deliverables”:
 
-| Area                  | Responsibility                                                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Left material sidebar | Expand sources inline and find by name or path; keep material accessible while management pages are open            |
-| Central content       | Documents, websites and welcome; capability management and settings each reuse a management tab                     |
-| Right assistant       | Open conversation tabs, execution state, tool steps and deliverables to inspect; full history is managed separately |
+| Area                  | Responsibility                                                                                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Left material sidebar | Expand sources inline and find by name or path; keep material accessible while management pages are open; the context menu's “AI reference” drops a file into the assistant composer |
+| Central content       | Documents, websites and welcome; capability management and settings each reuse a management tab                                                                                      |
+| Right assistant       | Open conversation tabs, execution state, tool steps and deliverables to inspect; full history is managed separately                                                                  |
 
 The title-bar background and address display move the main window between displays. Buttons retain normal clicks, and a dedicated action copies the address.
 The welcome page selects registered workspaces or another directory. Unavailable directories are identified and custom names survive switching.

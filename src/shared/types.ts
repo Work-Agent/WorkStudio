@@ -27,6 +27,24 @@ export interface ImageAttachment {
   mimeType: string;
 }
 
+/**
+ * 侧栏「AI 引用」投进输入框的一条引用。
+ *
+ * 图片带字节，直接当视觉输入；其余只记地址，由 agent 的 read 工具打开。
+ */
+export interface ChatCitation {
+  type: 'file' | 'image';
+  name: string;
+  /** 工作区内相对路径，工作区外绝对路径：agent 读得到的那份地址。 */
+  ref: string;
+  path: string;
+  mimeType?: string;
+  /** 仅 `type: 'image'`：base64，不含 data: 前缀。 */
+  data?: string;
+  /** 文件类附件的类型图标（data URL，系统图标）；取不到就没有。 */
+  icon?: string;
+}
+
 /** 模型设置页视图（models.json 脱敏形态；apiKey 永不回传）。 */
 export interface ModelConfigView {
   id: string;

@@ -27,6 +27,7 @@ import {
 import type {
   AskAnswer,
   AskStatus,
+  ChatCitation,
   CommandResponse,
   ImageAttachment,
   ResizeDirection,
@@ -48,7 +49,7 @@ import {
   tabLabel,
 } from './format.ts';
 import { useMessages } from './messages.ts';
-import { useAppTask, useAppPendingAsk } from './appState.ts';
+import { useAppTask, useAppPendingAsk, useAppCitations } from './appState.ts';
 import { useAgent, useModels, useSessions, useShell } from './session.ts';
 
 // 浮动圆角依赖视图透明：页面画布与 body 不得有底色（面板底色由根容器负责）。
@@ -101,6 +102,8 @@ interface FileAttachment {
   /** 工作区内是相对路径，工作区外是绝对路径；无来源的才落在附件目录。 */
   ref: string;
   name: string;
+  /** 插件自带的图标（plugin:// 或 data: URL）：chip 显示整张图，文件名靠悬停提示。 */
+  icon?: string;
 }
 
 /** 剪贴板里的文件：Finder 复制文件时个别平台只填 files，不填 items。 */
@@ -149,11 +152,11 @@ function readAsAttachment(
  * 主进程的 pi 不再做缩放（其 Worker 在打包产物里不可用），尺寸必须在这里保证。
  */
 async function readImageAttachment(
-  file: File,
+  blob: Blob,
 ): Promise<ImageAttachment | null> {
-  const rawType = file.type || 'image/png';
+  const rawType = blob.type || 'image/png';
   try {
-    const bitmap = await createImageBitmap(file);
+    const bitmap = await createImageBitmap(blob);
     const scale = Math.min(
       1,
       IMAGE_MAX_DIMENSION / Math.max(bitmap.width, bitmap.height),
@@ -161,10 +164,10 @@ async function readImageAttachment(
     if (
       RAW_IMAGE_TYPES.has(rawType) &&
       scale === 1 &&
-      file.size <= IMAGE_PNG_PASS_BYTES
+      blob.size <= IMAGE_PNG_PASS_BYTES
     ) {
       bitmap.close();
-      return readAsAttachment(file, rawType);
+      return readAsAttachment(blob, rawType);
     }
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -173,7 +176,7 @@ async function readImageAttachment(
     if (!ctx) {
       bitmap.close();
       return RAW_IMAGE_TYPES.has(rawType)
-        ? readAsAttachment(file, rawType)
+        ? readAsAttachment(blob, rawType)
         : null;
     }
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -191,7 +194,7 @@ async function readImageAttachment(
   } catch {
     // 解不了的格式（HEIC/SVG 等）交给上层提示，别把原始字节塞给模型。
     return RAW_IMAGE_TYPES.has(rawType)
-      ? readAsAttachment(file, rawType)
+      ? readAsAttachment(blob, rawType)
       : null;
   }
 }
@@ -208,6 +211,8 @@ function Assistant() {
   const task = useAppTask();
   /** 待答卡：Agent 在等人作答，卡片贴在消息流末尾。 */
   const pendingAsk = useAppPendingAsk();
+  /** 侧栏「AI 引用」的队列：非空就取走，落进待发附件。 */
+  const citations = useAppCitations();
   const ui = shell?.ui;
   const activePath = ui?.activePath ?? null;
   const [closedPaths, setClosedPaths] = useState<Set<string>>(new Set());
@@ -503,6 +508,71 @@ function Assistant() {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, []);
+
+  /**
+   * 侧栏「AI 引用」：引用在主进程排成队列（跨渲染进程），这里取走并落进待发附件。
+   *
+   * 取走即清空，队列不会堆叠；图片带字节走内联视觉输入，其余只记路径
+   * （提交时以 `[附件] ref` 注记给 agent）。
+   */
+  useEffect(() => {
+    if (citations.length === 0) return;
+    void (async () => {
+      const result = await bridge
+        ?.cmd<ChatCitation[]>('session.takeCitations')
+        .catch(() => null);
+      if (!result?.ok) return;
+      const taken = result.data ?? [];
+      if (taken.length === 0) return;
+      // 引用来的图同样过一遍入库前的压缩：尺寸与格式的保证只在一个地方。
+      const citedImages: ImageAttachment[] = [];
+      for (const item of taken) {
+        if (item.type !== 'image' || !item.data) continue;
+        const bytes = Uint8Array.from(atob(item.data), (char) =>
+          char.charCodeAt(0),
+        );
+        const attachment = await readImageAttachment(
+          new Blob([bytes], { type: item.mimeType ?? 'image/png' }),
+        );
+        if (attachment) citedImages.push(attachment);
+      }
+      const citedFiles = taken.flatMap((item): FileAttachment[] =>
+        item.type === 'file'
+          ? [
+              {
+                path: item.path,
+                ref: item.ref,
+                name: item.name,
+                ...(item.icon ? { icon: item.icon } : {}),
+              },
+            ]
+          : [],
+      );
+      const imageRoom = Math.max(0, MAX_IMAGES - images.length);
+      if (citedImages.length > imageRoom) {
+        notifyError(`最多添加 ${MAX_IMAGES} 张图片`, 'attachment');
+      }
+      if (imageRoom > 0) {
+        setImages((current) =>
+          [...current, ...citedImages].slice(0, MAX_IMAGES),
+        );
+      }
+      const fileRoom = Math.max(0, MAX_FILES - files.length);
+      if (citedFiles.length > fileRoom) {
+        notifyError(`最多添加 ${MAX_FILES} 个附件`, 'attachment');
+      }
+      if (fileRoom > 0) {
+        // 反复引用同一个文件时不叠成多行。
+        setFiles((current) => {
+          const fresh = citedFiles.filter(
+            (file) => !current.some((kept) => kept.ref === file.ref),
+          );
+          return [...current, ...fresh].slice(0, MAX_FILES);
+        });
+      }
+      textareaRef.current?.focus();
+    })();
+  }, [citations]);
 
   /** 选择文件 / 粘贴截图共用的图片入库路径。 */
   const addImages = async (files: File[]): Promise<void> => {
@@ -1045,13 +1115,18 @@ function Assistant() {
               {files.map((file) => (
                 <div
                   key={file.path}
-                  className="group relative flex h-14 max-w-40 items-center gap-1.5 rounded border border-zinc-200 bg-zinc-50 px-2 dark:border-zinc-700 dark:bg-[#1c1e1f]"
-                  title={file.path}
+                  className="group relative flex h-14 w-14 items-center justify-center rounded border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-[#1c1e1f]"
+                  title={file.name}
                 >
-                  <FileText className="w-4 h-4 shrink-0 text-zinc-400" />
-                  <span className="truncate text-[11px] text-zinc-600 dark:text-zinc-300">
-                    {file.name}
-                  </span>
+                  {file.icon ? (
+                    <img
+                      src={file.icon}
+                      alt={file.name}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <FileText className="w-5 h-5 text-zinc-400" />
+                  )}
                   <button
                     onClick={() =>
                       setFiles((current) =>

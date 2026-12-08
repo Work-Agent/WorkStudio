@@ -7,9 +7,20 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CallFailure } from '../../contract.ts';
+import { MAX_IMAGE_BYTES, imageMimeOf } from '../../transport/image-bytes.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import { AgentContext } from './context.ts';
 import type { ToolSurface } from './tools.ts';
@@ -17,6 +28,7 @@ import type { SessionAgent } from './runtime/session-agent.ts';
 import type {
   AskAnswer,
   AskStatus,
+  ChatCitation,
   ImageAttachment,
   ModelCatalogItem,
   ModelConfigView,
@@ -77,6 +89,42 @@ function isWithin(root: string, path: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !rel.includes(`..${sep}`));
 }
 
+/** 只读文件头认格式：正文可能是 20MB 的 pptx，没必要每次引用都整个读进来。 */
+function sniffHead(path: string, length = 16): Uint8Array {
+  const fd = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(length);
+    const read = readSync(fd, buffer, 0, length, 0);
+    return new Uint8Array(buffer.subarray(0, read));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * 引用条目：图片带字节当视觉输入，其余只记地址。
+ *
+ * 超过上限的图按普通文件引用——agent 的 read 会给出「已省略内容」，
+ * 而不是把几十兆字节塞进 IPC 与消息体。
+ */
+function citationOf(input: {
+  absolute: string;
+  ref: string;
+  name: string;
+}): ChatCitation {
+  const head = { ref: input.ref, path: input.absolute, name: input.name };
+  const mime = imageMimeOf(sniffHead(input.absolute));
+  if (!mime || statSync(input.absolute).size > MAX_IMAGE_BYTES) {
+    return { type: 'file', ...head };
+  }
+  return {
+    type: 'image',
+    ...head,
+    mimeType: mime,
+    data: readFileSync(input.absolute).toString('base64'),
+  };
+}
+
 // ─── sessions ────────────────────────────────────────────────
 
 export interface SessionToolState {
@@ -104,6 +152,9 @@ export interface SessionEntryState {
   task: SessionTask | null;
 }
 
+/** 附件图标只接受可渲染的来源：插件图标走 `plugin://`，其余是内联图。 */
+const CITATION_ICON = /^(?:data:image\/|https?:\/\/|plugin:\/\/)/i;
+
 /** 工作区的会话集合：多个会话可以同时打开并各自执行。 */
 export interface SessionsState {
   readonly workspaceId: string;
@@ -114,6 +165,8 @@ export interface SessionsState {
   commands: Array<{ name: string; description?: string; source?: string }>;
   taskSeq: number;
   draftSeq: number;
+  /** 侧栏「AI 引用」投进输入框的待取附件：助手取走即清空。 */
+  citations: ChatCitation[];
 }
 
 export function createSessionsState(workspaceId: string): SessionsState {
@@ -126,6 +179,7 @@ export function createSessionsState(workspaceId: string): SessionsState {
     commands: [],
     taskSeq: 0,
     draftSeq: 0,
+    citations: [],
   };
 }
 
@@ -361,6 +415,8 @@ export function defineSessionsResources(
       task: entry?.task ?? null,
       /** 待答卡：助手对话流内嵌渲染它。 */
       pendingAsk: asks?.pending(workspaceId) ?? null,
+      /** 侧栏引用队列：助手订阅到就取走。 */
+      citations: state.citations,
       thinking: {
         level: (agent?.getSnapshot().thinkingLevel ?? null) as string | null,
         levels:
@@ -595,6 +651,66 @@ export function defineSessionsResources(
           ref: portablePath(root, target),
           name: safeName,
         };
+      },
+    });
+    /**
+     * 侧栏「AI 引用」：把资源挂到待发附件队列。
+     *
+     * 输入框在助手视图（另一个渲染进程）里，所以只登记不发送：助手订阅到
+     * `citations` 后用 takeCitations 取走，落进当前会话的待发附件。
+     */
+    resource.command('cite', {
+      summary: '把资源引用到助手输入框',
+      args: {
+        ref: { type: 'string', required: true },
+        name: { type: 'string' },
+        /** 侧栏节点已经在用的图标（插件自带的 icon.svg）：直接放进 chip。 */
+        icon: { type: 'string' },
+      },
+      run: (input) => {
+        const wsPath = port.workspacePath(workspaceId);
+        if (!wsPath) throw new CallFailure('failed', '没有工作区');
+        const root = resolve(wsPath);
+        const raw = String(input.ref);
+        // 工作区内相对路径按工作区根解，绝对路径原样（reference 侧只给 file:// / 相对）。
+        const absolute = raw.startsWith('file://')
+          ? fileURLToPath(raw)
+          : resolve(root, raw);
+        if (!statSync(absolute, { throwIfNoEntry: false })?.isFile()) {
+          throw new CallFailure('not_found', `文件不存在：${raw}`);
+        }
+        // 工作区外：登记后可读（与 attach 同一条路），不复制文件。
+        const inside = isWithin(root, absolute);
+        if (!inside) port.allowAttachment(workspaceId, absolute);
+        const name =
+          typeof input.name === 'string' && input.name
+            ? input.name
+            : basename(absolute);
+        const citation = citationOf({
+          absolute,
+          ref: inside ? portablePath(root, absolute) : absolute,
+          name,
+        });
+        // 图片自己就是画面；其它文件带上插件自带的图标（与侧栏同一个）。
+        const icon = typeof input.icon === 'string' ? input.icon.trim() : '';
+        if (citation.type === 'file' && CITATION_ICON.test(icon)) {
+          citation.icon = icon;
+        }
+        stateOf(workspaceId).citations.push(citation);
+        publish(workspaceId);
+        return citation;
+      },
+    });
+    resource.command('takeCitations', {
+      summary: '取走待引用资源（取走即清空）',
+      args: {},
+      run: () => {
+        const state = stateOf(workspaceId);
+        if (state.citations.length === 0) return [];
+        const items = state.citations;
+        state.citations = [];
+        publish(workspaceId);
+        return items;
       },
     });
     resource.command('new', {
