@@ -79,7 +79,11 @@ export default defineCase({
           patch: { sidebarCollapsed: false },
         });
       });
-      await ctx.clickTestId('sidebar-nav-resources');
+      await ctx.evaluate(() =>
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="sidebar-back"]')
+          ?.click(),
+      );
 
       await open(pathToFileURL(files[0]!).toString(), names[0]);
       await ctx.expect.text('doc-tabs', names[0]);

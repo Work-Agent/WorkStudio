@@ -40,7 +40,9 @@ export default defineCase({
         `${workspaceId}/resources`,
       )) as Snapshot | null;
       const groups = (snapshot?.groups ?? []).filter(
-        (group) => (group.section ?? 'resources') === 'resources',
+        (group) =>
+          (group.section ?? 'resources') === 'resources' &&
+          !group.id.startsWith('sites:'),
       );
       return {
         groupIds: groups.map((group) => group.id),
@@ -60,21 +62,24 @@ export default defineCase({
         patch: { sidebarCollapsed: false },
       });
     });
-    await ctx.expect.poll(
-      async () =>
-        ctx.evaluate(() =>
-          Boolean(
-            document.querySelector('[data-testid="sidebar-nav-resources"]'),
-          ),
-        ),
-      '侧栏未展开',
+    await ctx.evaluate(() =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="sidebar-back"]')
+        ?.click(),
     );
-    await ctx.clickTestId('sidebar-nav-resources');
 
     await ctx.expect.poll(async () => {
       const view = (await ctx.evaluate(() => {
-        const tree = document.querySelector('[role="tree"]');
+        const tree = document.querySelector('[data-testid="sidebar"]');
         if (!tree) return null;
+        tree
+          .querySelectorAll<HTMLButtonElement>(
+            '[data-testid="sidebar-tree-group"]',
+          )
+          .forEach((group) => {
+            if (group.parentElement?.getAttribute('aria-expanded') === 'false')
+              group.click();
+          });
         tree
           .querySelectorAll('[data-testid="sidebar-tree-dir"]')
           .forEach((node) => {
@@ -96,7 +101,7 @@ export default defineCase({
         };
       })) as TreeView | null;
       if (!view) return false;
-      if (view.groups.join() !== expected.groupIds.join()) {
+      if (view.groups.sort().join() !== [...expected.groupIds].sort().join()) {
         throw new Error(
           `groups expected=${expected.groupIds.join(',')} actual=${view.groups.join(',')} tree=${view.text}`,
         );

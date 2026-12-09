@@ -28,7 +28,9 @@ export function PaneSplitter() {
       {/* 与 TabsBar / SidebarNav / 助手 tabs 下边框同一条线 */}
       <div
         className="absolute left-0 right-0 h-px bg-zinc-200 dark:bg-zinc-800 pointer-events-none"
-        style={{ top: 'calc(var(--wb-tabbar-h) - 1px)' }}
+        style={{
+          top: 'calc(var(--wb-resource-toolbar-h) + var(--wb-tabbar-h) - 1px)',
+        }}
       />
       {/* 视觉线体：1px 常显分隔线，hover / 拖拽时变靛蓝 */}
       <div

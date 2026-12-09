@@ -1,7 +1,7 @@
 import { defineCase } from '../runner/contract.ts';
 
 /**
- * 侧栏只有一个搜索入口：文件 / 内容在面板内部切换；
+ * 侧栏只有一个搜索入口：文件、内容和任务在面板内部切换；
  * 搜索结束后返回资料树与已保存网页。
  */
 export default defineCase({
@@ -48,7 +48,7 @@ export default defineCase({
     );
 
     await ctx.clickTestId('sidebar-back');
-    await ctx.expect.attribute('sidebar-nav-resources', 'data-active', 'true');
+    await ctx.expect.attribute('sidebar-nav-search', 'data-active', 'false');
     await ctx.expect.poll(
       async () =>
         ctx.evaluate(

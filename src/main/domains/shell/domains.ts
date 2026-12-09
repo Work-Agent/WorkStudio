@@ -334,6 +334,8 @@ export function defineViewsResources(
     const name = viewsResourceName(windowId);
     if (domain.resourceOf(name)) return;
     const records = recordsOf(windowId);
+    const list = domain.resource(name);
+    list.snapshot(() => [...records.values()]);
     // 视图自己消失（登录回调页自关、页面自己 window.close）：全是 inactive 时
     // 回到用户上一个位置。手动关标签走 `close` 命令，那里的相邻标签语义优先。
     closedOffs.get(windowId)?.();
@@ -344,12 +346,12 @@ export function defineViewsResources(
         const wasActive = activeIds.get(windowId) === closedId;
         if (wasActive) activeIds.delete(windowId);
         const next = takeRecent(windowId, closedId);
-        if (wasActive && next) activate(windowId, next);
+        if (wasActive && next) {
+          activate(windowId, next);
+          list.publish();
+        }
       }) ?? (() => undefined),
     );
-    const list = domain.resource(name);
-    list.snapshot(() => [...records.values()]);
-
     /** 关标签即释放它打开的资源：`closeRef` 才会被走到。 */
     const releaseRef = (
       url: string | undefined,

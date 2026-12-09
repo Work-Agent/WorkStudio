@@ -124,10 +124,8 @@ export class IpcChannel {
     ipcMain.removeHandler(BRIDGE_CHANNELS.fileToken);
   }
 
-  /** Dispatcher 的投递出口：viewId → 对应的 webContents。 */
-  sendUpdate(viewId: string, update: DomainUpdate): void {
-    const senderId = this.origins.senderOfView(viewId);
-    if (!senderId) return;
+  /** Dispatcher 的投递出口：发送方标识对应的 webContents。 */
+  sendUpdate(senderId: string, update: DomainUpdate): void {
     const target = webContents.fromId(Number(senderId));
     if (!target || !deliverable(target)) return;
     target.send(BRIDGE_CHANNELS.update, update);

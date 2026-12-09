@@ -64,7 +64,7 @@ export interface NextAppOptions {
   /** 首次启动选工作区目录（原生面板）。 */
   pickWorkspace?: () => Promise<string | null>;
   /** 覆盖默认 IPC 投递（测试或自定义通道）。 */
-  sendUpdate?(viewId: string, update: DomainUpdate): void;
+  sendUpdate?(senderId: string, update: DomainUpdate): void;
   /** Electron shell 宿主；不传则只保留结构投影。 */
   shell?: Omit<ShellHostOptions, 'origins'>;
 }
@@ -207,7 +207,7 @@ export class NextApp {
       ...(options.ipcLog === undefined ? {} : { log: options.ipcLog }),
       sendUpdate:
         options.sendUpdate ??
-        ((viewId, update) => ipc?.sendUpdate(viewId, update)),
+        ((senderId, update) => ipc?.sendUpdate(senderId, update)),
     });
     ipc = new IpcChannel(this.dispatcher, this.origins, pluginFiles);
     this.ipc = ipc;

@@ -5,15 +5,18 @@ interface LayoutRecord {
   scene?: { sidebarCollapsed?: boolean; aiOpen?: boolean };
   snapshot?: {
     window?: { width: number; height: number };
+    globalNav?: { width: number };
     sidebar?: { width: number };
-    resourcePane?: { width: number };
+    resourcePane?: { x: number; width: number };
+    resourceToolbar?: { y: number; height: number };
+    resourceContent?: { y: number };
     assistantVisible?: boolean;
   };
 }
 
 export default defineCase({
   id: 'window.defaults',
-  title: '主窗口默认尺寸、标题与三栏布局',
+  title: '主窗口默认尺寸、标题与四列布局',
   tags: ['ci', 'playwright-only'],
   async run(ctx) {
     const view = await ctx.evaluate(() => ({
@@ -27,7 +30,8 @@ export default defineCase({
         document.documentElement,
       ).getPropertyValue('--wb-resource-w'),
     }));
-    if (view.width !== 1440 || view.height !== 900) {
+    // 屏幕工作区可能限制原生窗口高度，布局快照需跟随实际高度。
+    if (view.width !== 1440 || view.height < 600 || view.height > 900) {
       throw new Error(`默认窗口尺寸错误：${view.width}×${view.height}`);
     }
     if (view.title !== 'WorkStudio') {
@@ -36,7 +40,7 @@ export default defineCase({
     if (view.sidebarWidth.trim() !== '240px') {
       throw new Error(`默认侧栏宽度错误：${view.sidebarWidth}`);
     }
-    if (view.resourceWidth.trim() !== '780px') {
+    if (view.resourceWidth.trim() !== '724px') {
       throw new Error(`默认资源宽度错误：${view.resourceWidth}`);
     }
     const urls = await ctx.windowUrls();
@@ -57,7 +61,12 @@ export default defineCase({
       return (
         record?.snapshot?.assistantVisible === true &&
         record.snapshot.window?.width === 1440 &&
-        record.snapshot.sidebar?.width === 240
+        record.snapshot.window?.height === view.height &&
+        record.snapshot.globalNav?.width === 56 &&
+        record.snapshot.sidebar?.width === 240 &&
+        record.snapshot.resourcePane?.x === 296 &&
+        record.snapshot.resourceToolbar?.y === 40 &&
+        record.snapshot.resourceContent?.y === 116
       );
     }, '默认布局快照不正确');
   },

@@ -18,10 +18,12 @@ import {
   ASSISTANT_MIN_W,
   COLLAPSE_THRESHOLD_PX,
   DEFAULT_LEFT_PX,
+  GLOBAL_NAV_WIDTH,
   LEFT_COLLAPSED_PX,
   LEFT_MAX_RATIO,
   LEFT_MIN_DRAG_PX,
   LEFT_MIN_RATIO,
+  RESOURCE_TOOLBAR_HEIGHT,
   RIGHT_MAX_RATIO,
   RIGHT_MIN_RATIO,
   TABBAR_HEIGHT,
@@ -82,30 +84,45 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
     width: w,
     height: Math.max(0, h - TITLEBAR_HEIGHT),
   };
+  const globalNav: Rect = {
+    ...workbench,
+    width: Math.min(GLOBAL_NAV_WIDTH, w),
+  };
   const sidebar: Rect = {
-    x: 0,
+    x: globalNav.width,
     y: workbench.y,
     width: leftWidth,
     height: workbench.height,
   };
   // 右侧把手由助手视图内的原生边缘条承担；资源视图与助手视图直接相接。
   const resourcePane: Rect = {
-    x: leftWidth,
+    x: sidebar.x + sidebar.width,
     y: workbench.y,
-    width: Math.max(0, workbench.width - leftWidth - rightDockWidth),
+    width: Math.max(
+      0,
+      workbench.width - sidebar.x - sidebar.width - rightDockWidth,
+    ),
     height: workbench.height,
   };
-  const tabbar: Rect = {
+  const resourceToolbar: Rect = {
     x: resourcePane.x,
     y: resourcePane.y,
     width: resourcePane.width,
+    height: RESOURCE_TOOLBAR_HEIGHT,
+  };
+  const tabbar: Rect = {
+    ...resourceToolbar,
+    y: resourceToolbar.y + resourceToolbar.height,
     height: TABBAR_HEIGHT,
   };
   const resourceContent: Rect = {
     x: resourcePane.x,
-    y: resourcePane.y + TABBAR_HEIGHT,
+    y: tabbar.y + tabbar.height,
     width: resourcePane.width,
-    height: Math.max(0, resourcePane.height - TABBAR_HEIGHT),
+    height: Math.max(
+      0,
+      resourcePane.height - resourceToolbar.height - tabbar.height,
+    ),
   };
   const assistantDock: Rect = {
     x: workbench.width - rightDockWidth,
@@ -125,8 +142,10 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
     window: { width: w, height: h },
     titlebar: { x: 0, y: 0, width: w, height: TITLEBAR_HEIGHT },
     workbench,
+    globalNav,
     sidebar,
     resourcePane,
+    resourceToolbar,
     tabbar,
     resourceContent,
     assistantDock,

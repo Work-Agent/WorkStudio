@@ -8,6 +8,9 @@
 /** TitleBar 高度（与 WCO 覆盖层高度同源；titlebar.ts 复用）。 */
 export const TITLEBAR_HEIGHT = 40;
 
+export const GLOBAL_NAV_WIDTH = 56;
+export const RESOURCE_TOOLBAR_HEIGHT = 40;
+
 /** 分隔条让位：原生视图在 DOM 之上，必须给 DOM 把手留出可命中空间（把手 11px，取半+1）。 */
 export const SPLITTER_GAP = 6;
 

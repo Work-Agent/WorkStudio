@@ -159,7 +159,11 @@ export const captureCase = defineCase({
       }
 
       // 展开资料栏中的已保存网页（运行采集时分组可能已经自动展开）。
-      await ctx.clickTestId('sidebar-nav-resources');
+      await ctx.evaluate(() =>
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="sidebar-back"]')
+          ?.click(),
+      );
       await ctx.evaluate(() => {
         const toggle = document.querySelector<HTMLButtonElement>(
           '[data-testid="saved-webpages-toggle"]',

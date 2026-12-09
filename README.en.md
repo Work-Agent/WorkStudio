@@ -27,7 +27,7 @@ Users in mainland China can download from the Tencent Cloud COS mirror instead; 
 | Linux (deb)           | `WorkStudio-linux-amd64.deb`       | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-amd64.deb)       |
 | Linux (rpm)           | `WorkStudio-linux-x86_64.rpm`      | [Download](https://esim-sdk-release-usa-1301618848.cos.accelerate.myqcloud.com/data/latest/WorkStudio-linux-x86_64.rpm)      |
 
-After installing, check for new versions under Settings → About & Updates; updates are automatic by default (checked at startup, the page opens and downloads automatically when a new version exists) and can be switched to manual, while the update source defaults to the COS mirror and can be switched to GitHub Releases.
+Choose Updates in the far-left navigation to check for, download, and install a new version. Automatic updates are enabled by default. The app checks for and downloads new versions in the background at startup. While the app is running, it checks every hour and highlights Updates when a newer version is available. The update source defaults to the COS mirror and can be switched to GitHub Releases.
 
 ## 1. Where we are
 
@@ -149,14 +149,15 @@ Conclusion: the primary subject is files, sessions are the process, plugins are 
 
 The workbench follows “material → processing → checking deliverables”:
 
-| Area                  | Responsibility                                                                                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Left material sidebar | Expand local documents, business plugins and saved pages inline, or use search. The context menu’s AI reference adds a file to the assistant composer |
-| Central content       | Documents, websites and welcome; capability management and settings each reuse a management tab                                                       |
-| Right assistant       | Open conversation tabs, execution state, tool steps and deliverables to inspect; full history is managed separately                                   |
+| Area                 | Responsibility                                                                                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Global navigation    | Return to the workbench, check for and install updates, open settings, sign in or view the account                                                                                                          |
+| Workspace navigation | Switch workspaces, start or resume tasks, search tasks and materials, and expand DingTalk approvals, local documents and saved pages. The context menu’s AI reference adds a file to the assistant composer |
+| Central content      | The address bar and tabs show documents, websites, approvals, welcome and settings                                                                                                                          |
+| Right assistant      | Conversation tabs, execution state, tool steps and deliverables to inspect. Each workspace remembers whether the assistant is open                                                                          |
 
-The title-bar background and address display move the main window between displays. Buttons retain normal clicks, and a dedicated action copies the address.
-The welcome page selects registered workspaces or another directory. Unavailable directories are identified and custom names survive switching.
+Drag the title bar to move the main window between displays. The address bar is in the central content area.
+Use the welcome page to switch workspaces, choose a directory, or sign in to Simbalink by scanning with DingTalk. Unavailable directories are identified and custom names survive switching.
 Closing, rereading, bulk closing, switching workspaces and quitting protect drafts with save/discard/cancel. External changes and failed saves preserve drafts and allow saving a copy.
 
 ## 4. Overall architecture
@@ -595,7 +596,7 @@ After packaging, CI verifies the signing identity (Developer ID Application) and
 
 The mainland-China mirror is optional: configure `COS_SECRET_ID` / `COS_SECRET_KEY` (Tencent Cloud COS credentials). Without them the mirror upload is skipped and only the GitHub Release is published.
 
-In-app updates check for and install versions from the settings page; updates are automatic by default (checked at startup, the page opens and downloads automatically when a new version exists) and can be switched to manual, while the source defaults to the Tencent Cloud COS mirror and can be switched to GitHub Releases — COS in mainland China, GitHub overseas. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable, with permanent download URLs under `data/latest/`. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
+The Updates button in the global navigation can check for, download, and install a new version directly. Supported builds restart to install, and other builds open the system installer. In automatic mode, checks and downloads at startup happen in the background. While running, the app checks every hour in the background and highlights Updates when a new version is available. Manual mode is also available. The default source is the Tencent Cloud COS mirror, with GitHub Releases available as an alternative. Both sources perform silent replacement via electron-updater (zip on macOS, exe on Windows, AppImage on Linux); the COS mirror uses `data/latest.json` to locate the version directory, which also hosts `latest*.yml` and the installers, all publicly readable, with permanent download URLs under `data/latest/`. Installations from deb / rpm cannot self-update. The first upgrade from an ad-hoc build requires installing a signed build manually once.
 
 ### 7.5 Stack
 

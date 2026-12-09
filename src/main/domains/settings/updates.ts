@@ -201,6 +201,7 @@ export class UpdatesService {
   private readonly listeners = new Set<() => void>();
   private controller: AbortController | null = null;
   private busy = false;
+  private updateTask: Promise<UpdateStatus> | null = null;
 
   private status: UpdateStatus = {
     phase: 'idle',
@@ -233,8 +234,32 @@ export class UpdatesService {
     return SILENT_CAPABLE ? this.checkAuto() : this.checkHttp();
   }
 
-  download(): Promise<UpdateStatus> {
-    return this.status.silent ? this.downloadAuto() : this.downloadHttp();
+  download(openInstaller = true): Promise<UpdateStatus> {
+    return this.status.silent
+      ? this.downloadAuto()
+      : this.downloadHttp(openInstaller);
+  }
+
+  update(installationBlock: () => string | null): Promise<UpdateStatus> {
+    if (this.updateTask) return this.updateTask;
+    if (this.busy) return Promise.resolve(this.current());
+    this.updateTask = this.applyUpdate(installationBlock).finally(() => {
+      this.updateTask = null;
+    });
+    return this.updateTask;
+  }
+
+  private async applyUpdate(
+    installationBlock: () => string | null,
+  ): Promise<UpdateStatus> {
+    let status = this.current();
+    if (status.phase !== 'available' && status.phase !== 'ready') {
+      status = await this.check();
+    }
+    if (status.phase === 'available') status = await this.download(false);
+    return status.phase === 'ready'
+      ? this.install(installationBlock())
+      : status;
   }
 
   cancel(): UpdateStatus {
@@ -250,22 +275,28 @@ export class UpdatesService {
   }
 
   /** 应用更新：静默链路重启并替换；HTTP 管线打开安装包。 */
-  install(): UpdateStatus {
-    if (this.status.silent) {
-      // 未下载完成时调用 quitAndInstall 会让更新器拿到空缓存直接失败
-      if (this.status.phase !== 'ready') throw new Error('更新尚未下载完成');
-      log.info('quit and install update');
-      autoUpdater.quitAndInstall();
+  async install(blockedBy: string | null = null): Promise<UpdateStatus> {
+    if (this.status.phase !== 'ready') throw new Error('更新尚未下载完成');
+    if (blockedBy) {
+      this.patch({ message: blockedBy });
       return this.current();
     }
-    const file = this.status.file;
-    if (file) void shell.openPath(file);
+    if (this.status.silent) {
+      this.patch({ message: null });
+      log.info('quit and install update');
+      autoUpdater.quitAndInstall(true, true);
+    } else {
+      await this.open();
+    }
     return this.current();
   }
 
   /** 打开已下载的安装包（HTTP 管线）；静默链路由 install 负责。 */
-  open(): void {
-    if (this.status.file) void shell.openPath(this.status.file);
+  async open(): Promise<void> {
+    const file = this.status.file;
+    if (!file) return;
+    const error = await shell.openPath(file);
+    this.patch({ message: error ? `安装包已下载，打开失败：${error}` : null });
   }
 
   /**
@@ -275,8 +306,8 @@ export class UpdatesService {
     if (this.busy) return this.current();
     this.busy = true;
     const source = this.source();
-    const previousPhase = this.status.phase;
-    const sourceChanged = this.status.source !== source;
+    const previous = this.status;
+    const sourceChanged = previous.source !== source;
     this.patch({
       phase: 'checking',
       silent: true,
@@ -311,16 +342,7 @@ export class UpdatesService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log.warn(`update check failed (${source}): ${message}`);
-      // 已下载就绪的更新不能被一次失败的复检降级，否则「重启并安装」入口消失
-      this.patch({
-        phase:
-          previousPhase === 'ready'
-            ? 'ready'
-            : this.status.asset
-              ? 'available'
-              : 'idle',
-        message: autoErrorMessage(message),
-      });
+      this.restoreAfterCheckFailure(previous, autoErrorMessage(message));
       throw error;
     } finally {
       this.busy = false;
@@ -394,8 +416,8 @@ export class UpdatesService {
     if (this.busy) return this.current();
     this.busy = true;
     const source = this.source();
-    const previousPhase = this.status.phase;
-    const sourceChanged = this.status.source !== source;
+    const previous = this.status;
+    const sourceChanged = previous.source !== source;
     this.patch({
       phase: 'checking',
       silent: false,
@@ -421,32 +443,39 @@ export class UpdatesService {
       });
       return this.current();
     } catch (error) {
-      // 失败回滚到检查前的状态，避免状态卡在 checking（页面按钮禁用）；
-      // 已下载就绪的更新保持 ready，防止入口消失
-      this.patch({
-        phase:
-          previousPhase === 'ready'
-            ? 'ready'
-            : this.status.asset
-              ? 'available'
-              : 'idle',
-        message: error instanceof Error ? error.message : String(error),
-      });
+      this.restoreAfterCheckFailure(
+        previous,
+        error instanceof Error ? error.message : String(error),
+      );
       throw error;
     } finally {
       this.busy = false;
     }
   }
 
+  private restoreAfterCheckFailure(
+    previous: UpdateStatus,
+    message: string,
+  ): void {
+    // 同一来源沿用上一次检查结论。已下载的安装包可跨来源切换保留。
+    if (previous.source === this.status.source || previous.phase === 'ready') {
+      this.patch({ ...previous, message });
+      return;
+    }
+    this.patch({ phase: 'idle', message });
+  }
+
   /** 下载本平台安装包；失败落 error 状态并抛错。 */
-  private async downloadHttp(): Promise<UpdateStatus> {
-    if (this.busy) return this.current();
-    const asset = await this.currentAsset();
+  private async downloadHttp(openInstaller: boolean): Promise<UpdateStatus> {
+    if (this.busy || this.status.phase !== 'available') return this.current();
     this.busy = true;
-    this.controller = new AbortController();
-    const target = join(this.layout.dataRoot, 'updates', asset.name);
-    const part = `${target}.part`;
+    let part: string | null = null;
     try {
+      const asset = await this.currentAsset();
+      if (!asset) return this.current();
+      this.controller = new AbortController();
+      const target = join(this.layout.dataRoot, 'updates', asset.name);
+      part = `${target}.part`;
       await mkdir(join(this.layout.dataRoot, 'updates'), { recursive: true });
       await rm(part, { force: true });
       this.patch({ phase: 'downloading', received: 0, total: asset.size });
@@ -491,20 +520,18 @@ export class UpdatesService {
       // AppImage 需要可执行位才能运行（下载落盘默认 0644）
       if (process.platform === 'linux') await chmod(target, 0o755);
       log.info(`update downloaded: ${target}`);
-      this.patch({ phase: 'ready', received, total, file: target });
-      // 下载完打开安装包（win 运行安装器 / linux 运行 AppImage / mac 解压 zip）
-      void shell.openPath(target).then((openError) => {
-        if (openError) {
-          log.warn(`update auto open failed: ${openError}`);
-          this.patch({
-            message: `安装包已下载，自动打开失败：${openError}`,
-          });
-        }
+      this.patch({
+        phase: 'ready',
+        received,
+        total,
+        file: target,
+        message: null,
       });
+      if (openInstaller) await this.open();
       return this.current();
     } catch (error) {
       // 失败或取消都清掉半成品，避免坏文件留在 updates 目录。
-      await rm(part, { force: true });
+      if (part) await rm(part, { force: true });
       if (this.controller?.signal.aborted) {
         this.patch({ phase: 'idle', message: '下载已取消' });
         return this.current();
@@ -524,19 +551,21 @@ export class UpdatesService {
   }
 
   /** 下载前对齐来源：用户可能刚切换过更新源。 */
-  private async currentAsset(): Promise<UpdateAsset> {
+  private async currentAsset(): Promise<UpdateAsset | null> {
     const source = this.source();
     const current = this.status.asset;
     if (current && current.source === source) return current;
     const resolved = await this.resolve(source);
+    const hasUpdate = isNewer(resolved.version, this.status.current);
     this.patch({
+      phase: hasUpdate ? 'available' : 'current',
       source,
       latest: resolved.version,
       asset: resolved.asset,
       received: 0,
       total: resolved.asset.size,
     });
-    return resolved.asset;
+    return hasUpdate ? resolved.asset : null;
   }
 
   private resolve(source: UpdateSource): Promise<ResolvedUpdate> {

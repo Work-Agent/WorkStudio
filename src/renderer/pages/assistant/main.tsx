@@ -2,7 +2,7 @@
  * AI 助手视图（独立渲染进程）—— S4，主进程事实的投影。
  *
  * 形态（architecture.md §2.5）：
- *   停靠 = 单排 tabs（tabs 右端：浮动 / 新会话），无独立标题行；
+ *   停靠 = 助手标题与会话标签；
  *   浮动 = 拖拽标题栏 + 同一排 tabs；移动/缩放交主进程交互层。
  * 会话标签集合语义（打开/关闭/激活）在主进程（session.openTab / closeTabs）。
  */
@@ -21,8 +21,10 @@ import {
   Terminal,
   Minimize2,
   PanelRight,
+  PanelRightClose,
   PictureInPicture2,
   Send,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -840,7 +842,7 @@ function Assistant() {
     });
   };
 
-  const setUi = (patch: { aiFloating?: boolean }): void => {
+  const setUi = (patch: { aiFloating?: boolean; aiOpen?: boolean }): void => {
     void bridge?.cmd('ui.set', { patch });
   };
 
@@ -897,6 +899,25 @@ function Assistant() {
       }}
     >
       {!floating && <DockResizeHandle />}
+      {!floating && (
+        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-3 dark:border-zinc-800 dark:bg-[#1a1c1d]">
+          <Sparkles
+            className="size-4 text-[#4F6BED] dark:text-[#a9b7ff]"
+            aria-hidden
+          />
+          <h1 className="flex-1 text-[12px] font-semibold">助手</h1>
+          <button
+            type="button"
+            data-testid="assistant-close"
+            aria-expanded={true}
+            onClick={() => setUi({ aiOpen: false })}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] whitespace-nowrap text-zinc-600 hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-400 dark:hover:bg-zinc-800"
+          >
+            <PanelRightClose className="size-3.5" aria-hidden />
+            收起助手
+          </button>
+        </header>
+      )}
       {/* 会话标签栏（单排；浮动态此排即标题栏：把手/空白处拖拽移动） */}
       <div
         className="h-9 shrink-0 flex items-stretch border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#202124] select-none"
@@ -983,7 +1004,7 @@ function Assistant() {
           </button>
         )}
 
-        {/* 形态切换：浮动态 → 停靠；停靠态 → 浮动（收起由 TitleBar 💬 负责） */}
+        {/* 形态切换与浮动助手的收起入口。 */}
         <button
           onClick={() => setUi({ aiFloating: !floating })}
           className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829]"
@@ -995,6 +1016,19 @@ function Assistant() {
             <PictureInPicture2 className="w-3.5 h-3.5" />
           )}
         </button>
+        {floating && (
+          <button
+            type="button"
+            data-no-drag
+            data-testid="assistant-close"
+            title="收起助手"
+            aria-label="收起助手"
+            onClick={() => setUi({ aiOpen: false })}
+            className="shrink-0 border-l border-zinc-200 px-2.5 text-zinc-500 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-[#252829]"
+          >
+            <PanelRightClose className="size-3.5" aria-hidden />
+          </button>
+        )}
 
         {/* 新会话（tabs 栏右端常驻） */}
         <button

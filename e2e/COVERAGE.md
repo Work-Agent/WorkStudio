@@ -14,7 +14,7 @@
 
 | 领域   | 用户路径 / 契约                     | case                   |
 | ------ | ----------------------------------- | ---------------------- |
-| 窗口   | 默认 1440×900、标题、三栏、系统视图 | `window.defaults`      |
+| 窗口   | 默认 1440×900、标题、四列、系统视图 | `window.defaults`      |
 | 布局   | 标题栏收起侧栏 / 助手，快照同步     | `shell.panel-toggle`   |
 | 布局   | 布局 drag preview / 提交            | `shell.layout`         |
 | 布局   | `ui-state.json` 持久化              | `shell.layout-persist` |

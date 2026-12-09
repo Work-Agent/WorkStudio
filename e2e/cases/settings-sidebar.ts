@@ -2,11 +2,12 @@ import { defineCase } from '../runner/contract.ts';
 
 export default defineCase({
   id: 'settings.sidebar',
-  title: '标题栏打开设置后可按关键词查找并展开卡片',
+  title: '全局栏打开设置、搜索设置并返回工作台',
   tags: ['dev', 'ci'],
   async run(ctx) {
-    await ctx.expect.text('[data-testid="titlebar-settings"]', '设置');
-    await ctx.clickTestId('titlebar-settings');
+    await ctx.expect.text('[data-testid="global-settings"]', '设置');
+    await ctx.clickTestId('global-settings');
+    await ctx.expect.attribute('global-settings', 'aria-current', 'page');
     const page = await ctx.waitForPage(
       /^(work:\/\/studio\/settings|.*pages\/settings\/index\.html)/,
     );
@@ -46,5 +47,7 @@ export default defineCase({
     await page.expect.text('[role="status"]', '没有找到匹配的设置');
     await search('');
     await page.expect.visible('[data-page="workspaces"]');
+    await ctx.clickTestId('global-workbench');
+    await ctx.expect.attribute('global-workbench', 'aria-current', 'page');
   },
 });

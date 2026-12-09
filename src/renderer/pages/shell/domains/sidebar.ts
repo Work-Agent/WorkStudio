@@ -2,8 +2,8 @@ import { create } from 'zustand';
 
 export type SidebarView = 'main' | 'search';
 
-/** 搜索面板内部的两种检索：文件名 / 文件内容。 */
-export type SearchMode = 'files' | 'content';
+/** 搜索面板内部的检索范围。 */
+export type SearchMode = 'files' | 'content' | 'tasks';
 
 interface SidebarState {
   view: SidebarView;

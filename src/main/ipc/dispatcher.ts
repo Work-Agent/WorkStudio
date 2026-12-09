@@ -17,7 +17,7 @@ import type { Origins } from './origins.ts';
 export interface DispatcherOptions {
   log?: boolean;
   /** 把更新投递给对应视图（由 Electron 组合根绑定 webContents.send）。 */
-  sendUpdate(viewId: string, update: DomainUpdate): void;
+  sendUpdate(senderId: string, update: DomainUpdate): void;
 }
 
 type Operation = 'call' | 'send' | 'watch' | 'unwatch';
@@ -37,7 +37,6 @@ interface RequestLogEntry {
 }
 
 export class Dispatcher {
-  private readonly senders = new Map<string, string>();
   private readonly log = createLog('ipc');
 
   constructor(
@@ -69,9 +68,8 @@ export class Dispatcher {
   watch(senderId: string, addr: string): CallResult<unknown> {
     const started = Date.now();
     const origin = this.origins.of(senderId);
-    const viewId = origin?.type === 'view' ? origin.viewId : null;
     const address = parseAddress(addr);
-    if (!origin || !viewId) {
+    if (origin?.type !== 'view') {
       this.write('watch', senderId, addr, '', started, 'missing', {
         error: '未知来源',
       });
@@ -102,8 +100,8 @@ export class Dispatcher {
       return failure('unknown', `地址不存在：${addr}`);
     }
 
-    this.senders.set(viewId, senderId);
-    const snapshot = target.resource.subscribe(viewId);
+    // 视图 id 只在本窗口内唯一，各窗口可以同时打开欢迎页或助手。
+    const snapshot = target.resource.subscribe(senderId);
     // 只记大小：快照本身已经在页面里了，日志里再存一份没有意义。
     const size = describeValue(snapshot)?.length;
     this.write(
@@ -120,24 +118,18 @@ export class Dispatcher {
 
   unwatch(senderId: string, addr: string): void {
     const started = Date.now();
-    const viewId = this.viewIdOf(senderId);
     const address = parseAddress(addr);
-    if (!viewId || !address) {
+    if (this.origins.of(senderId)?.type !== 'view' || !address) {
       this.write('unwatch', senderId, addr, '', started, 'missing');
       return;
     }
-    this.registry.unsubscribe(viewId, address);
+    this.registry.unsubscribe(senderId, address);
     this.write('unwatch', senderId, addr, '', started, 'ok');
   }
 
-  /** 视图销毁：一次性撤销它的全部订阅与投递映射。 */
+  /** 视图销毁：一次性撤销这个发送方的全部订阅。 */
   releaseSender(senderId: string): void {
-    for (const [viewId, sender] of this.senders) {
-      if (sender !== senderId) continue;
-      this.senders.delete(viewId);
-      // 同一个 id 已经被新视图接管时不拆，否则会把新视图刚订的地址一并撤销。
-      this.registry.unsubscribeView(viewId);
-    }
+    this.registry.unsubscribeView(senderId);
   }
 
   private async dispatch(
@@ -203,19 +195,12 @@ export class Dispatcher {
   }
 
   private deliver(update: DomainUpdate): void {
-    for (const viewId of this.registry.subscribersOf({
+    for (const senderId of this.registry.subscribersOf({
       domain: update.domain,
       resource: update.resource,
     })) {
-      if (this.senders.has(viewId)) {
-        this.options.sendUpdate(viewId, update);
-      }
+      this.options.sendUpdate(senderId, update);
     }
-  }
-
-  private viewIdOf(senderId: string): string | null {
-    const origin = this.origins.of(senderId);
-    return origin?.type === 'view' ? origin.viewId : null;
   }
 
   private write(

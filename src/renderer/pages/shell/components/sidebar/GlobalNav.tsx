@@ -1,0 +1,213 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CircleUserRound,
+  Download,
+  LayoutGrid,
+  LoaderCircle,
+  LogIn,
+  Settings,
+} from 'lucide-react';
+import { command, useResource } from '../../../../shared/api/bridge.ts';
+import {
+  notifyError,
+  useNotificationsStore,
+} from '../../../../shared/domains/notices.ts';
+import { useSimbalinkAccount } from '../../../../shared/domains/simbalink.ts';
+import type { ViewEntry } from '../../../../../shared/types.ts';
+import { useViewCommands, useViews } from '../../domains/views.ts';
+
+const buttonClass =
+  'flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-md px-0.5 py-1 text-[11px] leading-4 text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] disabled:opacity-50';
+const navigationButtonClass = `${buttonClass} aria-[current=page]:bg-[#4F6BED]/12 aria-[current=page]:text-[#3652ca] dark:aria-[current=page]:text-[#a9b7ff]`;
+
+function isWorkbenchView(view: ViewEntry): boolean {
+  return (
+    !view.url.startsWith('work://studio/settings') &&
+    !view.id.startsWith('authorization-')
+  );
+}
+
+type WorkStudioUpdate = {
+  phase: string;
+  latest: string | null;
+  received: number;
+  total: number;
+  silent: boolean;
+  message: string | null;
+};
+
+export function GlobalNav() {
+  const { account, ready } = useSimbalinkAccount();
+  const [updating, setUpdating] = useState(false);
+  const update = useResource<WorkStudioUpdate | null>(
+    'settings',
+    'updates',
+    null,
+  );
+  const updatePending =
+    update?.phase === 'available' ||
+    update?.phase === 'downloading' ||
+    update?.phase === 'ready';
+  const downloading = update?.phase === 'downloading';
+  const downloadProgress =
+    downloading && update.total > 0
+      ? `${Math.floor((update.received / update.total) * 100)}%`
+      : '';
+  const updateLabel = downloading
+    ? downloadProgress || '下载中'
+    : updating
+      ? update?.phase === 'ready'
+        ? '安装中'
+        : '检查中'
+      : update?.phase === 'ready'
+        ? '安装'
+        : '更新';
+  const updateTitle = updatePending
+    ? `${update?.latest ? `v${update.latest} ` : ''}${update?.phase === 'ready' ? (update.silent ? '重启并安装' : '打开安装包') : downloading ? `正在下载更新 ${downloadProgress}`.trim() : '有新版本'}`
+    : update?.phase === 'current'
+      ? '当前已是最新版本'
+      : '检查并安装 WorkStudio 更新';
+  const signedIn =
+    account?.configured === true &&
+    account.connectionState !== 'expired' &&
+    account.connectionState !== 'authorizing';
+  const accountLabel = signedIn ? '账号' : '登录';
+  const views = useViews();
+  const runViewCommand = useViewCommands();
+  const active = views.find((view) => view.active);
+  const workbenchActive = !active || isWorkbenchView(active);
+  const accountActive =
+    active?.url === 'work://studio/settings/account' ||
+    (account?.connectionState === 'authorizing' &&
+      active?.id.startsWith('authorization-'));
+  const lastWorkbenchView = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (active && workbenchActive) lastWorkbenchView.current = active.id;
+  }, [active?.id, workbenchActive]);
+
+  const openPage = (pageId?: string): void => {
+    void command('settings', 'pages', 'open', pageId ? { pageId } : {}).catch(
+      (error: unknown) =>
+        notifyError(
+          error instanceof Error ? error.message : String(error),
+          'settings',
+        ),
+    );
+  };
+
+  const updateWorkStudio = async (): Promise<void> => {
+    setUpdating(true);
+    try {
+      const result = await command<WorkStudioUpdate>(
+        'settings',
+        'updates',
+        'update',
+      );
+      if (result.phase === 'ready' && result.message) {
+        useNotificationsStore.getState().push({
+          id: crypto.randomUUID(),
+          message: result.message,
+          level: 'info',
+          source: 'updates',
+        });
+      }
+    } catch (error) {
+      notifyError(
+        error instanceof Error ? error.message : String(error),
+        'updates',
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const openWorkbench = (): void => {
+    if (active && workbenchActive) return;
+    const workbenchViews = views.filter(isWorkbenchView);
+    const target =
+      workbenchViews.find((view) => view.id === lastWorkbenchView.current) ??
+      workbenchViews[0];
+    if (target) runViewCommand('views.activate', { id: target.id });
+    else openPage('welcome');
+  };
+
+  return (
+    <nav
+      aria-label="全局导航"
+      data-testid="global-nav"
+      className="shell-global-nav flex flex-col gap-1 border-r border-zinc-200 bg-zinc-100 px-1 py-1.5 dark:border-zinc-800 dark:bg-[#202124]"
+    >
+      <button
+        type="button"
+        data-testid="global-workbench"
+        className={navigationButtonClass}
+        aria-current={workbenchActive ? 'page' : undefined}
+        onClick={openWorkbench}
+      >
+        <LayoutGrid className="size-4" aria-hidden />
+        工作台
+      </button>
+      <div className="mt-auto flex flex-col gap-1 border-t border-zinc-200 pt-1.5 dark:border-zinc-800">
+        <button
+          type="button"
+          data-testid="global-updates"
+          data-update-pending={updatePending}
+          aria-label={updateTitle}
+          aria-busy={updating || downloading}
+          title={updateTitle}
+          disabled={updating || downloading || update?.phase === 'checking'}
+          className={`${buttonClass} data-[update-pending=true]:bg-[#4F6BED]/12 data-[update-pending=true]:font-semibold data-[update-pending=true]:text-[#3652ca] dark:data-[update-pending=true]:text-[#a9b7ff]`}
+          onClick={() => void updateWorkStudio()}
+        >
+          <span className="relative" aria-hidden>
+            {updating || downloading ? (
+              <LoaderCircle className="size-4 motion-safe:animate-spin" />
+            ) : (
+              <Download className="size-4" />
+            )}
+            {updatePending && !updating && !downloading && (
+              <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-[#4F6BED] dark:bg-[#a9b7ff]" />
+            )}
+          </span>
+          <span aria-live="polite">{updateLabel}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="global-settings"
+          className={navigationButtonClass}
+          aria-current={
+            !workbenchActive &&
+            !accountActive &&
+            active?.url.startsWith('work://studio/settings')
+              ? 'page'
+              : undefined
+          }
+          onClick={() => openPage()}
+        >
+          <Settings className="size-4" aria-hidden />
+          设置
+        </button>
+        <button
+          type="button"
+          data-testid="global-account"
+          data-signed-in={signedIn}
+          className={`${navigationButtonClass} data-[signed-in=false]:text-[#3652ca] dark:data-[signed-in=false]:text-[#a9b7ff]`}
+          aria-current={accountActive ? 'page' : undefined}
+          disabled={!ready}
+          title={
+            signedIn ? account.authLabel || 'Simbalink 账号' : '登录 Simbalink'
+          }
+          onClick={() => openPage('account')}
+        >
+          {signedIn ? (
+            <CircleUserRound className="size-4" aria-hidden />
+          ) : (
+            <LogIn className="size-4" aria-hidden />
+          )}
+          {accountLabel}
+        </button>
+      </div>
+    </nav>
+  );
+}

@@ -286,6 +286,7 @@ export function defineUpdatesResource(
   registry: DomainRegistry,
   state: UpdateState,
   service?: UpdatesService,
+  installationBlock: () => string | null = () => null,
 ): void {
   const resource = registry.define('settings').resource('updates');
   // 快照直接透出服务状态：静默链路的 silent / message / 安装包路径、更新源
@@ -311,6 +312,13 @@ export function defineUpdatesResource(
     args: {},
     run: service ? () => service.check() : pending('updates/check'),
   });
+  resource.command('update', {
+    summary: '检查并下载安装新版',
+    args: {},
+    run: service
+      ? () => service.update(installationBlock)
+      : pending('updates/update'),
+  });
   resource.command('download', {
     summary: '下载更新',
     args: {},
@@ -322,16 +330,18 @@ export function defineUpdatesResource(
     run: service ? () => service.cancel() : pending('updates/cancel'),
   });
   resource.command('install', {
-    summary: '重启并安装更新（macOS 静默链路）',
+    summary: '重启并安装已下载的更新',
     args: {},
-    run: service ? () => service.install() : pending('updates/install'),
+    run: service
+      ? () => service.install(installationBlock())
+      : pending('updates/install'),
   });
   resource.command('open', {
     summary: '打开已下载的更新包',
     args: {},
     run: service
-      ? () => {
-          service.open();
+      ? async () => {
+          await service.open();
           return null;
         }
       : pending('updates/open'),

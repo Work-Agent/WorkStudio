@@ -21,16 +21,6 @@ export class Origins {
     return this.bySender.get(senderId) ?? null;
   }
 
-  /** 发送方 → 视图的反查；用于把更新投递给正确的 webContents。 */
-  senderOfView(viewId: string): string | null {
-    for (const [senderId, origin] of this.bySender) {
-      if (origin.type === 'view' && origin.viewId === viewId) {
-        return senderId;
-      }
-    }
-    return null;
-  }
-
   remove(senderId: string): void {
     this.bySender.delete(senderId);
   }

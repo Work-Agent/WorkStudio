@@ -378,6 +378,19 @@ export class AgentModule implements DomainModule {
         }
       }
     };
+    this.off = registry.onUpdate((update) => {
+      if (
+        update.domain !== 'workspace' ||
+        update.resource !== 'registry' ||
+        update.type !== 'snapshot'
+      ) {
+        return;
+      }
+      const current = (update.data as { current: WorkspaceMeta | null })
+        .current;
+      if (!current?.id || !current.path) return;
+      void this.switchWorkspace(current.id);
+    });
     this.app.restoreModelConnections();
     if (current?.id && current.path) {
       this.currentWorkspaceId = current.id;
@@ -423,19 +436,6 @@ export class AgentModule implements DomainModule {
           .then(() => this.syncSkills())
           .catch((error) => console.warn('[agent] skill reload failed', error));
       }, 150);
-    });
-    this.off = registry.onUpdate((update) => {
-      if (
-        update.domain !== 'workspace' ||
-        update.resource !== 'registry' ||
-        update.type !== 'snapshot'
-      ) {
-        return;
-      }
-      const current = (update.data as { current: WorkspaceMeta | null })
-        .current;
-      if (!current?.id || !current.path) return;
-      void this.switchWorkspace(current.id);
     });
   }
 
@@ -577,13 +577,16 @@ export class AgentModule implements DomainModule {
       this.registeredWorkspaces.add(meta.id);
       this.restoreAttachments(meta.id);
       resources.ensure(meta.id);
-      const sessions = resources.stateOf(meta.id);
-      sessions.items = await this.sessionPort().listItems(meta.id);
       this.contextResources?.ensure(meta.id);
       const context = this.contexts.get(meta.id);
       if (context && context.snapshot().cwd !== meta.path) {
         context.setWorkspace(meta.path);
       }
+    }
+    // 新窗口会立即订阅任务列表，先注册全部会话资源，再读取磁盘历史。
+    for (const meta of workspaces) {
+      const sessions = resources.stateOf(meta.id);
+      sessions.items = await this.sessionPort().listItems(meta.id);
     }
     resources.publish(state?.current?.id ?? '');
   }

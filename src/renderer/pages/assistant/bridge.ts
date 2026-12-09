@@ -17,6 +17,7 @@ const fail = (message: string): CommandResponse<never> => ({
 
 async function workspaceId(): Promise<string> {
   if (!next) throw new Error('workStudio unavailable');
+  if (next.workspaceId) return next.workspaceId;
   const state = (await next.subscribe('shell', 'windows')) as {
     active: string | null;
   };

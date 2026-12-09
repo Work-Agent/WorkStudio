@@ -1,4 +1,4 @@
-/** 场景投影：写入 shell/<wsId>/layout 的 scene 字段；没有持久值时用默认三栏。 */
+/** 场景投影：写入 shell/<wsId>/layout 的 scene 字段；没有持久值时用默认布局。 */
 import { useCallback } from 'react';
 import { command, useResource } from '../../../shared/api/bridge.ts';
 import { useActiveWorkspaceId } from './windows.ts';

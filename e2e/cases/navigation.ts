@@ -2,10 +2,10 @@ import { defineCase } from '../runner/contract.ts';
 
 export default defineCase({
   id: 'navigation.sidebar',
-  title: '资料栏常驻，设置入口在标题栏',
+  title: '工作区导航常驻，全局栏可打开设置',
   tags: ['dev', 'ci'],
   async run(ctx) {
-    await ctx.clickTestId('titlebar-settings');
+    await ctx.clickTestId('global-settings');
     await ctx.expect.poll(
       async () =>
         (

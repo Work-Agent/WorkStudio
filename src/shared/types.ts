@@ -463,8 +463,10 @@ export interface LayoutSnapshot {
   window: { width: number; height: number };
   titlebar: Rect;
   workbench: Rect;
+  globalNav: Rect;
   sidebar: Rect;
   resourcePane: Rect;
+  resourceToolbar: Rect;
   tabbar: Rect;
   resourceContent: Rect;
   assistantDock: Rect;

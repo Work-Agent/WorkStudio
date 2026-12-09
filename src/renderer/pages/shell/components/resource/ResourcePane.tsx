@@ -6,15 +6,18 @@
  * 不做分栏——文档与网页内容由主进程的原生视图承载（`layout.resourceContent`）。
  */
 import { useEffect, useRef } from 'react';
-import { FileText } from 'lucide-react';
+import { FileText, Sparkles } from 'lucide-react';
 import { command } from '../../../../shared/api/bridge.ts';
 import { useViewCommands, useViewsReady } from '../../domains/views.ts';
+import { useScene } from '../../domains/scene.ts';
+import { ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
 import { typeIcon } from './typeIcon.ts';
 import { TabsBar } from './TabsBar.tsx';
 
 export function ResourcePane() {
   const { views, ready } = useViewsReady();
   const runViewCommand = useViewCommands();
+  const { scene, patch } = useScene();
   const restoring = useRef(false);
 
   // 工作区入口：快照到达且没有任何内容视图时恢复唯一欢迎页。
@@ -33,6 +36,23 @@ export function ResourcePane() {
 
   return (
     <>
+      <div className="shell-resource-toolbar flex items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-2 dark:border-zinc-800 dark:bg-[#1a1c1d]">
+        <div className="min-w-0 flex-1">
+          <ResourceToolbar />
+        </div>
+        {scene.aiOpen === false && (
+          <button
+            type="button"
+            data-testid="assistant-open"
+            aria-expanded={false}
+            onClick={() => patch({ aiOpen: true })}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium whitespace-nowrap text-[#3652ca] hover:bg-[#4F6BED]/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-[#a9b7ff]"
+          >
+            <Sparkles className="size-3.5" aria-hidden />
+            打开助手
+          </button>
+        )}
+      </div>
       {/* ── 统一标签栏 ── */}
       <div className="shell-tabbar">
         <TabsBar

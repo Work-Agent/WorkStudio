@@ -8,6 +8,7 @@ import { PaneSplitter } from './components/PaneSplitter.tsx';
 import { ShellLayout } from './components/ShellLayout.tsx';
 import { ResourcePane } from './components/resource/ResourcePane.tsx';
 import { Sidebar } from './components/sidebar/Sidebar.tsx';
+import { GlobalNav } from './components/sidebar/GlobalNav.tsx';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import { TitleBar } from './components/titlebar/TitleBar.tsx';
 
@@ -18,6 +19,7 @@ export function App() {
       <div className="shell-titlebar">
         <TitleBar />
       </div>
+      <GlobalNav />
       <div className="shell-sidebar">
         <Sidebar />
       </div>

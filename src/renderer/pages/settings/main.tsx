@@ -2091,7 +2091,7 @@ function UpdatesCard() {
             手动更新
           </Button>
           <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            自动更新：启动时检查版本，有新版本自动打开本页并下载
+            启动时后台检查并下载新版。运行中每小时检查，发现新版时提示
           </span>
         </div>
       </Section>

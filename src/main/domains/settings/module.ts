@@ -8,10 +8,17 @@
 import { app, dialog, session, shell } from 'electron';
 import { workUrl } from '../../../shared/pages.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
+import type { AgentSnapshot } from '../../../shared/types.ts';
+import type { SessionTask } from '../../../shared/session-task.ts';
 import { CallFailure } from '../../contract.ts';
 import type { Origin } from '../../contract.ts';
 import { createLog } from '../../log.ts';
-import { activeWindowId } from '../shell/domains.ts';
+import {
+  activeWindowId,
+  viewsResourceName,
+  type ViewRecord,
+  type WindowRecord,
+} from '../shell/domains.ts';
 import { UpdatesService } from './updates.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import {
@@ -50,6 +57,67 @@ export interface SettingsModuleOptions {
 }
 
 const log = createLog('settings');
+const FIRST_UPDATE_CHECK_MS = 3_000;
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1_000;
+
+type UpdateSession = {
+  snapshot?: Pick<AgentSnapshot, 'isStreaming' | 'isCompacting'> | null;
+  task?: Pick<SessionTask, 'status'> | null;
+};
+
+function isSessionBusy(session: UpdateSession | null): boolean {
+  return (
+    session?.snapshot?.isStreaming === true ||
+    session?.snapshot?.isCompacting === true ||
+    session?.task?.status === 'running' ||
+    session?.task?.status === 'stopping'
+  );
+}
+
+function installationBlock(registry: DomainRegistry): string | null {
+  const windows = registry.snapshot({
+    domain: 'shell',
+    resource: 'windows',
+  }) as { windows: WindowRecord[] } | null;
+  for (const { id } of windows?.windows ?? []) {
+    const views = registry.snapshot({
+      domain: 'shell',
+      resource: viewsResourceName(id),
+    }) as ViewRecord[] | null;
+    if (views?.some((view) => view.dirty))
+      return '更新已下载。请保存未保存的文档，再点左栏「安装」。';
+  }
+  const workspace = registry.snapshot({
+    domain: 'workspace',
+    resource: 'registry',
+  }) as { workspaces: WorkspaceMeta[] } | null;
+  for (const { id } of workspace?.workspaces ?? []) {
+    const sessions = registry.snapshot({
+      domain: 'agent',
+      resource: `${id}/sessions`,
+    }) as {
+      current?: UpdateSession['snapshot'];
+      task?: UpdateSession['task'];
+      opened?: string[];
+    } | null;
+    if (!sessions) continue;
+    const busy =
+      isSessionBusy({
+        snapshot: sessions.current ?? null,
+        task: sessions.task ?? null,
+      }) ||
+      sessions.opened?.some((path) =>
+        isSessionBusy(
+          registry.snapshot({
+            domain: 'agent',
+            resource: `${id}/session/${encodeURIComponent(path)}`,
+          }) as UpdateSession | null,
+        ),
+      );
+    if (busy) return '更新已下载。请等助手任务结束，再点左栏「安装」。';
+  }
+  return null;
+}
 
 export class SettingsModule implements DomainModule {
   readonly id = 'settings';
@@ -63,7 +131,7 @@ export class SettingsModule implements DomainModule {
   private registry: DomainRegistry | null = null;
   private off: (() => void) | null = null;
   private offUpdates: (() => void) | null = null;
-  private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private updateTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: SettingsModuleOptions) {
     this.settings = createSettingsState(options.pages ?? []);
@@ -103,7 +171,9 @@ export class SettingsModule implements DomainModule {
       (path) => this.pickDataRoot(path),
       (path) => this.pickSessionDir(path),
     );
-    defineUpdatesResource(registry, this.updates, this.updatesService);
+    defineUpdatesResource(registry, this.updates, this.updatesService, () =>
+      installationBlock(registry),
+    );
   }
 
   start(): void {
@@ -133,6 +203,10 @@ export class SettingsModule implements DomainModule {
       registry.define('settings').resource('updates').publish();
     });
     this.off = registry.onUpdate((update) => {
+      if (update.domain === 'settings' && update.resource === 'preferences') {
+        this.syncUpdateSchedule();
+        return;
+      }
       if (
         update.domain !== 'workspace' ||
         update.resource !== 'registry' ||
@@ -147,35 +221,47 @@ export class SettingsModule implements DomainModule {
         (update.data as { current: WorkspaceMeta | null }).current,
       );
     });
-    this.scheduleStartupCheck();
+    this.syncUpdateSchedule(true);
   }
 
-  /**
-   * 自动更新：启动后静默检查一次，有新版本时打开「关于与更新」并开始下载。
-   * 失败不打扰用户，设置页里仍可手动重试。
-   */
-  private scheduleStartupCheck(): void {
-    if (this.preferences.updateMode !== 'auto') return;
-    this.startupTimer = setTimeout(() => {
-      this.startupTimer = null;
-      void this.runStartupCheck();
-    }, 3_000);
+  private syncUpdateSchedule(startup = false): void {
+    if (this.preferences.updateMode === 'manual') {
+      this.clearUpdateTimer();
+    } else if (!this.updateTimer) {
+      this.scheduleUpdateCheck(FIRST_UPDATE_CHECK_MS, startup);
+    }
   }
 
-  private async runStartupCheck(): Promise<void> {
+  private scheduleUpdateCheck(delay: number, startup = false): void {
+    this.updateTimer = setTimeout(() => {
+      this.updateTimer = null;
+      void this.runScheduledUpdateCheck(startup);
+    }, delay);
+  }
+
+  private clearUpdateTimer(): void {
+    if (this.updateTimer) clearTimeout(this.updateTimer);
+    this.updateTimer = null;
+  }
+
+  private async runScheduledUpdateCheck(startup: boolean): Promise<void> {
     const registry = this.registry;
-    if (!registry) return;
+    if (!registry || this.preferences.updateMode !== 'auto') return;
+    this.scheduleUpdateCheck(UPDATE_CHECK_INTERVAL_MS);
+    const { phase } = this.updatesService.current();
+    if (phase === 'checking' || phase === 'downloading' || phase === 'ready')
+      return;
     try {
       const status = await this.updatesService.check();
-      if (status.phase !== 'available') return;
-      try {
-        await this.openPage(registry, 'updates');
-      } catch (error) {
-        log.warn(
-          `open updates page failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-      await this.updatesService.download();
+      // 运行中的定时检查只发布状态。启动时可在后台提前下载。
+      if (
+        !startup ||
+        status.phase !== 'available' ||
+        this.registry !== registry ||
+        this.preferences.updateMode !== 'auto'
+      )
+        return;
+      await this.updatesService.download(false);
     } catch (error) {
       // 网络异常等失败不打扰用户，设置页里仍可手动重试。
       log.warn(
@@ -185,8 +271,7 @@ export class SettingsModule implements DomainModule {
   }
 
   stop(): void {
-    if (this.startupTimer) clearTimeout(this.startupTimer);
-    this.startupTimer = null;
+    this.clearUpdateTimer();
     this.off?.();
     this.off = null;
     this.offUpdates?.();

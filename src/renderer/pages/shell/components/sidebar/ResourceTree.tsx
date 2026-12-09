@@ -25,6 +25,7 @@ import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useActiveWorkspaceId } from '../../domains/windows.ts';
 import { useScene } from '../../domains/scene.ts';
 import { groupIconOf } from './groupIcon.ts';
+import { SnapshotsPanel } from './SnapshotsPanel.tsx';
 import { formatTime } from './time.ts';
 
 /** 原生菜单来源；节点/分组由打开菜单时记下。 */
@@ -253,7 +254,7 @@ function GroupBlock({
   onMenu: (event: React.MouseEvent, target: MenuTarget) => void;
 }) {
   const key = `g:${group.id}`;
-  const isOpen = expanded(key, true);
+  const isOpen = expanded(key, group.definitionId !== 'docs');
   return (
     <div role="treeitem" aria-expanded={isOpen} data-group={group.id}>
       <div
@@ -445,18 +446,44 @@ export function ResourceTree({
       </div>
     );
   }
+  const renderGroup = (group: ResourceGroup) => (
+    <GroupBlock
+      key={group.id}
+      group={group}
+      wsId={wsId}
+      expanded={expanded}
+      onToggle={onToggle}
+      onMenu={openMenu}
+    />
+  );
   return (
-    <div role="tree" className="space-y-0.5">
-      {groups.map((group) => (
-        <GroupBlock
-          key={group.id}
-          group={group}
-          wsId={wsId}
-          expanded={expanded}
-          onToggle={onToggle}
-          onMenu={openMenu}
-        />
-      ))}
-    </div>
+    <>
+      <div role="tree" aria-label="业务入口" className="space-y-0.5">
+        {groups
+          .filter((group) => group.definitionId !== 'docs')
+          .map(renderGroup)}
+      </div>
+      <details open className="group/materials">
+        <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] font-semibold hover:bg-zinc-200/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:hover:bg-zinc-800 [&::-webkit-details-marker]:hidden">
+          <Folder
+            className="size-4 text-zinc-500 dark:text-zinc-400"
+            aria-hidden
+          />
+          <span className="flex-1">资料</span>
+          <ChevronRight
+            className="size-3.5 text-zinc-500 group-open/materials:rotate-90 dark:text-zinc-400"
+            aria-hidden
+          />
+        </summary>
+        <div className="ml-2 border-l border-zinc-200 pl-1.5 dark:border-zinc-800">
+          <div role="tree" aria-label="本地文档">
+            {groups
+              .filter((group) => group.definitionId === 'docs')
+              .map(renderGroup)}
+          </div>
+          <SnapshotsPanel />
+        </div>
+      </details>
+    </>
   );
 }

@@ -130,12 +130,15 @@
   --wb-titlebar-h: 40px;
   --wb-workbench-y: 40px;
   --wb-workbench-h: calc(100dvh - 40px);
+  --wb-global-nav-w: 56px;
   --wb-sidebar-w: 240px;
-  --wb-resource-x: 240px;
-  --wb-resource-w: calc(100vw - 240px);
+  --wb-resource-x: calc(var(--wb-global-nav-w) + var(--wb-sidebar-w));
+  --wb-resource-w: calc(100vw - var(--wb-resource-x));
+  --wb-resource-toolbar-h: 40px;
+  --wb-tabbar-y: 80px;
   --wb-tabbar-h: 36px;
-  --wb-content-y: 76px;
-  --wb-content-h: calc(100dvh - 76px);
+  --wb-content-y: 116px;
+  --wb-content-h: calc(100dvh - 116px);
   --wb-splitter-w: 6px;
 }
 
@@ -148,9 +151,18 @@
   z-index: 10;
 }
 
-.shell-sidebar {
+.shell-global-nav {
   position: absolute;
   left: 0;
+  top: var(--wb-workbench-y);
+  width: var(--wb-global-nav-w);
+  height: var(--wb-workbench-h);
+  z-index: 10;
+}
+
+.shell-sidebar {
+  position: absolute;
+  left: var(--wb-global-nav-w);
   top: var(--wb-workbench-y);
   width: var(--wb-sidebar-w);
   height: var(--wb-workbench-h);
@@ -158,10 +170,20 @@
   contain: layout paint;
 }
 
-.shell-tabbar {
+.shell-resource-toolbar {
   position: absolute;
   left: var(--wb-resource-x);
   top: var(--wb-workbench-y);
+  width: var(--wb-resource-w);
+  height: var(--wb-resource-toolbar-h);
+  z-index: 10;
+  contain: layout paint;
+}
+
+.shell-tabbar {
+  position: absolute;
+  left: var(--wb-resource-x);
+  top: var(--wb-tabbar-y);
   width: var(--wb-resource-w);
   height: var(--wb-tabbar-h);
   z-index: 10;
