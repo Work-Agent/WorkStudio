@@ -99,7 +99,8 @@ export async function bootstrapNext(
   const storage = createStorageLayout(dataRoot.root);
   // 安装包首次启动没有工作区：先弹原生目录面板（同时完成目录授权），
   // 不能像开发 / 测试那样把 cwd（安装包启动时是 `/`）当工作区。
-  const firstRunPicker = electronApp.isPackaged ? pickWorkspace : undefined;
+  // Electron 44 起开发态 `app.isPackaged` 也是 true，只能用 defaultApp 区分源码运行。
+  const firstRunPicker = process.defaultApp ? undefined : pickWorkspace;
   const app = new NextApp({
     dataRoot: storage.dataRoot,
     profileDir: profile.dir,

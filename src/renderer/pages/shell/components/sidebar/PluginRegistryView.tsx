@@ -15,7 +15,11 @@ import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
 } from '@work-studio/sdk';
-import { command, useResource } from '../../../../shared/api/bridge.ts';
+import {
+  command,
+  useResource,
+  workStudio,
+} from '../../../../shared/api/bridge.ts';
 import { useSidebarStore } from '../../domains/sidebar.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { rendererIcon } from '../titlebar/icons.ts';
@@ -134,6 +138,9 @@ export function PluginRegistryView({
   const setView = useSidebarStore((s) => s.setView);
   const [source, setSource] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const task = state.task;
@@ -246,6 +253,41 @@ export function PluginRegistryView({
       if (picked) setSource(picked);
     });
 
+  const pickDirectory = (): Promise<void> =>
+    act(async () => {
+      const picked = await command<string | null>(
+        'shell',
+        'native',
+        'pickDirectory',
+      );
+      if (picked) setSource(picked);
+    });
+
+  // 系统选择框无法同时选文件和目录（Windows 限制），用一个按钮弹菜单承载两种入口。
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const close = (event: PointerEvent) => {
+      if (pickerRef.current?.contains(event.target as Node)) return;
+      setPickerOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [pickerOpen]);
+
+  // 拖入 zip 或解压后的目录直接安装；路径必须从拖拽的 File 上取，浏览器不暴露它。
+  const dropFiles = (files: FileList): void => {
+    const file = files[0];
+    if (!file) return;
+    const path = workStudio()?.localPathOf(file) ?? '';
+    if (!path) {
+      notifyError('无法读取拖入文件的本地路径', 'plugin');
+      return;
+    }
+    setManualOpen(true);
+    setSource(path);
+    void act(() => run('installSource', { source: path }));
+  };
+
   const progress =
     task && task.total
       ? Math.min(100, Math.round((task.received / task.total) * 100))
@@ -305,7 +347,27 @@ export function PluginRegistryView({
   return (
     <div
       data-testid="plugin-registry"
-      className="flex flex-col gap-2 px-1 pb-2 text-[12px]"
+      onDragOver={(event) => {
+        if (locked || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        setDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          return;
+        }
+        setDragOver(false);
+      }}
+      onDrop={(event) => {
+        if (locked || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setDragOver(false);
+        dropFiles(event.dataTransfer.files);
+      }}
+      className={`flex flex-col gap-2 px-1 pb-2 text-[12px] ${
+        dragOver ? 'rounded-lg ring-1 ring-[#4F6BED]/60' : ''
+      }`}
     >
       <div className="flex items-center gap-1 px-1 pt-1">
         <button
@@ -350,7 +412,10 @@ export function PluginRegistryView({
           data-testid="plugin-registry-manual-toggle"
           aria-expanded={manualOpen}
           title={manualOpen ? '收起手动安装' : '手动安装'}
-          onClick={() => setManualOpen((open) => !open)}
+          onClick={() => {
+            setManualOpen((open) => !open);
+            setPickerOpen(false);
+          }}
           className={ICON_BUTTON}
         >
           <Plus
@@ -383,7 +448,7 @@ export function PluginRegistryView({
             placeholder="URL / zip / 目录"
             className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-[11px] dark:border-[#303436] dark:bg-[#1c1e1f]"
           />
-          <div className="mt-1 flex gap-1">
+          <div className="mt-1 flex items-center gap-1">
             <button
               type="button"
               disabled={locked || !source.trim()}
@@ -392,14 +457,41 @@ export function PluginRegistryView({
             >
               安装
             </button>
-            <button
-              type="button"
-              disabled={locked}
-              className={BUTTON}
-              onClick={() => void pickFile()}
-            >
-              zip
-            </button>
+            <div ref={pickerRef} className="relative ml-auto">
+              <button
+                type="button"
+                disabled={locked}
+                aria-expanded={pickerOpen}
+                className={BUTTON}
+                onClick={() => setPickerOpen((open) => !open)}
+              >
+                zip / 目录
+              </button>
+              {pickerOpen && (
+                <div className="absolute right-0 top-full z-10 mt-1 flex w-28 flex-col overflow-hidden rounded-md border border-zinc-200 bg-white py-0.5 shadow-lg dark:border-[#303436] dark:bg-[#1c1e1f]">
+                  <button
+                    type="button"
+                    className="cursor-pointer px-2 py-1 text-left text-[11px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-[#23272a]"
+                    onClick={() => {
+                      setPickerOpen(false);
+                      void pickFile();
+                    }}
+                  >
+                    选择 zip 包
+                  </button>
+                  <button
+                    type="button"
+                    className="cursor-pointer px-2 py-1 text-left text-[11px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-[#23272a]"
+                    onClick={() => {
+                      setPickerOpen(false);
+                      void pickDirectory();
+                    }}
+                  >
+                    选择文件夹
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

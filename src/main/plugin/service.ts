@@ -73,6 +73,21 @@ const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 const DOWNLOAD_IDLE_TIMEOUT = 30_000;
 const DOWNLOAD_ATTEMPTS = 2;
 
+// 资源管理器「复制为路径」会给路径套一层引号（含中文全角），粘贴时自动去掉。
+const WRAPPING_QUOTES = new Set(['"', "'", '“', '”', '‘', '’']);
+
+function normalizeSource(value: string): string {
+  let text = value.trim();
+  while (
+    text.length >= 2 &&
+    WRAPPING_QUOTES.has(text[0]!) &&
+    WRAPPING_QUOTES.has(text[text.length - 1]!)
+  ) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
 export class PluginService {
   task: PluginTask | null = null;
 
@@ -208,7 +223,7 @@ export class PluginService {
   /** 本地目录 / 本地 zip / catalog:<id> / 远程 zip 统一安装。 */
   async install(source: string): Promise<string> {
     if (this.busy) throw new CallFailure('failed', '已有安装任务进行中');
-    const value = source.trim();
+    const value = normalizeSource(source);
     if (!value) throw new CallFailure('invalid', '插件来源不能为空');
 
     this.busy = true;

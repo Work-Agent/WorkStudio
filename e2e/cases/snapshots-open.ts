@@ -170,7 +170,8 @@ export const captureCase = defineCase({
                 '[data-testid="sidebar-tree-item"]',
               ),
             ].map((node) => node.title);
-            return items.includes('E2E 快照');
+            // title 属性会附带副标题（地址），这里只按标题前缀匹配。
+            return items.some((title) => title.startsWith('E2E 快照'));
           }),
         '资源树没有站点根节点',
       );
@@ -180,7 +181,7 @@ export const captureCase = defineCase({
             '[data-testid="sidebar-tree-item"]',
           ),
         ];
-        const target = nodes.find((node) => node.title === 'E2E 快照');
+        const target = nodes.find((node) => node.title.startsWith('E2E 快照'));
         target?.click();
       });
       const livePage = await ctx.waitForPage(new RegExp(String(address.port)));

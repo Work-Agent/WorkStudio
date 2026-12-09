@@ -110,7 +110,9 @@ export function installWorkStudioBridgeShim(): void {
     }
     const view = /^\/views\/(.+)\/(close|activate)$/.exec(path);
     if (view) {
-      const id = decodeURIComponent(view[1]!);
+      // 视图 id 可能自带百分号编码（如插件内容页的 ref），不能再解码，
+      // 否则会和主进程里的记录对不上。
+      const id = view[1]!;
       if (view[2] === 'close')
         return next.command(
           'shell',
