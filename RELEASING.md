@@ -71,6 +71,14 @@ node scripts/cos-release.mjs upload --tag v0.3.5 --platform linux --files dist/*
 node scripts/cos-release.mjs manifest --tag v0.3.5
 ```
 
+## 钉钉发布通知
+
+正式版公开后自动发到 WorkStudio 发布群。开启 COS 镜像时，通知会等更新清单和安装包公开可下载，再发送应用内更新指引、各系统安装链接和发布说明。
+
+在 WorkStudio 仓库配置 Actions secrets `DINGTALK_RELEASE_APP_KEY`、`DINGTALK_RELEASE_APP_SECRET` 和 `DINGTALK_RELEASE_GROUP_ID`。机器人编码默认使用 AppKey。应用单独配置机器人编码时，使用 `DINGTALK_RELEASE_ROBOT_CODE`。预发布和手动补传 COS 只执行各自的发布流程。成功发送后本次发布保存回执，重跑同一次流水线会检查回执。
+
+可用 `node scripts/notify-workstudio-dingtalk.mjs vX.Y.Z --preview` 检查已发布版本的消息内容和下载地址。
+
 ## 插件目录镜像
 
 插件注册表（`Work-Agent/PluginRegistry`）的 `index.json` 与最新插件包同样镜像到该桶的 `data/plugins/`，客户端默认渠道读这里。插件发版与 App 发版无关：注册表 CI 在 `index.json` 更新后立即镜像。本仓库的 `.github/workflows/plugin-mirror.yml` 保留手动触发，用于补传遗漏对象或修复镜像（`force` 可重传已存在的包）。

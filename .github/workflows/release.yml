@@ -502,3 +502,38 @@ jobs:
             exit 0
           fi
           node scripts/cos-release.mjs manifest --tag "$TAG"
+
+  notify:
+    name: Announce WorkStudio release in DingTalk
+    needs: [publish, mirror-manifest]
+    if: ${{ !cancelled() && github.event_name == 'push' && !contains(github.ref_name, '-') && needs.publish.result == 'success' && (vars.COS_MIRROR != 'true' || needs.mirror-manifest.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Send release announcement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COS_MIRROR: ${{ vars.COS_MIRROR == 'true' }}
+          DINGTALK_RELEASE_APP_KEY: ${{ secrets.DINGTALK_RELEASE_APP_KEY }}
+          DINGTALK_RELEASE_APP_SECRET: ${{ secrets.DINGTALK_RELEASE_APP_SECRET }}
+          DINGTALK_RELEASE_GROUP_ID: ${{ secrets.DINGTALK_RELEASE_GROUP_ID }}
+          DINGTALK_RELEASE_ROBOT_CODE: ${{ secrets.DINGTALK_RELEASE_ROBOT_CODE }}
+          DINGTALK_NOTICE_RECEIPT: ${{ runner.temp }}/workstudio-dingtalk/receipt.json
+        run: node scripts/notify-workstudio-dingtalk.mjs "$TAG"
+      - name: Record notification delivery for retries
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workstudio-dingtalk-${{ github.ref_name }}
+          path: ${{ runner.temp }}/workstudio-dingtalk/receipt.json
+          if-no-files-found: ignore
