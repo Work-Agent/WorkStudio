@@ -49,7 +49,7 @@ export default defineCase({
         return snapshot?.workspaceId === second;
       }, '第二个工作区没有独立的 agent 会话投影');
 
-      // 原窗口的投影仍属于原工作区。
+      // 原工作区的会话投影保留。
       const first = (await ctx.evaluate(async (id) => {
         return (await window.workStudio.subscribe(
           'agent',

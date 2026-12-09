@@ -1,5 +1,9 @@
 /** 助手视图的纯格式化函数。 */
-import type { ContextUsageView, SessionMeta } from '../../../shared/types.ts';
+import type {
+  ContextUsageView,
+  ParsedMessage,
+  SessionMeta,
+} from '../../../shared/types.ts';
 
 export function tabLabel(sessions: SessionMeta[], path: string): string {
   const name = sessions.find((s) => s.path === path)?.name;
@@ -41,27 +45,58 @@ export function contextStatusTitle(usage: ContextUsageView): string {
   return `上下文 ${usage.tokens.toLocaleString()} / ${window} tokens（${usage.percent.toFixed(1)}%）`;
 }
 
-/** 工具调用参数的单行预览（折叠摘要行用；截断到 80 字符）。 */
-export function argsPreview(args: unknown): string {
-  let text: string;
-  if (typeof args === 'string') {
-    text = args;
-  } else if (args && typeof args === 'object') {
-    // 对象取前几个原始字段值，比整段 JSON 更可读
-    const parts = Object.values(args as Record<string, unknown>)
-      .filter((v) => typeof v === 'string' || typeof v === 'number')
-      .map((v) => String(v));
-    text = parts.join(' · ') || JSON.stringify(args);
-  } else {
-    text = args == null ? '' : String(args);
+function savedPageRef(result: string): string | null {
+  if (!result) return null;
+  try {
+    const parsed = JSON.parse(result) as {
+      ref?: unknown;
+      details?: { ref?: unknown };
+    } | null;
+    const ref = parsed?.ref ?? parsed?.details?.ref;
+    return typeof ref === 'string' && /^sites:\/\/[^/]+\/.+\.md$/.test(ref)
+      ? ref
+      : null;
+  } catch {
+    return null;
   }
-  text = text.replace(/\s+/g, ' ').slice(0, 80);
-  // 空参数 / 空容器没有信息量，不显示预览
-  return text === '{}' || text === '[]' ? '' : text;
 }
 
-/** 结果正文的展示过滤：空白或空容器（{} / []）视为无内容。 */
-export function resultBody(result: string | undefined): string {
-  const text = result?.trim() ?? '';
-  return text === '{}' || text === '[]' ? '' : text;
+export function conversationActivity(
+  messages: readonly ParsedMessage[],
+  running: boolean,
+): { progress: string; savedPages: Map<number, string[]> } {
+  const savedPages = new Map<number, string[]>();
+  let refs = new Set<string>();
+  let lastReply = -1;
+  let progress = '正在处理…';
+  const finishTurn = (): void => {
+    if (lastReply >= 0 && refs.size) savedPages.set(lastReply, [...refs]);
+    refs = new Set<string>();
+    lastReply = -1;
+    progress = '正在处理…';
+  };
+
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'user') {
+      finishTurn();
+      continue;
+    }
+    lastReply = index;
+    for (const block of message.blocks) {
+      if (block.type !== 'tool') continue;
+      if (block.toolName === 'browser_save') {
+        const ref = savedPageRef(block.result);
+        if (ref) refs.add(ref);
+        progress = ref ? '正在整理结果…' : '正在保存网页…';
+      } else if (block.toolName === 'browser_open') {
+        progress = '正在打开网页…';
+      } else if (block.toolName.startsWith('browser_')) {
+        progress = '正在浏览网页…';
+      } else if (block.toolName === 'web_search') {
+        progress = '正在查找网页…';
+      }
+    }
+  }
+  if (!running) finishTurn();
+  return { progress, savedPages };
 }

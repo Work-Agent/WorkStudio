@@ -256,7 +256,7 @@ export function defineWebResource(
   const search = browser ? new WebCapability(browser) : null;
   /** 快照落到发起窗口的工作区：多窗口下不能用「最近激活」猜。 */
   const writerOf = (ctx: CommandContext): string | undefined =>
-    ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined;
+    ctx.origin.type === 'service' ? undefined : ctx.origin.workspaceId;
   /** 检索要开标签页：必须有工作区上下文（助手工具与页面都有）。 */
   const workspaceOf = (ctx: CommandContext): string => {
     const id = (ctx.origin as { workspaceId?: string }).workspaceId;
@@ -416,9 +416,15 @@ export function defineWebResource(
     },
   });
   /** 采集一页：写缓存 + 落成工作区 Markdown，两个入口（当前页 / 给定地址）共用。 */
-  const capturePage = async (ctx: CommandContext): Promise<unknown> => {
+  const capturePage = async (
+    ctx: CommandContext,
+    tabId?: string,
+  ): Promise<unknown> => {
     if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
-    const page = await browser.capture();
+    const workspaceId = writerOf(ctx);
+    const page = workspaceId
+      ? await browser.captureIn(workspaceId, tabId)
+      : await browser.capture(tabId);
     const saved = await cache.save({
       url: page.url,
       title: page.title,
@@ -428,7 +434,7 @@ export function defineWebResource(
       ...(page.icon ? { icon: page.icon } : {}),
     });
     if (save) {
-      const file = await save(page.url, undefined, writerOf(ctx));
+      const file = await save(page.url, undefined, workspaceId);
       cache.attachFile(page.url, file.ref);
       resource.publish();
       const doc = await cache.get(page.url);
@@ -446,8 +452,9 @@ export function defineWebResource(
   // 「加入当前页」：站点已经采过之后，随手打开的页面也能进快照。
   resource.command('captureActive', {
     summary: '把当前网页加入快照',
-    args: {},
-    run: (_input, ctx) => capturePage(ctx),
+    args: { id: { type: 'string' } },
+    run: (input, ctx) =>
+      capturePage(ctx, typeof input.id === 'string' ? input.id : undefined),
   });
   resource.command('save', {
     summary: '保存快照为工作区资源',

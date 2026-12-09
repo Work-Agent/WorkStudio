@@ -185,7 +185,7 @@ Agent layer
 ```
 
 - **Domain / Resource is the runtime unit**: domains follow capabilities (workspaces / resources / lists / plugins / shell / settings, plus sessions / models / skills / thinking / extensions / tools / prompts / themes under agent); lifecycle is grouped into four DomainModules — workspace / shell / settings / agent. There is no Capability, controller or separate lifecycle interface.
-- **Workspace is a scope, not a domain**: workspace-scoped resources carry the wsId in the resource name (for example `workspace/<wsId>/resources`); windows map 1:1 to workspaces and subscribe to the workspace they are bound to.
+- **Workspace is a scope, not a domain**: workspace-scoped resources carry the wsId in the resource name (for example `workspace/<wsId>/resources`); the main window switches between workspace views, each subscribed to its own scope.
 - **Runtime owns the framework**: DomainRegistry, Dispatcher and storage / logging / network adapters provide cross-domain mechanics and hold no business state.
 - **DomainModules own implementations**: the workspace module manages resources / URA / the resource forest; the plugin registry is App-level; shell manages windows / views / layout / theme; settings manages settings / updates; the agent engine lives in a separate Agent layer owned by AgentDomain, split into sessions / models / skills / thinking / extensions / tools / prompts / themes domains.
 - **Dependencies are explicit**: DomainModule declares `dependencies`; DomainRegistry starts in topological order and stops in reverse. No DI container.
@@ -463,11 +463,11 @@ Appearance is an app preference that survives workspace changes and restarts. Th
 | **Workspace** | project settings, URA, lists, tab views, UI scene, page/write sessions, session index, browser policy, derived data       | open workspace | `workspace.json` / `ui-state.json` / `settings.json` / `sessions/` / `resources/` |
 | **Session**   | pi runtime, messages, turns, queue, context (resource-map version, AGENTS, skill activation)                              | session        | `sessions/*.jsonl`                                                                |
 
-- **Workspace-level data lists are managed by App runtime**: App runtime creates, replaces and disposes them through WorkspaceManager; WorkspaceScope is only the active instance.
+- **The app manages workspace lifecycles**: the main window hosts the selected workspace. Tabs, layouts, and sessions are retained while the app is running. Removing a workspace or closing the main window releases the corresponding views.
 - **Session truth lives in pi**: switching delegates to pi; WorkStudio keeps only the projection, and skill activation is resolved per session context.
 - **Resources, pages and skills are loading modes**: App loads global resources, the workspace loads workspace resources, the session activates; all directories live under the app-private data directory, never `~/.pi` or the real workspace `.pi`.
 - **Capability scopes**: assistant extensions retain Pi package user/project configuration; skill enablement belongs to a workspace, while the turn selection limits the current request.
-- **Switch semantics**: workspace switch = dispose the old scope + load the new one; session switch = pi switch + event-bridge rebind.
+- **Switch semantics**: switching workspaces loads or restores the selected workbench. Switching sessions delegates to pi and rebinds the event bridge.
 - **Task state**: the assistant reports running, stopping, stopped, unconfirmed, failed and ended from actual execution. Stopping waits for runtime confirmation and does not undo completed file operations. Retry sends the original request again; potential side effects require checking existing results first. Execution ending does not mean the deliverables have been reviewed.
 - **Install state**: downloads show actual byte progress, followed by separate validation, installation and loading stages. Cancellation waits for the current step. Failures support retry or changing the source; integrity failures require a different source. The sidebar retains access to the current task while management pages change; closing waits for cancellation confirmation. Progress belongs to the current process and does not promise restart resumption.
 
@@ -486,7 +486,7 @@ Appearance is an app preference that survives workspace changes and restarts. Th
 - **Command acknowledgement**: `command` always returns an `ok` envelope; `notify` does not wait.
 - **Content pages**: resource and plugin pages only expose `window.extension`; internally they use workStudio resource commands and `ws:bus` for content delivery, saving, reloading and actions.
 - **Single writer**: the renderer never mutates main-process state directly; pages have no Node and no raw IPC.
-- **Switch semantics**: a workspace switch releases the old runtime and rebinds the new one; a session switch rebinds the agent runtime, and old subscriptions converge through resource lifecycle.
+- **Switch semantics**: workspace views subscribe to their own scope. Switching sessions rebinds the corresponding agent runtime, with subscriptions cleaned up when their views close.
 
 ## 7. Development
 

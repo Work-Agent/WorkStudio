@@ -40,6 +40,7 @@ import type {
 } from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
+import { openResourceNode } from '../../shared/domains/resources.ts';
 import {
   runSimbalinkAction,
   SIMBALINK_PROVIDER,
@@ -56,6 +57,7 @@ import {
   CONTEXT_WARN_PERCENT,
   contextStatusText,
   contextStatusTitle,
+  conversationActivity,
   formatTokens,
   tabLabel,
 } from './format.ts';
@@ -759,13 +761,30 @@ function Assistant() {
     });
   };
 
-  /** 消息流里是否已有发起本次提问的那行工具调用（决定卡片挂在哪）。 */
-  const pendingAskRow = messages.some((message) =>
-    message.blocks.some(
-      (block) =>
-        block.type === 'tool' && block.toolName === 'ask' && !block.result,
-    ),
+  const running = Boolean(
+    streaming ||
+    agent?.isStreaming ||
+    task?.status === 'running' ||
+    task?.status === 'stopping',
   );
+  const { progress, savedPages } = useMemo(
+    () => conversationActivity(messages, running),
+    [messages, running],
+  );
+
+  const openSavedPage = (ref: string): void => {
+    void openResourceNode({
+      key: ref,
+      type: 'file',
+      title: '已保存网页',
+      meta: { ref },
+    }).catch((error: unknown) =>
+      notifyError(
+        error instanceof Error ? error.message : String(error),
+        'snapshots',
+      ),
+    );
+  };
 
   const toggleSkill = async (name: string): Promise<void> => {
     const next = selectedSkills.includes(name)
@@ -866,7 +885,7 @@ function Assistant() {
       commandTag !== null ||
       images.length > 0 ||
       files.length > 0);
-  const showEmpty = messages.length === 0 && !streaming && !optimisticText;
+  const showEmpty = messages.length === 0 && !running && !optimisticText;
 
   return (
     <div
@@ -1070,8 +1089,8 @@ function Assistant() {
           <MessageRow
             key={i}
             message={message}
-            pendingAsk={pendingAsk}
-            onAskSubmit={answerAsk}
+            savedPages={savedPages.get(i)}
+            onOpenSavedPage={openSavedPage}
             onFork={(entryId) => {
               if (
                 window.confirm('从这条消息创建分支？当前会话会切换为分支会话。')
@@ -1084,10 +1103,23 @@ function Assistant() {
             }}
           />
         ))}
-        {/* 卡片内嵌在 ask 工具调用之后；聊天记录里找不到那行时（如历史/切会话）
-            保底贴在末尾，仍然在对话流内，不弹窗。 */}
-        {pendingAsk && !pendingAskRow && (
-          <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />
+        {pendingAsk && <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />}
+        {running && !pendingAsk && !pendingPermission && (
+          <div
+            role="status"
+            data-testid="assistant-progress"
+            className="flex items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400"
+          >
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-[#4F6BED]"
+              aria-hidden
+            />
+            {task?.status === 'stopping'
+              ? '正在停止…'
+              : progress === '正在处理…' && workingMessage
+                ? workingMessage
+                : progress}
+          </div>
         )}
       </div>
 
@@ -1153,11 +1185,9 @@ function Assistant() {
           )}
         </div>
       )}
-      {(workingMessage ||
-        Object.values(extensionStatus).some(Boolean) ||
+      {(Object.values(extensionStatus).some(Boolean) ||
         Object.values(extensionWidgets).some((lines) => lines?.length)) && (
         <div className="shrink-0 px-3 pt-1 text-[10.5px] text-zinc-400 dark:text-zinc-500 space-y-0.5">
-          {workingMessage && <div>{workingMessage}</div>}
           {Object.entries(extensionStatus).map(([key, value]) =>
             value ? <div key={key}>{value}</div> : null,
           )}

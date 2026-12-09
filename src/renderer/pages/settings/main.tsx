@@ -568,7 +568,7 @@ function WorkspacesCard() {
     <Panel>
       <div className="flex items-center justify-between">
         <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
-          窗口与工作区一一对应。
+          在当前窗口切换工作区。
         </p>
         <Button onClick={() => void openDirectory()}>打开目录…</Button>
       </div>

@@ -148,12 +148,16 @@ function useSessions(): SessionsAggregate {
 }
 
 function useWorkspace(): WorkspaceMeta | null {
-  const registry = useResource<{ current?: WorkspaceMeta | null }>(
+  const workspaceId = useWindowWorkspaceId();
+  const registry = useResource<{ workspaces?: WorkspaceMeta[] }>(
     'workspace',
     'registry',
     {},
   );
-  return registry.current ?? null;
+  return (
+    registry.workspaces?.find((workspace) => workspace.id === workspaceId) ??
+    null
+  );
 }
 
 /** 单会话投影：地址按会话文件（URL 编码）寻址，token 级只收 stream 增量。 */

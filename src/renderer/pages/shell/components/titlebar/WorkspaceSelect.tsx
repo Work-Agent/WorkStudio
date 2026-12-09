@@ -20,8 +20,7 @@ const MENU_SOURCE = 'workspace';
 
 export function WorkspaceSelect({ compact = false }: { compact?: boolean }) {
   const { list, current: registryCurrent, open } = useWorkspaces();
-  // 标题栏显示本窗口绑定的工作区：选一个工作区是切到（或新建）它的窗口，
-  // 不是把当前窗口改绑——用 registry.current 会让所有窗口都显示最近激活的那个。
+  // 保留的工作台视图各自显示对应的工作区。
   const windowWorkspaceId = useWindowWorkspaceId();
   const current =
     list.find((ws) => ws.id === windowWorkspaceId) ?? registryCurrent;

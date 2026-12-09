@@ -6,7 +6,7 @@ interface WorkspaceRegistry {
   workspaces?: WorkspaceMeta[];
 }
 
-/** 窗口自己绑定的工作区（窗口与工作区 1:1）；未注入时退回当前工作区。 */
+/** 工作台视图绑定的工作区，未注入时退回当前工作区。 */
 export function useWindowWorkspaceId(): string | null {
   const injected = useWorkspaceId();
   const registry = useResource<WorkspaceRegistry>('workspace', 'registry', {});

@@ -35,7 +35,7 @@ export default defineCase({
         return value.current?.path === directory;
       }, '工作区没有切换');
 
-      // 打开另一个工作区是切到它的窗口：本窗口仍绑原工作区，标题栏不能跟着变。
+      // 保留的原工作区视图仍绑定原工作区。
       const own = await ctx.evaluate(() => ({
         id: window.workStudio.workspaceId,
         label:

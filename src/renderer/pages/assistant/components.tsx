@@ -1,16 +1,9 @@
 /** 助手视图的消息行与浮动缩放把手。 */
 import { useEffect, useRef, useState } from 'react';
-import { FileText, MoveDiagonal2 } from 'lucide-react';
-import type {
-  AskAnswer,
-  AskStatus,
-  ParsedMessage,
-  PendingAsk,
-  ResizeDirection,
-} from '../../../shared/types.ts';
+import { BookmarkCheck, FileText, MoveDiagonal2 } from 'lucide-react';
+import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
-import { AskSnapshot, ChoiceCard } from './choice-card.tsx';
-import { argsPreview, resultBody } from './format.ts';
+import { AskSnapshot } from './choice-card.tsx';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
 /**
@@ -175,14 +168,13 @@ function splitAttachments(text: string): {
 export function MessageRow({
   message,
   onFork,
-  pendingAsk,
-  onAskSubmit,
+  savedPages,
+  onOpenSavedPage,
 }: {
   message: ParsedMessage;
   onFork?: (entryId: string) => void;
-  /** 待答卡：内嵌在发起它的那次 ask 工具调用之后（不是弹窗）。 */
-  pendingAsk?: PendingAsk | null;
-  onAskSubmit?: (status: AskStatus, answers: AskAnswer['answers']) => void;
+  savedPages?: string[] | undefined;
+  onOpenSavedPage: (ref: string) => void;
 }) {
   if (message.role === 'user') {
     const images = message.blocks.flatMap((block) =>
@@ -223,6 +215,13 @@ export function MessageRow({
       </div>
     );
   }
+  const visibleBlocks = message.blocks.filter(
+    (block) =>
+      (block.type === 'text' && block.text.trim()) ||
+      block.type === 'image' ||
+      (block.type === 'tool' && block.toolName === 'ask' && block.result),
+  );
+  if (!visibleBlocks.length && !savedPages?.length) return null;
   return (
     <div className="max-w-full space-y-1.5">
       {message.entryId && onFork && (
@@ -235,7 +234,7 @@ export function MessageRow({
           分支
         </button>
       )}
-      {message.blocks.map((block, i) => {
+      {visibleBlocks.map((block, i) => {
         if (block.type === 'text') {
           return (
             <div
@@ -243,20 +242,6 @@ export function MessageRow({
               className="md-chat"
               dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }}
             />
-          );
-        }
-        if (block.type === 'thinking') {
-          return (
-            <details
-              key={i}
-              className="border-l-2 border-zinc-300 dark:border-zinc-700 pl-2.5 text-zinc-500 dark:text-zinc-400"
-            >
-              <summary className="cursor-pointer text-[11px]">思考过程</summary>
-              <div
-                className="md-chat mt-1 text-[11.5px]"
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }}
-              />
-            </details>
           );
         }
         if (block.type === 'image') {
@@ -269,48 +254,23 @@ export function MessageRow({
             />
           );
         }
-        // 工具调用：默认折叠，摘要行 = 工具名 + 参数单行预览，点击展开看详情。
-        // ask：未结算的那张卡就嵌在这里；已结算的渲染成可回看的快照。
-        if (block.toolName === 'ask') {
-          if (pendingAsk && onAskSubmit && !block.result) {
-            return (
-              <ChoiceCard key={i} pending={pendingAsk} onSubmit={onAskSubmit} />
-            );
-          }
-          return <AskSnapshot key={i} block={block} />;
-        }
-        const preview = argsPreview(block.args);
-        return (
-          <details
-            key={i}
-            data-tool={block.toolName}
-            className="rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 group"
-          >
-            <summary className="cursor-pointer select-none px-2 py-1 flex items-baseline gap-1.5 min-w-0 text-[11.5px] hover:bg-zinc-100 dark:hover:bg-zinc-800/50 rounded">
-              <span className="font-medium shrink-0">{block.toolName}</span>
-              {preview && (
-                <span className="truncate text-zinc-400 dark:text-zinc-500 min-w-0">
-                  {preview}
-                </span>
-              )}
-            </summary>
-            <div className="px-2 pb-1.5 space-y-1 min-w-0">
-              {preview && (
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[10.5px] opacity-70">
-                  {typeof block.args === 'string'
-                    ? block.args
-                    : JSON.stringify(block.args, null, 2)}
-                </pre>
-              )}
-              {resultBody(block.result) && (
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-[10.5px] opacity-80">
-                  {block.result}
-                </pre>
-              )}
-            </div>
-          </details>
-        );
+        return block.type === 'tool' ? (
+          <AskSnapshot key={i} block={block} />
+        ) : null;
       })}
+      {savedPages?.map((ref, index) => (
+        <button
+          key={ref}
+          type="button"
+          onClick={() => onOpenSavedPage(ref)}
+          className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[12px] text-[#3652ca] hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:text-[#a9b7ff] dark:hover:bg-zinc-800"
+        >
+          <BookmarkCheck className="size-3.5" aria-hidden />
+          {savedPages.length === 1
+            ? '打开已保存网页'
+            : `打开已保存网页 ${index + 1}`}
+        </button>
+      ))}
     </div>
   );
 }

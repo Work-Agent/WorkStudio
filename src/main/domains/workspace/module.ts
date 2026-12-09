@@ -87,10 +87,10 @@ export class WorkspaceModule implements DomainModule {
         ) {
           return;
         }
-        void this.syncWorkspaceResources();
         void this.openWindow(
           (update.data as { current: WorkspaceMeta | null }).current,
         );
+        void this.syncWorkspaceResources();
       });
       // 来源变化：只重算声明了该来源的组（同轮合并成一次）。
       this.offResources = registry.onUpdate((update) => {
@@ -198,7 +198,7 @@ export class WorkspaceModule implements DomainModule {
     );
   }
 
-  /** 工作区被移除 / 关闭后，它名下的窗口跟着关：窗口与工作区 1:1，留着也没有可显示的东西。 */
+  /** 移除工作区时释放它的工作台视图。 */
   private async closeRemovedWindows(removed: Set<string>): Promise<void> {
     const registry = this.registry;
     if (!registry || removed.size === 0) return;

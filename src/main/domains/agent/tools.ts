@@ -99,6 +99,7 @@ const TOOLS: readonly ToolInfo[] = [
   { name: 'browser_type', summary: '输入网页文本', write: true },
   { name: 'browser_screenshot', summary: '截取网页画面', write: false },
   { name: 'browser_read', summary: '读当前网页（不落快照）', write: false },
+  { name: 'browser_save', summary: '将网页加入已保存网页', write: true },
   {
     name: 'browser_extract',
     summary: '抽当前网页的图片候选（带出处）',
@@ -516,6 +517,18 @@ export class ToolSurface implements ResourceAccess {
     id?: string,
   ): Promise<BrowserCaptureView> {
     return this.browser.captureIn(workspaceId, id);
+  }
+
+  async browserSave(workspaceId: string, id?: string): Promise<unknown> {
+    const result = await this.dispatch(
+      { domain: 'web', resource: 'web' },
+      'captureActive',
+      id ? { id } : {},
+      'bash',
+      workspaceId,
+    );
+    if (result.exitCode !== 0) throw new Error(result.stdout);
+    return result.data;
   }
 
   async browserRead(

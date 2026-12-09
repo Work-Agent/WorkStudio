@@ -8,6 +8,7 @@
 import {
   BrowserWindow,
   Menu,
+  View,
   WebContentsView,
   clipboard,
   dialog,
@@ -65,14 +66,15 @@ export interface ViewOpenInput {
 
 interface WindowEntry {
   record: WindowRecord;
-  window: BrowserWindow;
+  content: View;
+  shell: WebContentsView;
   senderId: string;
 }
 
 interface ViewEntry {
   record: ViewRecord;
   view: WebContentsView;
-  window: BrowserWindow;
+  parent: View;
   windowId: string;
   senderId: string;
   /** 网页要等首个文档就绪再显示：Chromium 初始白底会盖住主题底色。 */
@@ -157,10 +159,11 @@ function isLoopbackCallback(value: string): boolean {
 }
 
 export class ShellHost {
+  private workbench: BrowserWindow | null = null;
+  private activeWorkspaceId: string | null = null;
   private readonly windows = new Map<string, WindowEntry>();
   /** key = `${windowId}\u0000${viewId}`：同一 contentPath 可在不同窗口各自成页。 */
   private readonly views = new Map<string, ViewEntry>();
-  private readonly byWorkspace = new Map<string, string>();
   private readonly windowClosedListeners = new Set<(id: string) => void>();
   private readonly viewClosedListeners = new Set<
     (windowId: string, viewId: string) => void
@@ -272,12 +275,57 @@ export class ShellHost {
   }
 
   openWindow(workspaceId: string): WindowRecord {
-    const existingId = this.byWorkspace.get(workspaceId);
-    const existing = existingId ? this.windows.get(existingId) : null;
+    const existing = this.windows.get(workspaceId);
     if (existing) {
-      existing.window.focus();
+      this.focusWindow(workspaceId);
       return existing.record;
     }
+    const window = this.workbench ?? this.createWorkbench();
+    const shellView = new WebContentsView({
+      webPreferences: {
+        ...(this.options.preload ? { preload: this.options.preload } : {}),
+        contextIsolation: true,
+        sandbox: true,
+        ...this.options.window?.browserWindow?.webPreferences,
+        additionalArguments: [`${WORKSPACE_ARG}${workspaceId}`],
+      },
+    });
+    shellView.setBackgroundColor(this.backgroundColor());
+    hardenWebContents(shellView.webContents);
+    recoverFromRendererCrash(shellView.webContents, `shell:${workspaceId}`);
+    const content = new View();
+    content.addChildView(shellView);
+    const record: WindowRecord = { id: workspaceId, workspaceId, active: true };
+    const senderId = String(shellView.webContents.id);
+    const entry: WindowEntry = { record, content, shell: shellView, senderId };
+    this.windows.set(workspaceId, entry);
+    this.registerShellOrigin(senderId, workspaceId);
+    this.focusWindow(workspaceId);
+    if (this.options.window?.show !== false && !window.isVisible()) {
+      shellView.webContents.once('did-finish-load', () => {
+        if (!window.isDestroyed()) window.show();
+      });
+    }
+    if (this.options.shellUrl)
+      void shellView.webContents.loadURL(this.options.shellUrl);
+
+    const systemViews = [
+      { type: 'assistant', title: 'AI 助手', url: this.options.assistantUrl },
+      { type: 'overlay', title: '对话框', url: this.options.overlayUrl },
+      { type: 'capture', title: '捕获层', url: this.options.captureUrl },
+    ] as const;
+    for (const { type, title, url } of systemViews) {
+      if (url)
+        this.mountView(
+          entry,
+          { id: `${type}:${workspaceId}`, type, title, url },
+          false,
+        );
+    }
+    return record;
+  }
+
+  private createWorkbench(): BrowserWindow {
     const isMac = process.platform === 'darwin';
     const theme =
       this.options.window?.theme ??
@@ -306,71 +354,25 @@ export class ShellHost {
             },
           }),
       ...this.options.window?.browserWindow,
-      webPreferences: {
-        ...(this.options.preload ? { preload: this.options.preload } : {}),
-        contextIsolation: true,
-        sandbox: true,
-        additionalArguments: [`${WORKSPACE_ARG}${workspaceId}`],
-        ...this.options.window?.browserWindow?.webPreferences,
-      },
+      webPreferences: { contextIsolation: true, sandbox: true },
     });
     hardenWebContents(window.webContents);
-    recoverFromRendererCrash(window.webContents, `shell:${workspaceId}`);
-    if (this.options.window?.show !== false) {
-      window.once('ready-to-show', () => {
-        if (!window.isDestroyed()) window.show();
-      });
-    }
-    const id = workspaceId;
-    const record: WindowRecord = { id, workspaceId, active: true };
-    const senderId = String(window.webContents.id);
-    this.windows.set(id, { record, window, senderId });
-    this.byWorkspace.set(workspaceId, id);
-    this.registerShellOrigin(senderId, id);
-    window.on('focus', () => this.activateWindow(id));
+    this.workbench = window;
+    window.on('focus', () => {
+      if (this.activeWorkspaceId) this.activateWindow(this.activeWorkspaceId);
+    });
     window.on('resize', () => {
+      const id = this.activeWorkspaceId;
+      if (!id) return;
       for (const listener of this.windowResizedListeners) listener(id);
       this.resizeWindow(id);
     });
-    window.on('closed', () => this.forgetWindow(id));
-    if (this.options.shellUrl) void window.loadURL(this.options.shellUrl);
-    if (this.options.assistantUrl) {
-      this.mountView(
-        this.windows.get(id)!,
-        {
-          id: `assistant:${workspaceId}`,
-          type: 'assistant',
-          title: 'AI 助手',
-          url: this.options.assistantUrl,
-        },
-        false,
-      );
-    }
-    if (this.options.overlayUrl) {
-      this.mountView(
-        this.windows.get(id)!,
-        {
-          id: `overlay:${workspaceId}`,
-          type: 'overlay',
-          title: '对话框',
-          url: this.options.overlayUrl,
-        },
-        false,
-      );
-    }
-    if (this.options.captureUrl) {
-      this.mountView(
-        this.windows.get(id)!,
-        {
-          id: `capture:${workspaceId}`,
-          type: 'capture',
-          title: '捕获层',
-          url: this.options.captureUrl,
-        },
-        false,
-      );
-    }
-    return record;
+    window.on('closed', () => {
+      this.workbench = null;
+      this.activeWorkspaceId = null;
+      for (const id of this.windows.keys()) this.forgetWindow(id);
+    });
+    return window;
   }
 
   openWelcome(windowId: string): ViewRecord | null {
@@ -395,13 +397,26 @@ export class ShellHost {
   }
 
   focusWindow(id: string): void {
-    this.windows.get(id)?.window.focus();
+    const entry = this.windows.get(id);
+    const window = this.workbench;
+    if (!entry || !window || window.isDestroyed()) return;
+    if (this.activeWorkspaceId !== id) {
+      const previous = this.activeWindowEntry();
+      if (previous) window.contentView.removeChildView(previous.content);
+      this.activeWorkspaceId = id;
+      window.contentView.addChildView(entry.content);
+      this.resizeWindow(id);
+      for (const listener of this.windowResizedListeners) listener(id);
+      this.activateWindow(id);
+      entry.shell.webContents.focus();
+    }
+    if (window.isVisible()) window.focus();
   }
 
   windowSize(id: string): { width: number; height: number } | null {
-    const entry = this.windows.get(id);
-    if (!entry || entry.window.isDestroyed()) return null;
-    const [width = 0, height = 0] = entry.window.getContentSize();
+    const window = this.workbench;
+    if (!this.windows.has(id) || !window || window.isDestroyed()) return null;
+    const [width = 0, height = 0] = window.getContentSize();
     return { width, height };
   }
 
@@ -442,10 +457,7 @@ export class ShellHost {
       title: '保存文件',
       ...(defaultName ? { defaultPath: defaultName } : {}),
     };
-    const window =
-      BrowserWindow.getFocusedWindow() ??
-      [...this.windows.values()].find((entry) => !entry.window.isDestroyed())
-        ?.window;
+    const window = BrowserWindow.getFocusedWindow() ?? this.workbench;
     const result = window
       ? await dialog.showSaveDialog(window, options)
       : await dialog.showSaveDialog(options);
@@ -474,15 +486,16 @@ export class ShellHost {
   }
 
   windowCursor(id: string): { x: number; y: number } | null {
-    const entry = this.windows.get(id);
-    if (!entry || entry.window.isDestroyed()) return null;
-    const bounds = entry.window.getContentBounds();
+    const window = this.workbench;
+    if (!this.windows.has(id) || !window || window.isDestroyed()) return null;
+    const bounds = window.getContentBounds();
     const point = screen.getCursorScreenPoint();
     return { x: point.x - bounds.x, y: point.y - bounds.y };
   }
 
   closeWindow(id: string): void {
-    this.windows.get(id)?.window.close();
+    this.forgetWindow(id);
+    if (this.windows.size === 0) this.workbench?.close();
   }
 
   listWindows(): WindowRecord[] {
@@ -490,10 +503,7 @@ export class ShellHost {
   }
 
   activeWindow(): string | null {
-    for (const [id, entry] of this.windows) {
-      if (entry.window.isFocused()) return id;
-    }
-    return this.windows.keys().next().value ?? null;
+    return this.activeWorkspaceId;
   }
 
   openView(windowId: string, input: ViewOpenInput): ViewRecord {
@@ -578,12 +588,12 @@ export class ShellHost {
       // WebContentsView 默认白底；深色模式下新页面首帧会先露出白色。
       view.setBackgroundColor(this.backgroundColor());
     }
-    windowEntry.window.contentView.addChildView(view);
+    windowEntry.content.addChildView(view);
     const senderId = String(view.webContents.id);
     const entry: ViewEntry = {
       record,
       view,
-      window: windowEntry.window,
+      parent: windowEntry.content,
       windowId,
       senderId,
       ready: input.type !== 'web',
@@ -745,8 +755,11 @@ export class ShellHost {
   }
 
   activeContentWebContents(): WebContents | null {
+    const id = this.activeWindow();
+    if (!id) return null;
     for (const entry of this.views.values()) {
       if (
+        entry.windowId === id &&
         (entry.record.type === 'page' || entry.record.type === 'web') &&
         entry.record.active &&
         !entry.view.webContents.isDestroyed()
@@ -754,23 +767,17 @@ export class ShellHost {
         return entry.view.webContents;
       }
     }
-    const id = this.activeWindow();
-    const window = id ? this.windows.get(id) : null;
-    return window && !window.window.isDestroyed()
-      ? window.window.webContents
-      : null;
+    return this.windows.get(id)?.shell.webContents ?? null;
   }
 
   showCapture(windowId: string, cursor: string): void {
     const entry = [...this.views.values()].find(
-      (item) =>
-        item.record.type === 'capture' &&
-        item.window === this.windows.get(windowId)?.window,
+      (item) => item.record.type === 'capture' && item.windowId === windowId,
     );
     if (!entry || entry.view.webContents.isDestroyed()) return;
     entry.view.setVisible(true);
-    this.raiseSystemViews(entry.window);
-    entry.view.webContents.focus();
+    this.raiseSystemViews(windowId);
+    if (this.activeWorkspaceId === windowId) entry.view.webContents.focus();
     entry.view.webContents.send('workstudio:capture', {
       type: 'cursor',
       cursor,
@@ -778,24 +785,23 @@ export class ShellHost {
   }
 
   hideCapture(windowId: string): void {
-    const window = this.windows.get(windowId)?.window;
-    if (!window) return;
     for (const entry of this.views.values()) {
-      if (entry.record.type === 'capture' && entry.window === window) {
+      if (entry.record.type === 'capture' && entry.windowId === windowId) {
         entry.view.setVisible(false);
       }
     }
-    if (!window.isDestroyed()) window.webContents.focus();
+    if (this.activeWorkspaceId === windowId)
+      this.windows.get(windowId)?.shell.webContents.focus();
   }
 
   /** 诊断：窗口原生视图从底到顶的顺序。 */
   viewOrder(windowId: string): Array<{ id: string; type: ViewType }> {
-    const window = this.windows.get(windowId)?.window;
-    if (!window || window.isDestroyed()) return [];
+    const window = this.windows.get(windowId);
+    if (!window) return [];
     const byView = new Map<unknown, ViewEntry>(
       [...this.views.values()].map((entry) => [entry.view, entry]),
     );
-    return window.contentView.children.flatMap((view) => {
+    return window.content.children.flatMap((view) => {
       const entry = byView.get(view);
       return entry ? [{ id: entry.record.id, type: entry.record.type }] : [];
     });
@@ -805,7 +811,7 @@ export class ShellHost {
     for (const entry of this.views.values()) {
       if (entry.record.type !== type) continue;
       if (!entry.view.webContents.isDestroyed()) entry.view.setVisible(visible);
-      this.raiseSystemViews(entry.window);
+      this.raiseSystemViews(entry.windowId);
     }
   }
 
@@ -818,7 +824,7 @@ export class ShellHost {
     for (const entry of this.views.values()) {
       if (entry.windowId !== windowId || entry.record.type !== type) continue;
       if (!entry.view.webContents.isDestroyed()) entry.view.setVisible(visible);
-      this.raiseSystemViews(entry.window);
+      this.raiseSystemViews(windowId);
     }
   }
 
@@ -834,9 +840,9 @@ export class ShellHost {
       other.record.active = active;
       other.view.setVisible(active && other.ready);
     }
-    entry.window.contentView.addChildView(entry.view);
+    entry.parent.addChildView(entry.view);
     this.resizeWindow(windowId);
-    entry.view.webContents.focus();
+    if (this.activeWorkspaceId === windowId) entry.view.webContents.focus();
   }
 
   closeView(windowId: string, id: string): void {
@@ -846,7 +852,7 @@ export class ShellHost {
     // 先从映射移除，避免关闭事件异步到达时覆盖紧随其后的同 id 新视图。
     this.views.delete(key);
     this.options.origins.remove(entry.senderId);
-    entry.window.contentView.removeChildView(entry.view);
+    entry.parent.removeChildView(entry.view);
     entry.view.webContents.close();
     // `webContents.close()` 的 destroyed 事件是异步到的，那时条目已被上面摘掉，
     // destroyed 里的「是否被同 id 新视图取代」守卫会认为是被取代而不再通知，
@@ -880,22 +886,24 @@ export class ShellHost {
     nativeTheme.themeSource = source ?? theme;
     const effective = this.effectiveTheme();
     const background = effective === 'dark' ? '#1a1c1d' : '#f4f4f5';
-    for (const entry of this.windows.values()) {
-      if (!entry.window.isDestroyed()) {
-        entry.window.setBackgroundColor(background);
-        if (process.platform !== 'darwin') {
-          try {
-            entry.window.setTitleBarOverlay({
-              ...(effective === 'light'
-                ? TITLEBAR_OVERLAY_COLORS.light
-                : TITLEBAR_OVERLAY_COLORS.dark),
-              height: TITLEBAR_HEIGHT,
-            });
-          } catch {
-            /* 平台不支持 */
-          }
+    const window = this.workbench;
+    if (window && !window.isDestroyed()) {
+      window.setBackgroundColor(background);
+      if (process.platform !== 'darwin') {
+        try {
+          window.setTitleBarOverlay({
+            ...(effective === 'light'
+              ? TITLEBAR_OVERLAY_COLORS.light
+              : TITLEBAR_OVERLAY_COLORS.dark),
+            height: TITLEBAR_HEIGHT,
+          });
+        } catch {
+          /* 平台不支持 */
         }
       }
+    }
+    for (const entry of this.windows.values()) {
+      entry.shell.setBackgroundColor(background);
     }
     for (const entry of this.views.values()) {
       if (entry.view.webContents.isDestroyed()) continue;
@@ -1090,14 +1098,7 @@ export class ShellHost {
   setViewDirty(_windowId: string, _id: string, _dirty: boolean): void {}
 
   dispose(): void {
-    this.layouts.clear();
-    for (const entry of this.views.values()) {
-      entry.view.webContents.close();
-    }
-    this.views.clear();
-    for (const entry of this.windows.values()) entry.window.close();
-    this.windows.clear();
-    this.byWorkspace.clear();
+    this.workbench?.close();
   }
 
   private activeWindowEntry(): WindowEntry | null {
@@ -1117,10 +1118,15 @@ export class ShellHost {
   private forgetWindow(id: string): void {
     const entry = this.windows.get(id);
     if (!entry) return;
+    const wasActive = this.activeWorkspaceId === id;
+    if (wasActive) {
+      this.workbench?.contentView.removeChildView(entry.content);
+      this.activeWorkspaceId = null;
+    }
     this.options.origins.remove(entry.senderId);
     this.windows.delete(id);
-    this.byWorkspace.delete(entry.record.workspaceId);
     this.layouts.delete(id);
+    if (!entry.shell.webContents.isDestroyed()) entry.shell.webContents.close();
     for (const [key, view] of this.views) {
       if (view.windowId !== id) continue;
       this.views.delete(key);
@@ -1132,10 +1138,8 @@ export class ShellHost {
     for (const listener of this.windowClosedListeners) listener(id);
     // 关掉的是活动窗口时把活动标记交给剩下的窗口：否则壳层记录里全是
     // active=false，跨域开视图（设置页、插件页）会一直报「没有活动窗口」。
-    const rest = [...this.windows.values()];
-    if (rest.length > 0 && !rest.some((item) => item.record.active)) {
-      this.activateWindow(rest[0]!.record.id);
-    }
+    const next = wasActive ? this.windows.keys().next().value : undefined;
+    if (next) this.focusWindow(next);
   }
 
   private registerShellOrigin(senderId: string, workspaceId: string): void {
@@ -1149,12 +1153,16 @@ export class ShellHost {
 
   private resizeWindow(windowId: string): void {
     const windowEntry = this.windows.get(windowId);
-    if (!windowEntry || windowEntry.window.isDestroyed()) return;
-    const [width = 0, height = 0] = windowEntry.window.getContentSize();
+    const window = this.workbench;
+    if (!windowEntry || !window || window.isDestroyed()) return;
+    const [width = 0, height = 0] = window.getContentSize();
+    const bounds = { x: 0, y: 0, width, height };
+    windowEntry.content.setBounds(bounds);
+    windowEntry.shell.setBounds(bounds);
     const layout = this.layouts.get(windowId) ?? defaultLayout(width, height);
     for (const entry of this.views.values()) {
-      if (entry.window !== windowEntry.window) continue;
-      const bounds = this.boundsOf(entry, layout, windowEntry.window);
+      if (entry.windowId !== windowId) continue;
+      const bounds = this.boundsOf(entry, layout, window);
       entry.view.setBounds(bounds);
       if (entry.record.type === 'page' || entry.record.type === 'web') {
         entry.view.setVisible(
@@ -1168,20 +1176,19 @@ export class ShellHost {
     }
     // 页面激活会把 WebContentsView 移到最上层；浮动助手、对话框与捕获层
     // 必须重新抬回，否则浮在资源面板上的助手会被页面整块盖住。
-    this.raiseSystemViews(windowEntry.window);
+    this.raiseSystemViews(windowId);
   }
 
   /** 系统视图固定压在页面视图之上，顺序：assistant → overlay → capture。 */
-  private raiseSystemViews(window: BrowserWindow): void {
-    if (window.isDestroyed()) return;
+  private raiseSystemViews(windowId: string): void {
     for (const entry of this.views.values()) {
-      if (entry.window !== window) continue;
+      if (entry.windowId !== windowId) continue;
       if (
         entry.record.type === 'assistant' ||
         entry.record.type === 'overlay' ||
         entry.record.type === 'capture'
       ) {
-        window.contentView.addChildView(entry.view);
+        entry.parent.addChildView(entry.view);
       }
     }
   }
@@ -1219,12 +1226,5 @@ export class ShellHost {
       default:
         return fallback.resourceContent;
     }
-  }
-
-  private windowIdOf(window: BrowserWindow): string {
-    for (const [id, entry] of this.windows) {
-      if (entry.window === window) return id;
-    }
-    return '';
   }
 }

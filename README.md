@@ -185,7 +185,7 @@ Agent Layer
 ```
 
 - **Domain / Resource 是运行单位**：domain 按能力拆分（workspaces / resources / plugins / shell / settings，以及 agent 下的 sessions / models / skills / thinking / extensions / tools / prompts / themes），只声明状态、命令、订阅与推送；生命周期按依赖合并为 workspace / shell / settings / agent 四个 DomainModule，不再有 Capability、controller 或单独的生命周期接口。
-- **工作区是 scope，不是 domain**：工作区作用域的资源在 resource 名里带 wsId（如 `workspace/<wsId>/resources`）；窗口与工作区 1:1，窗口按自己绑定的工作区订阅。
+- **工作区是 scope，不是 domain**：工作区作用域的资源在 resource 名里带 wsId（如 `workspace/<wsId>/resources`）；同一窗口内切换工作区，各工作区视图按自身标识订阅。
 - **Runtime 管框架**：DomainRegistry、Dispatcher 与存储 / 日志 / 网络适配只处理跨领域机制，不承载业务状态。
 - **DomainModule 拥有实现**：workspace module 管理资源 / URA / 资源森林；插件注册表归 App；shell 管理窗口 / 视图 / 布局 / 主题；settings 管理设置 / 更新；Agent 引擎在独立 Agent Layer，由 AgentDomain 持有，并拆成 sessions / models / skills / thinking / extensions / tools / prompts / themes 域。
 - **依赖显式排序**：DomainModule 声明 `dependencies`，DomainRegistry 按拓扑序 start、反向 stop；不引入 DI 容器。
@@ -462,11 +462,11 @@ source（catalog:<id> / URL / zip / 目录）
 | **Workspace** | 项目设置、URA、资源森林、标签视图、UI 现场、页面 / 写会话、会话索引、浏览器策略、派生数据 | 打开工作区 | `workspace.json` / `ui-state.json` / `settings.json` / `sessions/` / `resources/` |
 | **Session**   | pi runtime、消息、轮次、队列、上下文（资源地图版本、AGENTS、技能激活）                    | 会话       | `sessions/*.jsonl`                                                                |
 
-- **工作区生命周期由 App 管理**：窗口与工作区一一对应；工作区切换释放旧运行时并重绑新运行时。
+- **工作区生命周期由 App 管理**：主窗口承载当前工作区的台面。应用运行期间保留各工作区的标签、布局和会话。移除工作区或关闭主窗口时释放相应视图。
 - **Session 真相在 pi**：切换会话委托 pi；WorkStudio 只持投影，技能激活随会话上下文解析。
 - **资源、页面、技能是加载方式**：App 装全局资源，Workspace 装工作区资源，Session 只激活；目录全部在 App 私有数据目录，不读 `~/.pi` 或真实工作区 `.pi`。
 - **能力作用域**：助手扩展保留 Pi 包的用户级 / 项目级配置；技能启用状态归工作区，本轮选择只限定当前请求。
-- **切换语义**：工作区切换 = 旧作用域释放 + 新作用域加载；会话切换 = pi 切换 + 事件桥重绑。
+- **切换语义**：工作区切换加载或恢复目标台面；会话切换委托 pi 并重绑事件桥。
 - **任务状态**：助手按实际执行报告运行、停止中、已停止、未确认、失败与结束。停止等待运行时确认，已完成的文件操作不会撤销；重试重新发送原请求，可能有副作用时先提示检查成果。执行结束不代表用户已核对成果。
 - **安装状态**：插件下载展示实际字节进度，校验、安装、加载分别报告。取消等待当前步骤返回；失败可以重试或更换来源，完整性校验失败必须更换来源。切换管理页仍可从资料栏查看当前任务；关闭前等待取消确认。任务进度属于当前进程，不承诺重启续传。
 
@@ -485,7 +485,7 @@ source（catalog:<id> / URL / zip / 目录）
 - **命令回执**：command 始终返回带 `ok` 的结果；notify 不等待结果。
 - **内容页**：资源页 / 插件页只暴露 `window.extension`；内部通过 workStudio 资源命令与 `ws:bus` 完成内容投递、保存、重载与动作。
 - **单写者**：渲染层不直接改主进程状态；页面无 Node、无裸 IPC。
-- **切换语义**：工作区切换释放旧运行时并重绑新运行时；会话切换重绑 Agent 运行时，旧订阅由资源生命周期收敛。
+- **切换语义**：工作区视图按所属作用域持续订阅。会话切换重绑对应的 Agent 运行时，订阅随视图生命周期清理。
 
 ## 七、开发
 

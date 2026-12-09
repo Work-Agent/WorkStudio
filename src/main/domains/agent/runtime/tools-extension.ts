@@ -296,7 +296,7 @@ export function createAgentToolsExtension(
       name: 'browser_read',
       label: '读取网页',
       description:
-        'Read the current page as Markdown (body + accessibility index). Read-only: it does not create a site snapshot; snapshots come from the capture flow (web/web capture or crawl).',
+        'Read the current page as Markdown (body + accessibility index). Use browser_save when the user asks to save the page.',
       parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input) => {
         const page = await tools.browserReadPage(workspaceId, input.id);
@@ -310,6 +310,15 @@ export function createAgentToolsExtension(
           page,
         );
       },
+    }),
+    defineTool({
+      name: 'browser_save',
+      label: '保存网页',
+      description:
+        'Save a browser tab to Saved Webpages when the user asks to keep it. Use the tab id from browser_open, or omit it to save the current tab.',
+      parameters: Type.Object({ id: Type.Optional(Type.String()) }),
+      execute: async (_id, input) =>
+        text(await tools.browserSave(workspaceId, input.id)),
     }),
   ];
 

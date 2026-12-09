@@ -67,7 +67,6 @@ export class WorkspaceScope {
   }
 
   activate(meta: WorkspaceMeta): void {
-    if (this.current?.id !== meta.id) this.release();
     this.current = meta;
     this.transport?.setWorkspaceRoot(meta.path);
     this.known.set(meta.id, meta);
@@ -90,10 +89,9 @@ export class WorkspaceScope {
 
   /** 只释放某个工作区的资源订阅。 */
   releaseRefs(workspaceId: string): void {
-    for (const [name, opened] of this.opened) {
-      if (opened.workspaceId !== workspaceId) continue;
-      this.opened.delete(name);
-      this.registry?.define('workspace').remove(name);
+    for (const opened of this.opened.values()) {
+      if (opened.workspaceId === workspaceId)
+        this.closeRef(workspaceId, opened.ref);
     }
   }
 
@@ -101,6 +99,8 @@ export class WorkspaceScope {
     this.offChanged?.();
     this.offChanged = null;
     this.release();
+    for (const { workspaceId, ref } of this.opened.values())
+      this.closeRef(workspaceId, ref);
     this.registry = null;
   }
 
@@ -171,13 +171,15 @@ export class WorkspaceScope {
   async refreshRef(workspaceId: string, inputRef: string): Promise<unknown> {
     const ref = canonicalRef(inputRef);
     const name = refResourceName(workspaceId, ref);
-    if (!this.opened.has(name)) return null;
+    const opened = this.opened.get(name);
+    if (!opened) return null;
     const snapshot = this.transport
       ? await this.transport.read(ref).catch((error: unknown) => ({
           error: error instanceof Error ? error.message : String(error),
         }))
       : null;
-    this.opened.set(name, { workspaceId, ref, snapshot });
+    if (this.opened.get(name) !== opened) return null;
+    opened.snapshot = snapshot;
     const domain = this.registry?.define('workspace');
     domain?.resource(name).publish();
     if (domain?.resourceOf(ref)) domain.resource(ref).publish();

@@ -69,14 +69,11 @@ export function defineWindowsResource(
     args: { workspaceId: { type: 'string', required: true } },
     run: (input) => {
       const workspaceId = String(input.workspaceId);
-      const existing = [...state.records.values()].find(
-        (item) => item.workspaceId === workspaceId,
-      );
-      const record =
-        existing ??
-        (host
-          ? host.openWindow(workspaceId)
-          : { id: workspaceId, workspaceId, active: true });
+      const record = host?.openWindow(workspaceId) ?? {
+        id: workspaceId,
+        workspaceId,
+        active: true,
+      };
       for (const [id, item] of state.records) {
         state.records.set(id, { ...item, active: id === record.id });
       }
