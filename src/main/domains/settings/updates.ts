@@ -54,6 +54,7 @@ export type Phase =
   | 'current'
   | 'downloading'
   | 'ready'
+  | 'installing'
   | 'error';
 
 export interface UpdateAsset {
@@ -231,6 +232,9 @@ export class UpdatesService {
   }
 
   check(): Promise<UpdateStatus> {
+    if (this.status.phase === 'installing') {
+      return Promise.resolve(this.current());
+    }
     return SILENT_CAPABLE ? this.checkAuto() : this.checkHttp();
   }
 
@@ -282,9 +286,22 @@ export class UpdatesService {
       return this.current();
     }
     if (this.status.silent) {
-      this.patch({ message: null });
+      const restoreReady = (error: unknown): void => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.patch({
+          phase: 'ready',
+          message: `安装更新失败：${autoErrorMessage(message)}`,
+        });
+      };
+      autoUpdater.once('error', restoreReady);
+      this.patch({ phase: 'installing', message: null });
       log.info('quit and install update');
-      autoUpdater.quitAndInstall(true, true);
+      try {
+        autoUpdater.quitAndInstall(true, true);
+      } catch (error) {
+        autoUpdater.removeListener('error', restoreReady);
+        restoreReady(error);
+      }
     } else {
       await this.open();
     }

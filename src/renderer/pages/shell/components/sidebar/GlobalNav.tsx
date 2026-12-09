@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   LogIn,
+  RotateCw,
   Settings,
 } from 'lucide-react';
 import { command, useResource } from '../../../../shared/api/bridge.ts';
@@ -47,23 +48,28 @@ export function GlobalNav() {
   const updatePending =
     update?.phase === 'available' ||
     update?.phase === 'downloading' ||
-    update?.phase === 'ready';
+    update?.phase === 'ready' ||
+    update?.phase === 'installing';
   const downloading = update?.phase === 'downloading';
+  const installing = update?.phase === 'installing';
+  const updateBusy = updating || downloading || installing;
   const downloadProgress =
     downloading && update.total > 0
-      ? `${Math.floor((update.received / update.total) * 100)}%`
+      ? `${Math.min(100, Math.floor((update.received / update.total) * 100))}%`
       : '';
-  const updateLabel = downloading
-    ? downloadProgress || '下载中'
-    : updating
-      ? update?.phase === 'ready'
-        ? '安装中'
-        : '检查中'
-      : update?.phase === 'ready'
-        ? '安装'
-        : '更新';
+  const updateLabel = installing
+    ? '安装中'
+    : downloading
+      ? downloadProgress || '下载中'
+      : updating
+        ? '检查中'
+        : update?.phase === 'ready'
+          ? '安装'
+          : update?.phase === 'available'
+            ? '立即更新'
+            : '更新';
   const updateTitle = updatePending
-    ? `${update?.latest ? `v${update.latest} ` : ''}${update?.phase === 'ready' ? (update.silent ? '重启并安装' : '打开安装包') : downloading ? `正在下载更新 ${downloadProgress}`.trim() : '有新版本'}`
+    ? `${update?.latest ? `v${update.latest} ` : ''}${installing ? '正在重启安装' : update?.phase === 'ready' ? update.message || (update.silent ? '重启并安装' : '打开安装包') : downloading ? `正在下载更新 ${downloadProgress}`.trim() : '有新版本'}`
     : update?.phase === 'current'
       ? '当前已是最新版本'
       : '检查并安装 WorkStudio 更新';
@@ -154,23 +160,27 @@ export function GlobalNav() {
           data-testid="global-updates"
           data-update-pending={updatePending}
           aria-label={updateTitle}
-          aria-busy={updating || downloading}
+          aria-busy={updateBusy}
           title={updateTitle}
-          disabled={updating || downloading || update?.phase === 'checking'}
-          className={`${buttonClass} data-[update-pending=true]:bg-[#4F6BED]/12 data-[update-pending=true]:font-semibold data-[update-pending=true]:text-[#3652ca] dark:data-[update-pending=true]:text-[#a9b7ff]`}
+          disabled={updateBusy || update?.phase === 'checking'}
+          className={`${buttonClass} aria-busy:disabled:opacity-100 data-[update-pending=true]:bg-[#4F6BED]/12 data-[update-pending=true]:font-semibold data-[update-pending=true]:text-[#3652ca] dark:data-[update-pending=true]:text-[#a9b7ff]`}
           onClick={() => void updateWorkStudio()}
         >
           <span className="relative" aria-hidden>
-            {updating || downloading ? (
+            {installing ? (
+              <RotateCw className="size-4 motion-safe:animate-spin" />
+            ) : updating || downloading ? (
               <LoaderCircle className="size-4 motion-safe:animate-spin" />
             ) : (
               <Download className="size-4" />
             )}
-            {updatePending && !updating && !downloading && (
+            {updatePending && !updateBusy && (
               <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-[#4F6BED] dark:bg-[#a9b7ff]" />
             )}
           </span>
-          <span aria-live="polite">{updateLabel}</span>
+          <span aria-live="polite" className="whitespace-nowrap">
+            {updateLabel}
+          </span>
         </button>
         <button
           type="button"

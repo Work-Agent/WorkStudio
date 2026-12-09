@@ -249,7 +249,12 @@ export class SettingsModule implements DomainModule {
     if (!registry || this.preferences.updateMode !== 'auto') return;
     this.scheduleUpdateCheck(UPDATE_CHECK_INTERVAL_MS);
     const { phase } = this.updatesService.current();
-    if (phase === 'checking' || phase === 'downloading' || phase === 'ready')
+    if (
+      phase === 'checking' ||
+      phase === 'downloading' ||
+      phase === 'ready' ||
+      phase === 'installing'
+    )
       return;
     try {
       const status = await this.updatesService.check();

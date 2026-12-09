@@ -2008,6 +2008,7 @@ const PHASE_LABELS: Record<string, string> = {
   available: '有新版本可用',
   downloading: '下载中',
   ready: '更新已就绪',
+  installing: '正在重启安装',
 };
 
 function UpdatesCard() {
@@ -2153,6 +2154,8 @@ function UpdatesCard() {
           <Button disabled>检查中…</Button>
         ) : status.phase === 'downloading' ? (
           <Button disabled>{`下载中 ${progress}`.trim()}</Button>
+        ) : status.phase === 'installing' ? (
+          <Button disabled>正在重启安装</Button>
         ) : status.phase === 'ready' ? (
           silentUpdate ? (
             <Button onClick={() => void run('settings', 'updates', 'install')}>
