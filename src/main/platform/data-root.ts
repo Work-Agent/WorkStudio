@@ -5,7 +5,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, resolve } from 'node:path';
 
 export type DataRootSource =
   | 'flag'
@@ -45,12 +45,13 @@ export function resolveDataRoot(inputs: DataRootInputs): DataRootInfo {
 }
 
 export function setDataRoot(pointerFile: string, next: string): void {
+  const root = resolve(next);
+  // 盘根 / 文件系统根在 Windows 上无法 mkdir（恒为 EPERM），不能作为数据根。
+  if (parse(root).root === root) {
+    throw new Error(`数据根不能是盘根或文件系统根：${root}`);
+  }
   mkdirSync(dirname(pointerFile), { recursive: true });
-  writeFileSync(
-    pointerFile,
-    `${JSON.stringify({ root: resolve(next) }, null, 2)}\n`,
-    'utf-8',
-  );
+  writeFileSync(pointerFile, `${JSON.stringify({ root }, null, 2)}\n`, 'utf-8');
 }
 
 export function dataRootPointerFile(profileDir: string): string {

@@ -18,6 +18,7 @@ import { NextApp } from './app.ts';
 import {
   dataRootPointerFile,
   resolveDataRoot,
+  setDataRoot,
   type DataRootInfo,
 } from './platform/data-root.ts';
 import { createStorageLayout } from './platform/paths.ts';
@@ -84,12 +85,25 @@ export async function bootstrapNext(
     electronApp.quit();
     return null;
   }
-  const dataRoot = resolveDataRoot({
+  let dataRoot = resolveDataRoot({
     pointerFile: dataRootPointerFile(profile.dir),
     defaultRoot: join(profile.dir, 'data'),
     portableRoot: join(dirname(electronApp.getPath('exe')), 'data'),
   });
-  mkdirSync(dataRoot.root, { recursive: true });
+  try {
+    mkdirSync(dataRoot.root, { recursive: true });
+  } catch (error) {
+    // 指针 / 便携目录不可用（典型是 Windows 盘根：mkdir 恒为 EPERM）：
+    // 回退默认根并改写指针，否则启动在这里中断，表现为「点图标没反应」。
+    const fallback = join(profile.dir, 'data');
+    console.warn(
+      `[next] data root ${dataRoot.root} is unusable, falling back to ${fallback}`,
+      error,
+    );
+    mkdirSync(fallback, { recursive: true });
+    setDataRoot(dataRootPointerFile(profile.dir), fallback);
+    dataRoot = { root: fallback, source: 'default' };
+  }
   // Chromium 数据与业务数据分家，避免缓存混入数据根。
   electronApp.setPath('sessionData', join(profile.dir, 'chromium'));
 
