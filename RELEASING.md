@@ -2,10 +2,10 @@
 
 ## 版本规则
 
-- 应用版本以 tag 为准：`vX.Y.Z` 就是安装包版本，打包时由 workflow 用
-  `extraMetadata.version` 覆盖进包内（不需要事先改根 `package.json`）。
-- 根 `package.json` 的 `version` 只服务本地 `pnpm package` / `make`，与 tag 不一致
-  不影响发布；主仓库不发 npm，没有对外版本一说。
+- 应用版本以根 `package.json` 的 `version` 为准：发版前先 bump 它，tag `vX.Y.Z`
+  必须与之一致，`verify` 阶段校验，不一致直接失败。
+- 打包时 workflow 仍用 `extraMetadata.version` 把 tag 覆盖进产物，作为校验被绕过时的
+  兜底；两者在正常情况下取值相同。
 - SDK 版本在 `packages/sdk/package.json`，独立于应用版本，是否发布由它和 npm `latest` 的比较结果决定。
 - SDK 只在有变化时 bump 并发布；没变化的 release 跳过 npm，因此 SDK 版本会跳号。
 - 预发布 tag（`-beta` / `-rc`）不发布 SDK。
@@ -24,7 +24,7 @@
 
 1. 本地跑 `pnpm verify` 和 `pnpm test:e2e`。
 2. 如果本次 SDK 有变化，bump `packages/sdk/package.json` 版本（patch 或 minor 即可，不必与应用版本相同）；没有变化则不要动。
-3. 提交，打 tag `vX.Y.Z`，推送 tag（tag 就是应用版本，不用改根 `package.json`）。
+3. 把根 `package.json` 的 `version` 改成与 tag 相同的 `X.Y.Z`，提交后打 tag `vX.Y.Z` 并推送。
 4. GitHub Actions：
    - `verify`：运行 `scripts/release-sdk.mjs`、typecheck / lint / build；
    - `sdk`：按判定发布 npm，并把 tarball 挂到 draft Release；

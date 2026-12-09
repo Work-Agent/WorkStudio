@@ -1,8 +1,9 @@
 name: Release
 
-# 版本以 tag 为准：打包时用 extraMetadata.version 把 tag 写进产物，根
-# package.json 的 version 只服务本地 pnpm package / make。两者刻意解耦，
-# 不要在这里加「package.json 版本必须等于 tag」的校验；需要发版版本时读 tag。
+# 版本唯一真源是根 package.json 的 version：tag 必须与之一致，verify 阶段校验，
+# 不一致直接失败（否则会发出「tag 是新版本、二进制还是旧版本」的产物，且本地
+# 无法复现该 tag 的版本号）。打包时仍用 extraMetadata.version 把 tag 覆盖进产物，
+# 作为校验被绕过时的兜底；正常情况下两者取值相同。
 
 on:
   push:
@@ -51,6 +52,19 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Check tag matches package version
+        # 版本以根 package.json 为准，tag 只负责触发发布；不一致会发出
+        # 「tag 是新版本、二进制还是旧版本」的产物。
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          root="$(node -p "require('./package.json').version")"
+          if [[ "$tag" != "$root" ]]; then
+            echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 的 ${root} 不一致"
+            exit 1
+          fi
 
       - name: Check SDK release policy
         id: sdk_policy
@@ -242,8 +256,8 @@ jobs:
           set -euo pipefail
           # 正式档标记：应用据此使用正式 profile；缺标记时一律当开发档。
           FLAVOR="--config.extraMetadata.wsFlavor=release"
-          # 版本以 tag 为准：主仓库不发 npm，package.json 的 version 只服务本地打包，
-          # 这里直接覆盖，免得发版前还得手工 bump 一次（bump 了却忘打 tag 更容易出错）。
+          # 兜底：verify 已校验 tag 与 package.json 一致，这里仍把 tag 覆盖进产物，
+          # 保证包内版本不依赖校验步骤是否还在。
           if [[ "$GITHUB_REF_TYPE" = "tag" ]]; then
             FLAVOR="$FLAVOR --config.extraMetadata.version=${GITHUB_REF_NAME#v}"
           fi
