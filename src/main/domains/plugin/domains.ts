@@ -375,37 +375,27 @@ function registrySnapshot(
   const catalog = service.catalog();
   const available: PluginRegistryEntry[] = [];
   for (const entry of catalog.entries) {
-    // 内置插件随安装包分发，不出现在可安装 / 可更新列表。
-    if (entry.builtin || builtinIds.has(entry.id)) continue;
+    const builtin = Boolean(entry.builtin || builtinIds.has(entry.id));
     const installedVersion = versions.get(entry.id);
-    if (!installedVersion) {
-      available.push({
-        id: entry.id,
-        name: entry.name,
-        version: entry.version,
-        description: entry.description,
-        ...(entry.icon ? { icon: entry.icon } : {}),
-        ...(entry.readme ? { readme: entry.readme } : {}),
-        state: 'available',
-        builtin: false,
-        hasConfig: false,
-      });
+    // 内置插件随安装包分发，不提供安装入口；目录版本更高时仍提示更新。
+    if (builtin && !installedVersion) continue;
+    if (
+      installedVersion &&
+      compareVersions(installedVersion, entry.version) >= 0
+    )
       continue;
-    }
-    if (compareVersions(installedVersion, entry.version) < 0) {
-      available.push({
-        id: entry.id,
-        name: entry.name,
-        version: entry.version,
-        description: entry.description,
-        ...(entry.icon ? { icon: entry.icon } : {}),
-        ...(entry.readme ? { readme: entry.readme } : {}),
-        installedVersion,
-        state: 'update',
-        builtin: false,
-        hasConfig: false,
-      });
-    }
+    available.push({
+      id: entry.id,
+      name: entry.name,
+      version: entry.version,
+      description: entry.description,
+      ...(entry.icon ? { icon: entry.icon } : {}),
+      ...(entry.readme ? { readme: entry.readme } : {}),
+      ...(installedVersion ? { installedVersion } : {}),
+      state: installedVersion ? 'update' : 'available',
+      builtin,
+      hasConfig: false,
+    });
   }
   return {
     revision: Date.now(),

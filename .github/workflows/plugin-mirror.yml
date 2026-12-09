@@ -1,8 +1,8 @@
 name: Plugin mirror
 
-# 注册表更新后，把最新插件包与 index.json 镜像到 COS。客户端默认读镜像渠道，
-# 镜像落后会让用户看到旧版本，所以每天定时同步一次，也可以在 Actions 里手动触发。
-# 注册表在 Work-Agent/PluginRegistry，与应用的发版节奏无关，因此独立成 workflow。
+# 注册表 CI 在 index.json 更新后会自动镜像（PluginRegistry 的 index.yml）。
+# 这里保留手动触发：补传遗漏对象、修复镜像，或在注册表 CI 失败时应急。
+# 客户端默认读镜像渠道，手动跑一次即可让版本追上 GitHub 源。
 
 on:
   workflow_dispatch:
@@ -11,8 +11,6 @@ on:
         description: 已存在的对象也重新上传
         type: boolean
         default: false
-  schedule:
-    - cron: '20 3 * * *'
 
 permissions:
   contents: read

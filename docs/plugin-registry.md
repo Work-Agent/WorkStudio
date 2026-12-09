@@ -30,7 +30,7 @@
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | 上传凭据；缺失时命令直接失败                  |
 | `HTTPS_PROXY` / `HTTP_PROXY`       | 访问 GitHub 的代理，支持 socks5               |
 
-同步由 `.github/workflows/plugin-mirror.yml` 每天定时执行，也可在 Actions 手动触发（用组织级 `COS_SECRET_ID` / `COS_SECRET_KEY`）。注册表在独立仓库，插件发版后由该 workflow 追上，与应用发版无关。
+注册表的 `index.yml` 在 `index.json` 更新后立即执行镜像（`mirror` job，仅在索引变化或手动 dispatch 时运行，用组织级 `COS_SECRET_ID` / `COS_SECRET_KEY`）。本仓库的 `.github/workflows/plugin-mirror.yml` 只保留手动触发，用于补传遗漏对象或修复镜像。注册表在独立仓库，插件发版后由注册表 CI 直接追上，与应用发版无关。
 
 条目带 `readme`（Markdown 原始文件的 `https` 链接）时，脚本把内容上传到 `data/plugins/<id>/README.md` 并改写为镜像地址。README 不按版本划分，注册表修文档后下一次同步即生效；拉取失败时镜像索引省略该字段，详情页表现为「暂无说明」，而不是留一个需要代理才能打开的 GitHub 链接。README 内的相对图片路径在镜像渠道会失效，作者应使用绝对地址或把图片随插件包分发。
 
@@ -85,7 +85,7 @@ interface RegistryEntry {
 
 - 缓存位于数据根的插件目录下，可随时丢弃；切换渠道会主动丢弃，避免跨渠道混用条目；
 - 目录地址默认为 COS 镜像，测试或开发可用本地 HTTP 覆盖；
-- 应用不自动更新插件：非内置插件的目录版本高于已安装版本时只显示「可更新」；
+- 应用不自动更新插件：目录版本高于已安装版本时只显示「可更新」，内置插件同样适用；
 - 注册表条目不写入安装记录，安装记录就是 `installed/<id>/package.json`；
 - 内置插件 id 保留，注册表条目不得占用。
 
@@ -103,7 +103,7 @@ index.json 中 builtin: true
 - `out/plugins` 只由同步脚本写入（每次同步前清空）；`build` 与 `dev` 都不动它，所以本地要看到内置插件需先手动同步一次；
 - 每个包仍按 sha256 固定，构建与运行时都不信任未校验的 zip；
 - 播种只向前：包版本高于已安装版本时覆盖，同版或用户已装的更新版本保留，不降级；
-- 内置插件随应用升级，不进入「可安装 / 可更新」列表；侧栏不可卸载，`plugins/data/<id>` 与普通插件一样保留。
+- 内置插件没有安装入口，但目录版本高于已安装版本时同样提示可更新；侧栏不可卸载，`plugins/data/<id>` 与普通插件一样保留。
 
 ## 注册表 CI
 

@@ -73,7 +73,7 @@ node scripts/cos-release.mjs manifest --tag v0.3.5
 
 ## 插件目录镜像
 
-插件注册表（`Work-Agent/PluginRegistry`）的 `index.json` 与最新插件包同样镜像到该桶的 `data/plugins/`，客户端默认渠道读这里。插件发版与 App 发版无关，由 `.github/workflows/plugin-mirror.yml` 每天定时同步，也可在 Actions 手动触发（`force` 可重传已存在的包）。
+插件注册表（`Work-Agent/PluginRegistry`）的 `index.json` 与最新插件包同样镜像到该桶的 `data/plugins/`，客户端默认渠道读这里。插件发版与 App 发版无关：注册表 CI 在 `index.json` 更新后立即镜像。本仓库的 `.github/workflows/plugin-mirror.yml` 保留手动触发，用于补传遗漏对象或修复镜像（`force` 可重传已存在的包）。
 
 ```bash
 export COS_SECRET_ID=...

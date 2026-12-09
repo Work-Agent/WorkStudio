@@ -402,8 +402,8 @@ plugin-docx.zip
 - The app reads only its cache at startup; it fetches `index.json` when the plugin panel opens or on manual refresh. It uses the Tencent COS mirror by default and can switch to GitHub raw in the plugin panel; explicit refresh busts both branch and mirror caches, sends conditional requests, and falls back to the stale cache;
 - The catalog is for discovery only: installation always trusts the zip manifest, and the catalog id must match the manifest id;
 - Each channel publishes a self-consistent `index.json`: entries in the COS mirror point `source` at zips inside the mirror, while the GitHub channel points at Releases. The app downloads the entry URL as-is and never rewrites it;
-- The registry marks plugins that ship with the installer with `builtin: true`; packaging downloads each entry, verifies sha256, places it under `out/plugins/`, and startup seeds it into `installed/`. Their ids are reserved and external packages cannot replace them; built-in plugins update with the app and never appear under "available / update";
-- No auto-update: when a non-built-in catalog version is newer than the installed version the UI shows "update"; installation only happens when the user clicks.
+- The registry marks plugins that ship with the installer with `builtin: true`; packaging downloads each entry, verifies sha256, places it under `out/plugins/`, and startup seeds it into `installed/`. Their ids are reserved and external packages cannot replace them; built-in plugins have no install entry, but still show an update when the registry version is newer, so users do not have to wait for an app release;
+- No auto-update: when the catalog version is newer than the installed version the UI shows "update"; installation only happens when the user clicks (built-in plugins show it too, just without an install entry).
 
 The registry contract is in [`docs/plugin-registry.md`](./docs/plugin-registry.md).
 
