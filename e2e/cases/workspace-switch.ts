@@ -39,7 +39,7 @@ export default defineCase({
       const own = await ctx.evaluate(() => ({
         id: window.workStudio.workspaceId,
         label:
-          document.querySelector('[data-testid="workspace-select"] span')
+          document.querySelector('[data-testid="workspace-name"]')
             ?.textContent ?? '',
       }));
       if (own.id !== initial.id) {

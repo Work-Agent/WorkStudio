@@ -33,6 +33,7 @@ export interface SettingsPage {
   desc: string;
   icon: string;
   internal?: boolean;
+  keywords?: string;
 }
 
 export interface SettingsState {
@@ -53,7 +54,7 @@ export function definePagesResource(
   const resource = registry.define('settings').resource('pages');
   resource.snapshot(() => [...state.pages.values()]);
   resource.command('open', {
-    summary: '打开设置卡片',
+    summary: '打开设置或指定卡片',
     args: {
       pageId: { type: 'string' },
       id: { type: 'string' },

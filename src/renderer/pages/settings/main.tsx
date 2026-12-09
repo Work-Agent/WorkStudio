@@ -2,14 +2,20 @@
  * 单页设置：所有设置项合并成可收起的 card；默认全部收起。
  * 卡片内容直接是 React + next domain，不再内嵌页面。
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { command } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
+import {
+  runSimbalinkAction,
+  SIMBALINK_PROVIDER,
+  useSimbalinkAccount,
+} from '../../shared/domains/simbalink.ts';
 import { createRoot } from 'react-dom/client';
 import {
   BookOpen,
   ChevronRight,
+  CircleUserRound,
   Cpu,
   Download,
   FolderOpen,
@@ -19,6 +25,7 @@ import {
   Package,
   Palette,
   Puzzle,
+  Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -26,6 +33,7 @@ import {
 } from 'lucide-react';
 import type { DomainUpdate } from '@work-studio/sdk';
 import type { ProviderInfoView } from '../../../shared/types.ts';
+import { PluginRegistryView } from './PluginRegistryView.tsx';
 import '../../shared/styles/index.css';
 
 interface SettingsPage {
@@ -34,6 +42,7 @@ interface SettingsPage {
   desc: string;
   icon: string;
   internal?: boolean;
+  keywords?: string;
 }
 
 interface WorkspaceMeta {
@@ -188,6 +197,7 @@ const ICONS: Record<string, LucideIcon> = {
   folder: FolderOpen,
   'folder-tree': FolderOpen,
   'shield-check': ShieldCheck,
+  account: CircleUserRound,
 };
 
 function useResource<T>(domain: string, resource: string, initial: T): T {
@@ -371,6 +381,70 @@ function AppearanceCard() {
           </span>
         </div>
       </Section>
+    </Panel>
+  );
+}
+
+function AccountCard() {
+  const { account, ready } = useSimbalinkAccount();
+  const authorizing = account?.connectionState === 'authorizing';
+  const expired = account?.connectionState === 'expired';
+  const configured = account?.configured === true;
+  const signedIn = configured && !expired && !authorizing;
+  const [busy, setBusy] = useState(false);
+  const status = !ready
+    ? '正在读取'
+    : authorizing
+      ? '等待扫码登录'
+      : expired
+        ? '登录已失效'
+        : signedIn
+          ? '已登录'
+          : '未登录';
+  const logout = (): void => {
+    setBusy(true);
+    void run('agent', `provider/${SIMBALINK_PROVIDER}`, 'logout', {})
+      .catch((error: unknown) =>
+        notifyError(
+          error instanceof Error ? error.message : String(error),
+          'account',
+        ),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Panel>
+      <div data-testid="settings-account" data-signed-in={signedIn}>
+        <Section title="Simbalink">
+          <Row label="登录状态" value={status} />
+          {signedIn && (
+            <Row
+              label="账号"
+              value={account?.authLabel || account?.name || 'Simbalink'}
+            />
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {!signedIn && (
+              <Button
+                disabled={!ready || busy}
+                onClick={() => void runSimbalinkAction('openLogin')}
+              >
+                {authorizing
+                  ? '继续登录'
+                  : expired
+                    ? '重新登录'
+                    : '登录 Simbalink'}
+              </Button>
+            )}
+            {configured && !authorizing && (
+              <Button disabled={busy} onClick={logout}>
+                退出登录
+              </Button>
+            )}
+          </div>
+        </Section>
+      </div>
     </Panel>
   );
 }
@@ -2113,6 +2187,12 @@ function UpdatesCard() {
 
 const CONTENT: Record<string, () => ReactNode> = {
   appearance: () => <AppearanceCard />,
+  account: () => <AccountCard />,
+  plugins: () => (
+    <Panel>
+      <PluginRegistryView />
+    </Panel>
+  ),
   storage: () => <StorageCard />,
   workspaces: () => <WorkspacesCard />,
   sessions: () => <SessionsCard />,
@@ -2163,24 +2243,29 @@ function useSettingsPages(): SettingsPage[] {
 function Card({
   page,
   open,
+  hidden,
   onToggle,
 }: {
   page: SettingsPage;
   open: boolean;
+  hidden: boolean;
   onToggle: (next: boolean) => void;
 }) {
   const Icon = ICONS[page.icon] ?? Settings;
   const content = CONTENT[page.id];
   return (
     <section
+      id={`settings-card-${page.id}`}
       data-testid="settings-card"
       data-page={page.id}
       data-open={open ? 'true' : 'false'}
-      className="rounded-xl border border-zinc-200 bg-white dark:border-[#2c3039] dark:bg-[#141618]"
+      hidden={hidden}
+      className="mb-3 scroll-mt-28 rounded-xl border border-zinc-200 bg-white dark:border-[#2c3039] dark:bg-[#141618]"
     >
       <button
         type="button"
         onClick={() => onToggle(!open)}
+        aria-expanded={open}
         className="flex w-full items-center gap-3 px-4 py-3 text-left"
       >
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600 dark:bg-[#222629] dark:text-zinc-300">
@@ -2241,10 +2326,25 @@ function publishCard(card: string): void {
 function SettingsHome() {
   const pages = useSettingsPages();
   const [openCard, setOpenCard] = useState(cardFromAddress);
+  const [query, setQuery] = useState('');
+  const selectedCard = useRef(openCard);
   const visible = useMemo(
     () => pages.filter((page) => !page.internal),
     [pages],
   );
+  const matching = useMemo(() => {
+    const words = query.normalize('NFKC').toLowerCase().match(/\S+/g) ?? [];
+    return new Set(
+      visible
+        .filter((page) => {
+          const text = `${page.label} ${page.desc} ${page.keywords ?? ''}`
+            .normalize('NFKC')
+            .toLowerCase();
+          return words.every((word) => text.includes(word));
+        })
+        .map((page) => page.id),
+    );
+  }, [query, visible]);
 
   // document URL 不承担卡片路由（custom scheme 的 replaceState 会触发
   // Chromium bad IPC）；以 shell/views 的 active.url 为准，支持重载后恢复。
@@ -2265,7 +2365,12 @@ function SettingsHome() {
       );
       if (typeof active?.url !== 'string') return;
       if (!active.url.startsWith('work://studio/settings')) return;
-      setOpenCard(cardFromUrl(active.url));
+      const card = cardFromUrl(active.url);
+      if (card !== selectedCard.current) {
+        selectedCard.current = card;
+        setQuery('');
+        setOpenCard(card);
+      }
     };
     const off = bridge.onUpdate((update) => {
       if (
@@ -2287,12 +2392,14 @@ function SettingsHome() {
   // 从地址进入时展开对应卡片并滚到可见处。
   useEffect(() => {
     if (!openCard) return;
-    const node = document.querySelector(`[data-page="${openCard}"]`);
-    node?.scrollIntoView({ block: 'center' });
+    document
+      .getElementById(`settings-card-${openCard}`)
+      ?.scrollIntoView({ block: 'nearest' });
   }, [openCard, visible.length]);
 
   const toggle = (card: string, next: boolean): void => {
     const value = next ? card : '';
+    selectedCard.current = value;
     setOpenCard(value);
     publishCard(value);
   };
@@ -2300,20 +2407,43 @@ function SettingsHome() {
   return (
     <div className="h-screen overflow-y-auto bg-zinc-100 text-zinc-900 dark:bg-[#1a1c1d] dark:text-zinc-100">
       <ToastHost />
-      <div className="mx-auto max-w-[980px] px-6 py-8">
-        <h1 className="text-[18px] font-semibold">设置</h1>
-        <p className="mt-1 text-[12px] text-zinc-500 dark:text-zinc-400">
-          所有设置项按卡片收纳，默认收起。
-        </p>
-        <div className="mt-6 space-y-3">
+      <div className="mx-auto max-w-[980px] px-4 pb-8 sm:px-6">
+        <div className="sticky top-0 z-10 bg-zinc-100 pt-5 pb-4 dark:bg-[#1a1c1d]">
+          <h1 className="text-[18px] font-semibold">设置</h1>
+          <div className="relative mt-3">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500 dark:text-zinc-400"
+            />
+            <input
+              type="search"
+              aria-label="搜索设置"
+              placeholder="搜索设置，例如工作区、模型、授权"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="w-full rounded-lg border border-zinc-300 bg-white py-2 pr-3 pl-9 text-[13px] outline-none focus:border-[#4F6BED] focus:ring-1 focus:ring-[#4F6BED] dark:border-[#333536] dark:bg-[#141618]"
+            />
+          </div>
+        </div>
+        <div>
           {visible.map((page) => (
             <Card
               key={page.id}
               page={page}
               open={openCard === page.id}
+              hidden={!matching.has(page.id)}
               onToggle={(next) => toggle(page.id, next)}
             />
           ))}
+          {query.trim() && matching.size === 0 && (
+            <p
+              role="status"
+              className="text-[13px] text-zinc-600 dark:text-zinc-300"
+            >
+              没有找到匹配的设置，试试其他关键词。
+            </p>
+          )}
         </div>
       </div>
     </div>

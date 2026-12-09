@@ -2,7 +2,7 @@ import { defineCase } from '../runner/contract.ts';
 
 /**
  * 侧栏只有一个搜索入口：文件 / 内容在面板内部切换；
- * 搜索面板与插件列表都能返回资源树。
+ * 搜索结束后返回资料树与已保存网页。
  */
 export default defineCase({
   id: 'sidebar.search',
@@ -57,10 +57,6 @@ export default defineCase({
       '返回后搜索面板仍然显示',
     );
 
-    // 插件列表也要有同一条返回路径。
-    await ctx.clickTestId('sidebar-nav-plugins');
-    await ctx.expect.visible('[data-testid="plugin-registry"]');
-    await ctx.clickTestId('sidebar-back');
-    await ctx.expect.attribute('sidebar-nav-resources', 'data-active', 'true');
+    await ctx.expect.visible('[data-testid="saved-webpages-toggle"]');
   },
 });

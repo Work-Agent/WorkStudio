@@ -1,13 +1,9 @@
 /**
- * SnapshotsPanel —— 侧栏里的网站快照清单（域 → 页两层树）。
- *
- * 与「文件资源树」是同一份分组（`shared/snapshots`），差别只在打开目标：
- * 这里点条目在中间打开只读快照页；资源树里点条目走实时网页。
+ * SnapshotsPanel —— 资料栏里的已保存网页（域 → 页两层树）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  ChevronLeft,
   ChevronRight,
   Clock,
   Globe,
@@ -33,7 +29,6 @@ import { notifyError } from '../../../../shared/domains/notices.ts';
 import { askConfirm } from '../../../../shared/api/dialog.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
 import { popupMenu } from '../../../../shared/api/runtime.ts';
-import { useSidebarStore } from '../../domains/sidebar.ts';
 
 /** 行操作的 popup 菜单来源。 */
 const MENU_SOURCE = 'snapshots-row';
@@ -112,18 +107,9 @@ function DomainFavicon({ icon }: { icon?: string }) {
   );
 }
 
-const RAIL_BUTTON =
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100';
-
-export function SnapshotsPanel({
-  collapsed = false,
-  onExpand,
-}: {
-  collapsed?: boolean;
-  onExpand?: () => void;
-}) {
+export function SnapshotsPanel() {
   const wsId = useWorkspaceId();
-  const setView = useSidebarStore((store) => store.setView);
+  const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<SnapshotEntry[]>([]);
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(
     new Set(),
@@ -243,7 +229,10 @@ export function SnapshotsPanel({
   const captureCurrent = (): void => {
     setBusy('capture');
     void command('web', 'web', 'captureActive')
-      .then(() => reload())
+      .then(() => {
+        setExpanded(true);
+        reload();
+      })
       .catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'))
       .finally(() => setBusy(null));
   };
@@ -387,6 +376,7 @@ export function SnapshotsPanel({
     const active = webState.crawl;
     if (!active?.domain) return;
     if (active.status !== 'running' && active.status !== 'paused') return;
+    setExpanded(true);
     setValue((current) =>
       current.trim() ? current : `https://${active.domain}/`,
     );
@@ -425,357 +415,338 @@ export function SnapshotsPanel({
     });
   };
 
-  if (collapsed) {
-    return (
-      <div
-        data-testid="snapshots-rail"
-        className="flex flex-col items-center gap-1 pt-1"
-      >
-        <button
-          type="button"
-          data-testid="snapshots-add"
-          title="新增采集"
-          onClick={() => {
-            setAdding(true);
-            onExpand?.();
-          }}
-          className={RAIL_BUTTON}
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        {items.map((item) => (
-          <button
-            key={item.url}
-            type="button"
-            data-testid="snapshots-row"
-            title={`${item.title || item.url}\n${item.url}`}
-            onClick={() => openSnapshot(item)}
-            className={RAIL_BUTTON}
-          >
-            <Globe className="h-4 w-4" />
-          </button>
-        ))}
-      </div>
-    );
-  }
-
   return (
-    <div data-testid="snapshots-panel" className="flex h-full flex-col">
-      <div className="flex items-center gap-1 px-1.5 pt-1 pb-1.5">
-        <button
-          type="button"
-          data-testid="sidebar-back"
-          title="返回资源"
-          onClick={() => setView('main')}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-          网站快照 · {items.length}
+    <section>
+      <button
+        type="button"
+        data-testid="saved-webpages-toggle"
+        aria-expanded={expanded}
+        aria-controls="saved-webpages"
+        onClick={() => setExpanded((open) => !open)}
+        className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
+      >
+        <ChevronRight
+          aria-hidden
+          className={`h-3.5 w-3.5 shrink-0 text-zinc-400 ${expanded ? 'rotate-90' : ''}`}
+        />
+        <Globe
+          aria-hidden
+          className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400"
+        />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+          已保存网页
         </span>
-        <button
-          type="button"
-          data-testid="snapshots-capture-current"
-          title="把当前网页加入快照（Cmd/Ctrl+Shift+S）"
-          onClick={captureCurrent}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-        >
-          <ScanLine className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          data-testid="snapshots-add-top"
-          title="新增采集"
-          onClick={() => setAdding(true)}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-1">
-        {error ? (
-          <div className="px-2 py-2 text-[11px] text-red-500">{error}</div>
-        ) : groups.length === 0 ? (
-          <div
-            data-testid="snapshots-empty"
-            className="px-2 py-2 text-[11px] text-zinc-400 dark:text-zinc-500"
-          >
-            还没有采集任何网页
-          </div>
-        ) : (
-          <div data-testid="snapshots-list" className="space-y-0.5">
-            {groups.map((group) => {
-              const open = !collapsedDomains.has(group.domain);
-              return (
-                <div key={group.domain}>
-                  <div className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]">
-                    <button
-                      type="button"
-                      data-testid="snapshots-domain"
-                      data-domain={group.domain}
-                      onClick={() => toggleDomain(group.domain)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        showDomainMenu(group.domain);
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-1 py-1 pl-1 text-left"
-                    >
-                      <ChevronRight
-                        className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform dark:text-zinc-500 ${
-                          open ? 'rotate-90' : ''
-                        }`}
-                      />
-                      <DomainFavicon
-                        icon={group.items.find((item) => item.icon)?.icon}
-                      />
-                      <span className="ml-0.5 min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-700 dark:text-zinc-200">
-                        {group.domain}
-                      </span>
-                      <span className="shrink-0 text-[10px] text-zinc-400 dark:text-zinc-500">
-                        {group.items.length}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="snapshots-domain-menu"
-                      title="站点操作"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        showDomainMenu(group.domain);
-                      }}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {open &&
-                    group.items.map((item) => (
-                      <div
-                        key={item.url}
-                        className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
-                      >
-                        <button
-                          type="button"
-                          data-testid="snapshots-row"
-                          onClick={() => openSnapshot(item)}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            showMenu(item);
-                          }}
-                          title={`${item.title || item.url}\n${item.url}`}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-[26px] text-left"
-                        >
-                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                            <PageFavicon icon={item.icon} />
-                            <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-700 dark:text-zinc-200">
-                              {item.title || hostOf(item.url)}
-                            </span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-zinc-500">
-                            <Clock className="h-2.5 w-2.5" />
-                            {timeOf(item.capturedAt)}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="snapshots-row-menu"
-                          title="快照操作"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            showMenu(item);
-                          }}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
-                        >
-                          <MoreHorizontal className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                </div>
-              );
-            })}
-          </div>
+        {items.length > 0 && (
+          <span className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
+            {items.length} 页
+          </span>
         )}
-      </div>
-
-      <div className="shrink-0 px-1 pt-1 pb-1">
-        {adding || crawling || paused ? (
-          // 一个框装三种状态：填写 → 采集中 → 等待登录。只有内容随状态变，框不动。
-          <div
-            data-testid="snapshots-crawl-box"
-            data-state={paused ? 'paused' : crawling ? 'running' : 'idle'}
-            className={`rounded-lg border bg-white p-1.5 dark:bg-[#141618] ${
-              paused
-                ? 'border-amber-300/70 dark:border-amber-500/30'
-                : 'border-zinc-200 dark:border-[#303436]'
-            }`}
+      </button>
+      <div id="saved-webpages" data-testid="snapshots-panel" hidden={!expanded}>
+        <div className="flex items-center justify-end gap-1 px-1.5 pt-1 pb-1.5">
+          <button
+            type="button"
+            data-testid="snapshots-capture-current"
+            title="把当前网页加入快照（Cmd/Ctrl+Shift+S）"
+            onClick={captureCurrent}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
           >
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                {paused
-                  ? crawl?.reason === 'login'
-                    ? '等待登录'
-                    : '已暂停'
-                  : crawling
-                    ? '采集中'
-                    : '新增采集'}
-              </span>
-              {!(crawling || paused) && (
-                <button
-                  type="button"
-                  data-testid="snapshots-cancel"
-                  title="取消"
-                  onClick={() => setAdding(false)}
-                  className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+            <ScanLine className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            data-testid="snapshots-add-top"
+            title="新增采集"
+            onClick={() => setAdding(true)}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <div className="px-1">
+          {error ? (
+            <div className="px-2 py-2 text-[11px] text-red-500">{error}</div>
+          ) : groups.length === 0 ? (
+            <div
+              data-testid="snapshots-empty"
+              className="px-2 py-2 text-[11px] text-zinc-400 dark:text-zinc-500"
+            >
+              还没有采集任何网页
+            </div>
+          ) : (
+            <div data-testid="snapshots-list" className="space-y-0.5">
+              {groups.map((group) => {
+                const open = !collapsedDomains.has(group.domain);
+                return (
+                  <div key={group.domain}>
+                    <div className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]">
+                      <button
+                        type="button"
+                        data-testid="snapshots-domain"
+                        data-domain={group.domain}
+                        onClick={() => toggleDomain(group.domain)}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          showDomainMenu(group.domain);
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-1 py-1 pl-1 text-left"
+                      >
+                        <ChevronRight
+                          className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform dark:text-zinc-500 ${
+                            open ? 'rotate-90' : ''
+                          }`}
+                        />
+                        <DomainFavicon
+                          icon={group.items.find((item) => item.icon)?.icon}
+                        />
+                        <span className="ml-0.5 min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-700 dark:text-zinc-200">
+                          {group.domain}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-zinc-400 dark:text-zinc-500">
+                          {group.items.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="snapshots-domain-menu"
+                        title="站点操作"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          showDomainMenu(group.domain);
+                        }}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {open &&
+                      group.items.map((item) => (
+                        <div
+                          key={item.url}
+                          className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
+                        >
+                          <button
+                            type="button"
+                            data-testid="snapshots-row"
+                            onClick={() => openSnapshot(item)}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              showMenu(item);
+                            }}
+                            title={`${item.title || item.url}\n${item.url}`}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-[26px] text-left"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <PageFavicon icon={item.icon} />
+                              <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-700 dark:text-zinc-200">
+                                {item.title || hostOf(item.url)}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-zinc-500">
+                              <Clock className="h-2.5 w-2.5" />
+                              {timeOf(item.capturedAt)}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="snapshots-row-menu"
+                            title="快照操作"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              showMenu(item);
+                            }}
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 px-1 pt-1 pb-1">
+          {adding || crawling || paused ? (
+            // 一个框装三种状态：填写 → 采集中 → 等待登录。只有内容随状态变，框不动。
+            <div
+              data-testid="snapshots-crawl-box"
+              data-state={paused ? 'paused' : crawling ? 'running' : 'idle'}
+              className={`rounded-lg border bg-white p-1.5 dark:bg-[#141618] ${
+                paused
+                  ? 'border-amber-300/70 dark:border-amber-500/30'
+                  : 'border-zinc-200 dark:border-[#303436]'
+              }`}
+            >
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {paused
+                    ? crawl?.reason === 'login'
+                      ? '等待登录'
+                      : '已暂停'
+                    : crawling
+                      ? '采集中'
+                      : '新增采集'}
+                </span>
+                {!(crawling || paused) && (
+                  <button
+                    type="button"
+                    data-testid="snapshots-cancel"
+                    title="取消"
+                    onClick={() => setAdding(false)}
+                    className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {(crawling || paused) && (
+                  <button
+                    type="button"
+                    data-testid="snapshots-crawl-stop"
+                    title="停止采集"
+                    onClick={stopCrawl}
+                    className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  >
+                    <Square className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {!crawling && !paused && (
+                <>
+                  <input
+                    ref={inputRef}
+                    data-testid="snapshots-url"
+                    value={value}
+                    disabled={Boolean(crawling) || paused}
+                    onChange={(event) => setValue(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && ready) void capture();
+                      if (event.key === 'Escape') setAdding(false);
+                    }}
+                    placeholder="https://example.com"
+                    spellCheck={false}
+                    autoComplete="off"
+                    className="mb-1 h-8 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] outline-none transition-colors placeholder:text-zinc-400 focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
+                  />
+                  <label className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    最多页数
+                    <input
+                      data-testid="snapshots-max"
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={maxPages}
+                      disabled={Boolean(crawling) || paused}
+                      onChange={(event) =>
+                        setMaxPages(Number(event.target.value) || 1)
+                      }
+                      className="h-6 w-14 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] outline-none focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
+                    />
+                    <span>页</span>
+                  </label>
+                </>
               )}
-              {(crawling || paused) && (
-                <button
-                  type="button"
-                  data-testid="snapshots-crawl-stop"
-                  title="停止采集"
-                  onClick={stopCrawl}
-                  className="flex h-4 w-4 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                >
-                  <Square className="h-3 w-3" />
-                </button>
+
+              {finished && (
+                <p className="mb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  {webState.crawl?.reason === 'max'
+                    ? `上次采集到页数上限（${webState.crawl?.done} 页），调大页数可继续`
+                    : `上次采集：队列已走完（${webState.crawl?.done} 页）`}
+                </p>
+              )}
+              {paused ? (
+                <>
+                  <p className="mb-1 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
+                    {crawl?.reason === 'login' ? '已暂停：等待登录' : '已暂停'}
+                    <span className="text-amber-700/60 dark:text-amber-400/60">
+                      （已采集 {crawl?.done ?? 0} 页）
+                    </span>
+                  </p>
+                  <p className="mb-1 text-[10.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                    {crawl?.message ?? '登录完成后点「继续采集」'}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="snapshots-crawl-resume"
+                    onClick={resumeCrawl}
+                    className="flex h-7 w-full items-center justify-center gap-1 rounded-md bg-[#4F6BED] text-[11px] font-medium text-white"
+                  >
+                    <Play className="h-3 w-3" />
+                    继续采集
+                  </button>
+                </>
+              ) : crawling ? (
+                <>
+                  <div className="mb-1 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-[#2a2d2e]">
+                    <div
+                      className="h-full rounded-full bg-[#4F6BED] transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (crawling.done / Math.max(1, crawling.total)) * 100,
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="flex items-center gap-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    已采集 {crawling.done} / {crawling.total}
+                    <span className="text-zinc-400 dark:text-zinc-500">
+                      · 遇到登录会停下来
+                    </span>
+                  </p>
+                </>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="snapshots-capture"
+                    disabled={!ready}
+                    onClick={() => void capture()}
+                    className="flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-[#4F6BED] text-[11px] font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {busy === 'capture' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ScanLine className="h-3 w-3" />
+                    )}
+                    采集
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="snapshots-open"
+                    disabled={!ready}
+                    onClick={() => void openOnly()}
+                    className="flex h-7 items-center gap-1 rounded-md border border-zinc-200 px-2 text-[11px] text-zinc-600 transition-colors hover:border-[#4F6BED]/60 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#303436] dark:text-zinc-300 dark:hover:text-zinc-100"
+                  >
+                    {busy === 'open' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ArrowUpRight className="h-3 w-3" />
+                    )}
+                    仅打开
+                  </button>
+                </div>
               )}
             </div>
-
-            {!crawling && !paused && (
-              <>
-                <input
-                  ref={inputRef}
-                  data-testid="snapshots-url"
-                  value={value}
-                  disabled={Boolean(crawling) || paused}
-                  onChange={(event) => setValue(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && ready) void capture();
-                    if (event.key === 'Escape') setAdding(false);
-                  }}
-                  placeholder="https://example.com"
-                  spellCheck={false}
-                  autoComplete="off"
-                  className="mb-1 h-8 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] outline-none transition-colors placeholder:text-zinc-400 focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
-                />
-                <label className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  最多页数
-                  <input
-                    data-testid="snapshots-max"
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={maxPages}
-                    disabled={Boolean(crawling) || paused}
-                    onChange={(event) =>
-                      setMaxPages(Number(event.target.value) || 1)
-                    }
-                    className="h-6 w-14 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] outline-none focus:border-[#4F6BED] disabled:opacity-60 dark:border-[#303436] dark:bg-[#101214]"
-                  />
-                  <span>页</span>
-                </label>
-              </>
-            )}
-
-            {finished && (
-              <p className="mb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                {webState.crawl?.reason === 'max'
-                  ? `上次采集到页数上限（${webState.crawl?.done} 页），调大页数可继续`
-                  : `上次采集：队列已走完（${webState.crawl?.done} 页）`}
-              </p>
-            )}
-            {paused ? (
-              <>
-                <p className="mb-1 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
-                  {crawl?.reason === 'login' ? '已暂停：等待登录' : '已暂停'}
-                  <span className="text-amber-700/60 dark:text-amber-400/60">
-                    （已采集 {crawl?.done ?? 0} 页）
-                  </span>
-                </p>
-                <p className="mb-1 text-[10.5px] leading-snug text-zinc-500 dark:text-zinc-400">
-                  {crawl?.message ?? '登录完成后点「继续采集」'}
-                </p>
-                <button
-                  type="button"
-                  data-testid="snapshots-crawl-resume"
-                  onClick={resumeCrawl}
-                  className="flex h-7 w-full items-center justify-center gap-1 rounded-md bg-[#4F6BED] text-[11px] font-medium text-white"
-                >
-                  <Play className="h-3 w-3" />
-                  继续采集
-                </button>
-              </>
-            ) : crawling ? (
-              <>
-                <div className="mb-1 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-[#2a2d2e]">
-                  <div
-                    className="h-full rounded-full bg-[#4F6BED] transition-all"
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.round(
-                          (crawling.done / Math.max(1, crawling.total)) * 100,
-                        ),
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <p className="flex items-center gap-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  已采集 {crawling.done} / {crawling.total}
-                  <span className="text-zinc-400 dark:text-zinc-500">
-                    · 遇到登录会停下来
-                  </span>
-                </p>
-              </>
-            ) : (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="snapshots-capture"
-                  disabled={!ready}
-                  onClick={() => void capture()}
-                  className="flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-[#4F6BED] text-[11px] font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {busy === 'capture' ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <ScanLine className="h-3 w-3" />
-                  )}
-                  采集
-                </button>
-                <button
-                  type="button"
-                  data-testid="snapshots-open"
-                  disabled={!ready}
-                  onClick={() => void openOnly()}
-                  className="flex h-7 items-center gap-1 rounded-md border border-zinc-200 px-2 text-[11px] text-zinc-600 transition-colors hover:border-[#4F6BED]/60 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#303436] dark:text-zinc-300 dark:hover:text-zinc-100"
-                >
-                  {busy === 'open' ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <ArrowUpRight className="h-3 w-3" />
-                  )}
-                  仅打开
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            data-testid="snapshots-add"
-            onClick={() => setAdding(true)}
-            className="flex h-7 w-full items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 text-[11px] text-zinc-500 transition-colors hover:border-[#4F6BED]/60 hover:text-zinc-800 dark:border-[#303436] dark:text-zinc-400 dark:hover:text-zinc-100"
-          >
-            <Plus className="h-3 w-3" />
-            新增
-          </button>
-        )}
+          ) : (
+            <button
+              type="button"
+              data-testid="snapshots-add"
+              onClick={() => setAdding(true)}
+              className="flex h-7 w-full items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 text-[11px] text-zinc-500 transition-colors hover:border-[#4F6BED]/60 hover:text-zinc-800 dark:border-[#303436] dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              <Plus className="h-3 w-3" />
+              新增
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

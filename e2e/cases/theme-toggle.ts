@@ -7,13 +7,28 @@ interface Appearance {
 
 export default defineCase({
   id: 'shell.theme-toggle',
-  title: 'TitleBar 主题按钮切换 source 并生效',
+  title: '从设置切换主题后同步到其他视图',
   tags: ['dev', 'ci', 'mutating'],
   async run(ctx) {
     const before = (await ctx.evaluate(() =>
       window.workStudio.subscribe('shell', 'appearance'),
     )) as Appearance;
-    await ctx.clickTestId('theme-toggle');
+    await ctx.legacyBridge.call('/settings/open', { pageId: 'appearance' });
+    const settings = await ctx.waitForPage(/^work:\/\/studio\/settings/);
+    await ctx.expect.poll(
+      () =>
+        settings.evaluate((dark) => {
+          const buttons = document.querySelectorAll<HTMLButtonElement>(
+            '[data-page="appearance"][data-open="true"] button',
+          );
+          const target = [...buttons].find(
+            (button) => button.textContent === (dark ? '浅色' : '深色'),
+          );
+          target?.click();
+          return Boolean(target);
+        }, before.theme === 'dark'),
+      '外观设置没有提供主题切换',
+    );
     await ctx.expect.poll(async () => {
       const next = (await ctx.evaluate(() =>
         window.workStudio.subscribe('shell', 'appearance'),
@@ -55,21 +70,6 @@ export default defineCase({
       );
       return state.theme === (systemDark ? 'dark' : 'light');
     }, '跟随系统时 theme 没有按系统解析');
-    // 图标与 title 都描述当前生效主题，不能只跟 source 走。
-    await ctx.expect.poll(
-      () =>
-        ctx.evaluate(() => {
-          const button = document.querySelector('[data-testid="theme-toggle"]');
-          if (!button) return false;
-          const title = button.getAttribute('title') ?? '';
-          const dark = title.startsWith('当前深色');
-          const icon = button.querySelector('svg')?.getAttribute('class') ?? '';
-          return (
-            matchMedia('(prefers-color-scheme: dark)').matches === dark &&
-            icon.includes(dark ? 'lucide-moon' : 'lucide-sun')
-          );
-        }),
-      '主题图标与当前主题不一致',
-    );
+    await settings.expect.text('[data-page="appearance"]', '当前有效主题');
   },
 });

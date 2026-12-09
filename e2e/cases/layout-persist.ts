@@ -22,6 +22,7 @@ export default defineCase({
       await window.workStudio.command('shell', `${windowId}/layout`, 'scene', {
         patch: {
           sidebarCollapsed: true,
+          aiOpen: false,
           paneWidths: { left: 300, right: 360 },
         },
       });
@@ -29,10 +30,18 @@ export default defineCase({
     const file = join(storage.dataRoot, 'ui-state.json');
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as Record<
       string,
-      { sidebarCollapsed?: boolean; paneWidths?: { left: number } }
+      {
+        sidebarCollapsed?: boolean;
+        aiOpen?: boolean;
+        paneWidths?: { left: number };
+      }
     >;
     const scene = raw[storage.workspaceId];
-    if (scene?.sidebarCollapsed !== true || scene.paneWidths?.left !== 300) {
+    if (
+      scene?.sidebarCollapsed !== true ||
+      scene.aiOpen !== false ||
+      scene.paneWidths?.left !== 300
+    ) {
       throw new Error(`布局未持久化：${JSON.stringify(scene)}`);
     }
     await ctx.evaluate(async () => {

@@ -8,7 +8,7 @@ const PAGE = `<!doctype html><html><head><title>E2E 快照</title></head><body>
 /** 侧栏面板：列表在侧栏，中间只放快照正文。 */
 export default defineCase({
   id: 'snapshots.panel',
-  title: '网站快照清单在侧栏面板内展示',
+  title: '已保存网页在资料栏内展开',
   tags: ['dev', 'ci'],
   async run(ctx) {
     await ctx.evaluate(async () => {
@@ -22,10 +22,10 @@ export default defineCase({
       async () =>
         ctx.evaluate(() =>
           Boolean(
-            document.querySelector('[data-testid="sidebar-nav-snapshots"]'),
+            document.querySelector('[data-testid="saved-webpages-toggle"]'),
           ),
         ),
-      '侧栏没有网站快照入口',
+      '侧栏没有已保存网页入口',
     );
 
     const before = await ctx.evaluate(async () => {
@@ -37,17 +37,20 @@ export default defineCase({
       return (views ?? []).length;
     });
 
-    await ctx.clickTestId('sidebar-nav-snapshots');
+    await ctx.clickTestId('saved-webpages-toggle');
     await ctx.expect.visible('[data-testid="snapshots-panel"]');
     await ctx.expect.visible('[data-testid="snapshots-add"]');
 
-    // 面板自带返回资源树的入口。
-    await ctx.clickTestId('sidebar-back');
-    await ctx.expect.visible('[data-testid="sidebar-tree-group"]');
-    await ctx.clickTestId('sidebar-nav-snapshots');
+    await ctx.clickTestId('saved-webpages-toggle');
+    await ctx.expect.attribute(
+      'saved-webpages-toggle',
+      'aria-expanded',
+      'false',
+    );
+    await ctx.clickTestId('saved-webpages-toggle');
     await ctx.expect.visible('[data-testid="snapshots-panel"]');
 
-    // 快照面板是侧栏视图，不新开标签。
+    // 展开网页分组不新增内容标签。
     await ctx.expect.poll(
       async () =>
         ctx.evaluate(async (count) => {
@@ -155,42 +158,14 @@ export const captureCase = defineCase({
         throw new Error(`sites:// 域下没有页面：${listing.pages.join(',')}`);
       }
 
-      // 文件资源树里出现同一个「域 → 页」分组：点页面走实时网页。
+      // 展开资料栏中的已保存网页（运行采集时分组可能已经自动展开）。
       await ctx.clickTestId('sidebar-nav-resources');
-      await ctx.expect.poll(
-        async () =>
-          ctx.evaluate(() => {
-            // 每个站点一棵根树：组就是域名，页面直接挂在组下。
-            const group = document.querySelector<HTMLElement>(
-              '[data-testid="sidebar-tree-group"][data-group="sites:127.0.0.1"]',
-            );
-            if (!group?.parentElement) return false;
-            const items = [
-              ...group.parentElement.querySelectorAll<HTMLElement>(
-                '[data-testid="sidebar-tree-item"]',
-              ),
-            ].map((node) => node.title);
-            // title 属性会附带副标题（地址），这里只按标题前缀匹配。
-            return items.some((title) => title.startsWith('E2E 快照'));
-          }),
-        '资源树没有站点根节点',
-      );
       await ctx.evaluate(() => {
-        const nodes = [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-testid="sidebar-tree-item"]',
-          ),
-        ];
-        const target = nodes.find((node) => node.title.startsWith('E2E 快照'));
-        target?.click();
+        const toggle = document.querySelector<HTMLButtonElement>(
+          '[data-testid="saved-webpages-toggle"]',
+        );
+        if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
       });
-      const livePage = await ctx.waitForPage(new RegExp(String(address.port)));
-      if (!livePage.url().includes('/report')) {
-        throw new Error(`实时页地址不对：${livePage.url()}`);
-      }
-
-      // 侧栏面板里能点开这条快照（Markdown 正文）。
-      await ctx.clickTestId('sidebar-nav-snapshots');
       await ctx.expect.visible('[data-testid="snapshots-list"]');
       await ctx.expect.poll(
         async () =>

@@ -19,7 +19,7 @@
 | 布局   | 布局 drag preview / 提交            | `shell.layout`         |
 | 布局   | `ui-state.json` 持久化              | `shell.layout-persist` |
 | 布局   | 捕获层 pointerup 结束拖拽           | `shell.capture`        |
-| 布局   | TitleBar 主题切换                   | `shell.theme-toggle`   |
+| 布局   | 设置中的主题切换                    | `shell.theme-toggle`   |
 | 导航   | 标题栏设置入口                      | `navigation.sidebar`   |
 | 设置   | 打开单页设置并渲染卡片              | `settings.open`        |
 | 设置   | 标题栏打开设置、展开卡片            | `settings.sidebar`     |

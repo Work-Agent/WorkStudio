@@ -149,11 +149,11 @@ Conclusion: the primary subject is files, sessions are the process, plugins are 
 
 The workbench follows “material → processing → checking deliverables”:
 
-| Area                  | Responsibility                                                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Left material sidebar | Expand sources inline and find by name or path; keep material accessible while management pages are open; the context menu's “AI reference” drops a file into the assistant composer |
-| Central content       | Documents, websites and welcome; capability management and settings each reuse a management tab                                                                                      |
-| Right assistant       | Open conversation tabs, execution state, tool steps and deliverables to inspect; full history is managed separately                                                                  |
+| Area                  | Responsibility                                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Left material sidebar | Expand local documents, business plugins and saved pages inline, or use search. The context menu’s AI reference adds a file to the assistant composer |
+| Central content       | Documents, websites and welcome; capability management and settings each reuse a management tab                                                       |
+| Right assistant       | Open conversation tabs, execution state, tool steps and deliverables to inspect; full history is managed separately                                   |
 
 The title-bar background and address display move the main window between displays. Buttons retain normal clicks, and a dedicated action copies the address.
 The welcome page selects registered workspaces or another directory. Unavailable directories are identified and custom names survive switching.
@@ -432,8 +432,8 @@ source (catalog:<id> / URL / zip / directory)
 Settings does not touch the pipeline: no transport / codec / store, only pages and a list. It hosts two kinds of page: framework built-ins and plugin settings pages.
 
 - **Framework built-ins**: list and pages both owned by the main process, with the page directory separate from plugin pages;
-- **Plugin settings pages**: the page is supplied by the plugin (`settings` entry) and manages that plugin's configuration; opened from the sidebar plugin list and available as the plugin home after installation;
-- `settings.list` projects the built-in list; plugin settings pages are reached from the sidebar plugin list, and `views.open({ type: 'settings' })` opens by ref;
+- **Plugin settings pages**: the page is supplied by the plugin (`settings` entry) and manages that plugin's configuration; opened from the plugin management in Settings and available as the plugin home after installation;
+- `settings.list` projects the built-in list; plugin settings pages are reached from the plugin management in Settings, and `views.open({ type: 'settings' })` opens by ref;
 - **The ref carries its own scheme**: built-ins are `settings://<id>`, plugin settings pages are `settings://plugin.<id>`; the tab set, address bar and page sessions all recognise it by ref;
 - Physical loading shares the `app://page` protocol, preload bridge, theme broadcast and session lifecycle with plugin pages;
 - Adding a built-in page = one page + one list entry; plugin settings pages follow the plugin version; neither enters installation or trust flows on its own;
@@ -445,6 +445,7 @@ Settings does not touch the pipeline: no transport / codec / store, only pages a
 | Appearance                 | Black (pure black default), Graphite, Porcelain and Mist; follow the system with separate light/dark choices; shared editor font size                                                                                                                                                              |
 | Preferences                | Distinguish app defaults from workspace overrides; restore inheritance and protect unsaved form changes                                                                                                                                                                                            |
 | Model connections          | Account providers are pinned on top; models are grouped under providers; sign-in opens the auth/login page and the provider redirects to a loopback callback, so the main process exchanges the token; only providers without a declared auth page take an API key; sign-out clears the credential |
+| Account                    | Check the WorkStudio account status, sign in or sign out                                                                                                                                                                                                                                           |
 | Capabilities               | Keep document plugins, skills and assistant extensions distinct, with their sources, scopes and actual runtime states                                                                                                                                                                              |
 | Resource diagnostics       | Use the sidebar's source state, counts and errors; reveal registry details on demand                                                                                                                                                                                                               |
 | Storage, About and updates | Common locations and version status first; advanced paths on demand                                                                                                                                                                                                                                |

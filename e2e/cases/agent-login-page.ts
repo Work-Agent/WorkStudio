@@ -25,12 +25,21 @@ export default defineCase({
       return providers?.find((item) => item.id === 'simbalink');
     };
 
-    // 登录是长任务：只发起，不等待。
-    await ctx.evaluate(async () => {
-      void window.workStudio
-        .command('agent', 'providers', 'openLogin', { providerId: 'simbalink' })
-        .catch(() => undefined);
-    });
+    await ctx.legacyBridge.call('/settings/open', { pageId: 'account' });
+    const account = await ctx.waitForPage(/^work:\/\/studio\/settings/);
+    await account.expect.visible('[data-testid="settings-account"]');
+    await ctx.expect.poll(
+      () =>
+        account.evaluate(() => {
+          const login = document.querySelector<HTMLButtonElement>(
+            '[data-testid="settings-account"] button:not(:disabled)',
+          );
+          if (login?.textContent !== '登录 Simbalink') return false;
+          login.click();
+          return true;
+        }),
+      '账号设置没有可用的登录按钮',
+    );
 
     const page = await ctx.waitForPage(/titan-token\.simbalink\.cn\/login/);
     const url = new URL(page.url());
@@ -54,7 +63,7 @@ export default defineCase({
       const provider = await providerState();
       return provider?.configured === true;
     }, '回调后供应商仍未写入凭证');
-    await ctx.expect.attribute('titlebar-user', 'data-signed-in', 'true');
+    await account.expect.text('[data-testid="settings-account"]', '已登录');
     await ctx.expect.poll(
       async () =>
         (await ctx.windowUrls()).every(
@@ -75,10 +84,16 @@ export default defineCase({
     );
 
     // 清理
-    const logout = (await ctx.evaluate(() =>
-      window.workStudio.command('agent', 'provider/simbalink', 'logout', {}),
-    )) as CommandResult;
-    if (!logout.ok) throw new Error(`logout 失败：${logout.error?.message}`);
+    await account.evaluate(() => {
+      const exit = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="settings-account"] button',
+        ),
+      ].find((button) => button.textContent === '退出登录');
+      if (!exit) throw new Error('账号设置未提供退出登录');
+      exit.click();
+    });
+    await account.expect.text('[data-testid="settings-account"]', '未登录');
 
     // 没声明 loginUrl 的供应商不能走页面登录。
     const builtin = (await ctx.evaluate(() =>

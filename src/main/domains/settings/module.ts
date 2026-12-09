@@ -230,8 +230,9 @@ export class SettingsModule implements DomainModule {
     pageId: string,
     origin?: Origin,
   ): Promise<unknown> {
-    const page = this.settings.pages.get(pageId);
-    if (!page) throw new CallFailure('not_found', `设置页不存在：${pageId}`);
+    if (pageId && !this.settings.pages.has(pageId)) {
+      throw new CallFailure('not_found', `设置页不存在：${pageId}`);
+    }
     const welcome = pageId === 'welcome';
     const windowId = activeWindowId(registry, origin);
     if (!windowId) throw new CallFailure('failed', '没有活动窗口');
@@ -239,7 +240,7 @@ export class SettingsModule implements DomainModule {
       { domain: 'shell', resource: `${windowId}/views` },
       'open',
       {
-        id: welcome ? 'welcome' : `settings:${pageId}`,
+        id: welcome ? 'welcome' : pageId ? `settings:${pageId}` : 'settings',
         type: 'page',
         title: welcome ? '欢迎' : '设置',
         url: welcome ? workUrl('welcome') : workUrl('settings', pageId),

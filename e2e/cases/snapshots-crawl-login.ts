@@ -128,12 +128,17 @@ export default defineCase({
         async () =>
           ctx.evaluate(() =>
             Boolean(
-              document.querySelector('[data-testid="sidebar-nav-snapshots"]'),
+              document.querySelector('[data-testid="saved-webpages-toggle"]'),
             ),
           ),
-        '侧栏没有网站快照入口',
+        '侧栏没有已保存网页入口',
       );
-      await ctx.clickTestId('sidebar-nav-snapshots');
+      await ctx.evaluate(() => {
+        const toggle = document.querySelector<HTMLButtonElement>(
+          '[data-testid="saved-webpages-toggle"]',
+        );
+        if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
+      });
       await ctx.expect.visible('[data-testid="snapshots-panel"]');
 
       // ① 采集种子页 → 302 到带密码框的登录页：停下来等人。

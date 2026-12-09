@@ -1,56 +1,33 @@
 /**
- * SidebarNav —— Sidebar 顶部视图切换（资源 / 插件 / 网站快照 / 搜索）。
+ * SidebarNav —— Sidebar 顶部视图切换（资料 / 搜索）。
  *
  * 设置入口在 TitleBar；搜索与快照都在侧栏面板内完成，不额外开标签。
  * 形态随 sidebarCollapsed：
- *   展开 = 横向图标条（直接切换）；
- *   收起（56px 图标列）= 单个「当前视图」按钮 + 原生菜单下拉。
+ *   展开 = 带文字的导航，可随栏宽换行；
+ *   收起（56px 图标列）= 「视图」按钮 + 原生菜单下拉。
  */
 import { useEffect } from 'react';
-import { ChevronDown, Files, Globe, Package, Search } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import type { PopupMenuItem } from '../../../../../shared/types.ts';
 import { popupMenu } from '../../../../shared/api/runtime.ts';
 import { useScene } from '../../domains/scene.ts';
 import { useSidebarStore } from '../../domains/sidebar.ts';
 
-type NavId = 'main' | 'plugins' | 'snapshots' | 'search';
+type NavId = 'main' | 'search';
 
-/** 顶层形态：资源 / 插件 / 网站快照（都在左侧，同一组图标）。 */
 const ITEMS = [
-  { id: 'main', label: '资源', icon: Files, testId: 'sidebar-nav-resources' },
-  {
-    id: 'plugins',
-    label: '插件',
-    icon: Package,
-    testId: 'sidebar-nav-plugins',
-  },
-  {
-    id: 'snapshots',
-    label: '网站快照',
-    icon: Globe,
-    testId: 'sidebar-nav-snapshots',
-  },
+  { id: 'main', label: '资料', testId: 'sidebar-nav-resources' },
+  { id: 'search', label: '搜索', testId: 'sidebar-nav-search' },
 ] as const;
-
-/** 唯一的搜索入口：文件 / 内容在面板内部切换。 */
-const SEARCH_ITEM = {
-  id: 'search',
-  label: '搜索',
-  icon: Search,
-  testId: 'sidebar-nav-search',
-} as const;
 
 /** popup 菜单 source 标识（路由回本组件处理器）。 */
 const MENU_SOURCE = 'sidebar-nav';
 
 const isNavId = (value: string): value is NavId =>
-  value === 'main' ||
-  value === 'plugins' ||
-  value === 'snapshots' ||
-  value === 'search';
+  value === 'main' || value === 'search';
 
 function navClass(active: boolean): string {
-  return `h-7 w-7 shrink-0 rounded-md flex items-center justify-center transition-colors ${
+  return `flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-[12px] font-medium transition-colors ${
     active
       ? 'text-[#4F6BED] dark:text-[#6c86f0] bg-[#4F6BED]/10'
       : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -62,10 +39,7 @@ export function SidebarNav() {
   const setView = useSidebarStore((s) => s.setView);
   const { scene } = useScene();
   const collapsed = scene.sidebarCollapsed ?? false;
-  const active =
-    view === 'search'
-      ? SEARCH_ITEM
-      : (ITEMS.find((item) => item.id === view) ?? ITEMS[0]);
+  const active = ITEMS.find((item) => item.id === view) ?? ITEMS[0];
 
   // 收起态：原生菜单选中回执（source 路由）
   useEffect(() => {
@@ -76,70 +50,54 @@ export function SidebarNav() {
   }, [setView]);
 
   const openMenu = (): void => {
-    const items: PopupMenuItem[] = [
-      ...ITEMS.map((item) => ({
-        id: item.id,
-        label: `${view === item.id ? '✓ ' : ''}${item.label}`,
-      })),
-      {
-        id: SEARCH_ITEM.id,
-        label: `${view === SEARCH_ITEM.id ? '✓ ' : ''}${SEARCH_ITEM.label}`,
-      },
-    ];
+    const items: PopupMenuItem[] = ITEMS.map((item) => ({
+      id: item.id,
+      label: `${active.id === item.id ? '✓ ' : ''}${item.label}`,
+    }));
     void popupMenu.show({ source: MENU_SOURCE, items });
   };
 
   return (
-    <div
+    <nav
+      aria-label="侧栏视图"
       data-testid="sidebar-nav"
-      className={`shrink-0 h-9 flex border-b border-zinc-200 dark:border-zinc-800 ${
-        collapsed
-          ? 'items-center justify-center px-1'
-          : 'items-center gap-0.5 px-1.5'
+      className={`flex min-h-9 shrink-0 items-center border-b border-zinc-200 px-1 py-0.5 dark:border-zinc-800 ${
+        collapsed ? 'justify-center' : 'flex-wrap gap-0.5'
       }`}
     >
       {collapsed ? (
         <button
+          type="button"
           data-testid="sidebar-nav-menu"
           data-active="true"
           title={`视图：${active.label}（点击切换）`}
+          aria-label={`切换侧栏视图，当前为${active.label}`}
+          aria-haspopup="menu"
           onClick={openMenu}
-          className="h-7 px-1.5 shrink-0 rounded-md flex items-center gap-0.5 text-[#4F6BED] dark:text-[#6c86f0] bg-[#4F6BED]/10 hover:bg-[#4F6BED]/15 transition-colors"
+          className={`${navClass(true)} gap-0.5 px-1 hover:bg-[#4F6BED]/15`}
         >
-          <active.icon className="w-4 h-4" />
-          <ChevronDown className="w-3 h-3 opacity-70" />
+          视图
+          <ChevronDown className="h-3 w-3 opacity-70" aria-hidden />
         </button>
       ) : (
-        <>
-          {ITEMS.map((item) => {
-            const isActive = item.id === view;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                data-testid={item.testId}
-                data-active={isActive ? 'true' : 'false'}
-                title={item.label}
-                onClick={() => setView(item.id)}
-                className={navClass(isActive)}
-              >
-                <Icon className="w-4 h-4" />
-              </button>
-            );
-          })}
-          <div className="ml-auto flex items-center gap-0.5">
+        ITEMS.map((item) => {
+          const isActive = item.id === view;
+          return (
             <button
-              data-testid={SEARCH_ITEM.testId}
-              data-active={view === 'search' ? 'true' : 'false'}
-              title={SEARCH_ITEM.label}
-              onClick={() => setView('search')}
-              className={navClass(view === 'search')}
+              key={item.id}
+              type="button"
+              data-testid={item.testId}
+              data-active={isActive ? 'true' : 'false'}
+              aria-pressed={isActive}
+              title={item.label}
+              onClick={() => setView(item.id)}
+              className={`${navClass(isActive)} px-1.5 ${item.id === 'search' ? 'ml-auto' : ''}`}
             >
-              <SEARCH_ITEM.icon className="w-4 h-4" />
+              {item.label}
             </button>
-          </div>
-        </>
+          );
+        })
       )}
-    </div>
+    </nav>
   );
 }

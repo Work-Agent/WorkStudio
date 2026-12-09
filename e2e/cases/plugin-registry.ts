@@ -8,7 +8,7 @@ interface RegistrySnapshot {
 
 export default defineCase({
   id: 'plugin.registry',
-  title: '插件注册表在侧栏独立展示已安装与可安装',
+  title: '设置里的插件管理展示已安装插件并打开插件配置',
   tags: ['dev', 'ci'],
   async run(ctx) {
     await ensureBuiltinPlugin(ctx, 'text-editor');
@@ -21,29 +21,28 @@ export default defineCase({
       );
     }, '插件注册表未包含已安装插件');
 
-    await ctx.clickTestId('sidebar-nav-plugins');
+    await ctx.legacyBridge.call('/settings/open', { pageId: 'plugins' });
+    const settings = await ctx.waitForPage(/^work:\/\/studio\/settings/);
+    await settings.expect.visible('[data-testid="plugin-registry"]');
     await ctx.expect.poll(
-      async () =>
-        ctx.evaluate(() =>
+      () =>
+        settings.evaluate(() =>
           Boolean(
             document.querySelector(
-              '[data-testid="plugin-registry"] [data-testid="plugin-registry-installed"]',
+              '[data-testid="plugin-registry-installed"][data-plugin-id="text-editor"]',
             ),
           ),
         ),
-      '侧栏插件注册表未渲染已安装项',
+      '设置里的插件管理未渲染已安装项',
     );
-    await ctx.evaluate(() => {
-      const row = [
-        ...document.querySelectorAll(
-          '[data-testid="plugin-registry-installed"]',
-        ),
-      ].find((item) => item.getAttribute('data-plugin-id') === 'text-editor');
-      if (!row) throw new Error('插件注册表缺少 text-editor');
-      (row as HTMLElement).click();
+    await settings.evaluate(() => {
+      document
+        .querySelector<HTMLElement>(
+          '[data-testid="plugin-registry-installed"][data-plugin-id="text-editor"]',
+        )
+        ?.click();
     });
     const page = await ctx.waitForPage(/text-editor\/settings/);
     await page.expect.text('body', '纯文本编辑器');
-    await ctx.clickTestId('sidebar-nav-resources');
   },
 });

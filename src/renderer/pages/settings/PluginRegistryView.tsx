@@ -4,25 +4,14 @@
  * 与 workspace 资源森林完全分开：已安装 / 可安装、安装卸载、任务进度都在这里。
  */
 import { useEffect, useRef, useState } from 'react';
-import {
-  ChevronLeft,
-  Download,
-  Package,
-  Plus,
-  type LucideIcon,
-} from 'lucide-react';
+import { Package, Plus, type LucideIcon } from 'lucide-react';
 import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
 } from '@work-studio/sdk';
-import {
-  command,
-  useResource,
-  workStudio,
-} from '../../../../shared/api/bridge.ts';
-import { useSidebarStore } from '../../domains/sidebar.ts';
-import { notifyError } from '../../../../shared/domains/notices.ts';
-import { rendererIcon } from '../titlebar/icons.ts';
+import { command, useResource, workStudio } from '../../shared/api/bridge.ts';
+import { notifyError } from '../../shared/domains/notices.ts';
+import { rendererIcon } from '../shell/components/titlebar/icons.ts';
 
 const INITIAL: PluginRegistrySnapshot = {
   revision: 0,
@@ -44,12 +33,6 @@ const BUTTON =
 
 const PRIMARY =
   'cursor-pointer whitespace-nowrap rounded-md border border-[#4F6BED] bg-[#4F6BED] px-1.5 py-0.5 text-[11px] text-white transition-colors hover:bg-[#3D56E0] disabled:cursor-not-allowed disabled:opacity-40';
-
-const ICON_BUTTON =
-  'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-zinc-200 text-zinc-500 transition-colors hover:bg-zinc-100 dark:border-[#303436] dark:text-zinc-300 dark:hover:bg-[#23272a]';
-
-const RAIL_BUTTON =
-  'relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 text-[11px] font-medium text-zinc-600 transition-colors hover:border-[#4F6BED]/60 hover:bg-zinc-100 dark:border-[#303436] dark:text-zinc-300 dark:hover:bg-[#23272a]';
 
 const IMAGE_URL = /^(?:data:image\/|https?:\/\/|plugin:\/\/)/i;
 const IMAGE_PATH = /^[A-Za-z0-9._/-]+\.(?:svg|png|webp|gif|jpe?g)$/i;
@@ -90,13 +73,7 @@ function resolvePluginIcon(entry: PluginRegistryEntry): ResolvedIcon {
   return { kind: 'default' };
 }
 
-function PluginIcon({
-  entry,
-  size = 'list',
-}: {
-  entry: PluginRegistryEntry;
-  size?: 'rail' | 'list';
-}) {
+function PluginIcon({ entry }: { entry: PluginRegistryEntry }) {
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const resolved = resolvePluginIcon(entry);
   if (resolved.kind === 'img' && brokenSrc !== resolved.src) {
@@ -111,7 +88,7 @@ function PluginIcon({
     );
   }
   const Icon = resolved.kind === 'lucide' ? resolved.Icon : Package;
-  return <Icon className={size === 'rail' ? 'h-4 w-4' : 'h-3.5 w-3.5'} />;
+  return <Icon className="h-3.5 w-3.5" />;
 }
 
 function ago(value: number | null): string {
@@ -123,19 +100,12 @@ function ago(value: number | null): string {
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
 
-export function PluginRegistryView({
-  collapsed = false,
-  onExpand,
-}: {
-  collapsed?: boolean;
-  onExpand?: () => void;
-}) {
+export function PluginRegistryView() {
   const state = useResource<PluginRegistrySnapshot>(
     'plugin',
     'registry',
     INITIAL,
   );
-  const setView = useSidebarStore((s) => s.setView);
   const [source, setSource] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -293,57 +263,6 @@ export function PluginRegistryView({
       ? Math.min(100, Math.round((task.received / task.total) * 100))
       : null;
 
-  if (collapsed) {
-    return (
-      <div
-        data-testid="plugin-registry-rail"
-        className="flex flex-col items-center gap-1 pt-1"
-      >
-        <button
-          type="button"
-          title="手动安装"
-          onClick={() => {
-            setManualOpen(true);
-            onExpand?.();
-          }}
-          className={RAIL_BUTTON}
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        {state.installed.map((entry) => {
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              data-testid="plugin-registry-rail-installed"
-              title={`${entry.name} v${entry.version}${entry.error ? ` · ${entry.error}` : ''}`}
-              onClick={() => void open(entry)}
-              className={RAIL_BUTTON}
-            >
-              <PluginIcon entry={entry} size="rail" />
-              {entry.error && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-red-500" />
-              )}
-            </button>
-          );
-        })}
-        {state.available.length > 0 && (
-          <button
-            type="button"
-            title={`${state.available.length} 个可安装`}
-            onClick={onExpand}
-            className={RAIL_BUTTON}
-          >
-            <Download className="h-4 w-4" />
-            <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#4F6BED] px-1 text-[9px] text-white">
-              {state.available.length}
-            </span>
-          </button>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div
       data-testid="plugin-registry"
@@ -369,16 +288,7 @@ export function PluginRegistryView({
         dragOver ? 'rounded-lg ring-1 ring-[#4F6BED]/60' : ''
       }`}
     >
-      <div className="flex items-center gap-1 px-1 pt-1">
-        <button
-          type="button"
-          data-testid="sidebar-back"
-          title="返回资源"
-          onClick={() => setView('main')}
-          className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
+      <div className="flex flex-wrap items-center gap-1 px-1 pt-1">
         <span
           className="min-w-0 flex-1 truncate text-[11px] text-zinc-500 dark:text-zinc-400"
           title={
@@ -416,11 +326,13 @@ export function PluginRegistryView({
             setManualOpen((open) => !open);
             setPickerOpen(false);
           }}
-          className={ICON_BUTTON}
+          className={`${BUTTON} inline-flex h-6 items-center gap-1`}
         >
           <Plus
+            aria-hidden
             className={`h-3.5 w-3.5 transition-transform ${manualOpen ? 'rotate-45' : ''}`}
           />
+          手动安装
         </button>
         <button
           type="button"

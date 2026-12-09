@@ -79,13 +79,25 @@ export function WorkspaceSelect() {
   return (
     <button
       data-testid="workspace-select"
+      type="button"
       onClick={openMenu}
-      className="flex items-center gap-1.5 min-w-0 max-w-full rounded-md px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#2f3233] transition-colors"
+      aria-haspopup="menu"
+      className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-zinc-600 transition-colors hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-[#2f3233]"
       title={workspaceName}
     >
-      <FolderOpen className="w-3 h-3 shrink-0 text-[#4F6BED]" />
-      <span className="text-[12px] truncate">{workspaceName}</span>
-      <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
+      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#4F6BED]" aria-hidden />
+      <span className="shrink-0 whitespace-nowrap text-[12px] font-medium">
+        切换工作区
+      </span>
+      {workspacePath && (
+        <span
+          data-testid="workspace-name"
+          className="max-w-32 truncate text-[12px] text-zinc-500 dark:text-zinc-400"
+        >
+          {workspaceName}
+        </span>
+      )}
+      <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden />
     </button>
   );
 }
