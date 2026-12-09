@@ -69,6 +69,10 @@ interface ResolvedSource {
 
 const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 
+// 下载只限制“空闲”时长：慢速但持续的连接可以下完大包，真正卡住才失败。
+const DOWNLOAD_IDLE_TIMEOUT = 30_000;
+const DOWNLOAD_ATTEMPTS = 2;
+
 export class PluginService {
   task: PluginTask | null = null;
 
@@ -377,63 +381,104 @@ export class PluginService {
 
   private async download(url: string, expected: string): Promise<Uint8Array> {
     this.updateTask({ phase: 'download', message: '正在下载' });
-    const controller = this.controller;
-    if (!controller) throw new Error('安装任务已结束');
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(60_000),
-    ]);
-    const fetcher = this.options.fetch ?? fetch;
-    const response = await fetcher(url, {
-      headers: { 'User-Agent': 'work-studio' },
-      signal,
-      redirect: 'follow',
-    });
-    if (!response.ok) {
-      throw new CallFailure('failed', `插件下载失败：HTTP ${response.status}`);
-    }
-    const total = Number(response.headers.get('content-length') ?? '0');
-    if (total > MAX_ZIP_BYTES)
-      throw new CallFailure('invalid', '插件包超过 64MB');
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    let lastNotify = 0;
-    if (response.body) {
-      for await (const chunk of response.body) {
-        received += chunk.byteLength;
-        if (received > MAX_ZIP_BYTES) {
-          throw new CallFailure('invalid', '插件包超过 64MB');
-        }
-        chunks.push(chunk);
-        const now = Date.now();
-        if (now - lastNotify > 100) {
-          lastNotify = now;
+    let failure: unknown;
+    for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+      try {
+        return await this.readZip(url, expected);
+      } catch (error) {
+        if (this.controller?.signal.aborted) throw error;
+        // HTTP 状态与哈希问题重试也没用，直接失败。
+        if (error instanceof CallFailure) throw error;
+        failure = error;
+        if (attempt < DOWNLOAD_ATTEMPTS) {
           this.updateTask({
-            received,
-            total: total > 0 ? total : null,
+            message: '下载中断，正在重试',
+            received: 0,
+            total: null,
           });
         }
       }
-    } else {
-      const buffer = new Uint8Array(await response.arrayBuffer());
-      received = buffer.byteLength;
-      chunks.push(buffer);
     }
-    this.updateTask({
-      phase: 'verify',
-      message: '正在校验完整性',
-      received,
-      total: total > 0 ? total : null,
-    });
-    const bytes = concat(chunks, received);
-    const actual = createHash('sha256').update(bytes).digest('hex');
-    if (actual !== expected) {
-      throw new CallFailure(
-        'invalid',
-        `sha256 校验失败：期望 ${expected}，实际 ${actual}`,
-      );
+    const message =
+      failure instanceof Error ? failure.message : String(failure);
+    throw new CallFailure('failed', `插件下载失败：${message}`);
+  }
+
+  private async readZip(url: string, expected: string): Promise<Uint8Array> {
+    const controller = this.controller;
+    if (!controller) throw new Error('安装任务已结束');
+    const idle = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(), DOWNLOAD_IDLE_TIMEOUT);
+    };
+    arm();
+    const signal = AbortSignal.any([controller.signal, idle.signal]);
+    try {
+      const fetcher = this.options.fetch ?? fetch;
+      const response = await fetcher(url, {
+        headers: { 'User-Agent': 'work-studio' },
+        signal,
+        redirect: 'follow',
+      });
+      if (!response.ok) {
+        throw new CallFailure(
+          'failed',
+          `插件下载失败：HTTP ${response.status}`,
+        );
+      }
+      const total = Number(response.headers.get('content-length') ?? '0');
+      if (total > MAX_ZIP_BYTES)
+        throw new CallFailure('invalid', '插件包超过 64MB');
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      let lastNotify = 0;
+      if (response.body) {
+        for await (const chunk of response.body) {
+          arm();
+          received += chunk.byteLength;
+          if (received > MAX_ZIP_BYTES) {
+            throw new CallFailure('invalid', '插件包超过 64MB');
+          }
+          chunks.push(chunk);
+          const now = Date.now();
+          if (now - lastNotify > 100) {
+            lastNotify = now;
+            this.updateTask({
+              received,
+              total: total > 0 ? total : null,
+            });
+          }
+        }
+      } else {
+        const buffer = new Uint8Array(await response.arrayBuffer());
+        received = buffer.byteLength;
+        chunks.push(buffer);
+      }
+      this.updateTask({
+        phase: 'verify',
+        message: '正在校验完整性',
+        received,
+        total: total > 0 ? total : null,
+      });
+      const bytes = concat(chunks, received);
+      const actual = createHash('sha256').update(bytes).digest('hex');
+      if (actual !== expected) {
+        throw new CallFailure(
+          'invalid',
+          `sha256 校验失败：期望 ${expected}，实际 ${actual}`,
+        );
+      }
+      return bytes;
+    } catch (error) {
+      if (idle.signal.aborted && !controller.signal.aborted) {
+        throw new Error('下载超时：30 秒未收到新数据');
+      }
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return bytes;
   }
 
   private updateTask(patch: Partial<PluginTask>): void {
