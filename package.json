@@ -1,7 +1,7 @@
 {
   "name": "work-studio",
   "productName": "WorkStudio",
-  "version": "0.6.11",
+  "version": "0.6.12",
   "private": true,
   "description": "WorkStudio desktop application",
   "keywords": [],
