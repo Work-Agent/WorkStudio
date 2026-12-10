@@ -48,10 +48,12 @@ export function commandDenialOf(
     const reason = access.reason ?? 'not-exposed';
     let message = `命令未向助手开放：${address}`;
     if (reason === 'skill-inactive') {
+      // 插件命令的唯一开关是技能：把「怎么开」写进拒绝文案，模型才不用靠猜。
       message =
         entry.ownerType === 'plugin' && entry.ownerHasSkills === false
           ? `插件未提供技能，命令不对助手开放：${address}`
-          : `请先启用该插件的技能：${address}`;
+          : `请先启用该插件的技能：${address}` +
+            '（ws agent/skills list 看技能名，再用 ws agent/skills setActive <ref> --names <技能名> 激活）';
     } else if (reason === 'needs-grant') {
       message = `命令需要用户授权：${address}`;
     }

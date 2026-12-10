@@ -250,19 +250,33 @@ export class ToolSurface implements ResourceAccess {
     );
   }
 
-  /** `ws --help [domain/resource]`：直接给出命令表，省掉试错。 */
+  /** `ws --help [domain[/resource]]`：不给域时只列域与条数，给域时列该域全部命令。 */
   private helpLines(target?: string, workspaceId?: string): string {
-    const scoped = this.commandList(workspaceId).filter(
+    const rows = this.commandList(workspaceId);
+    if (!target) {
+      // 全量命令已超过 200 行，插件命令会被挤掉：先给域级目录，再按域展开。
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        counts.set(row.domain, (counts.get(row.domain) ?? 0) + 1);
+      }
+      const domains = [...counts.entries()].sort(([a], [b]) =>
+        a.localeCompare(b),
+      );
+      return [
+        `共 ${rows.length} 条命令，按域列出（ws --help <域> 看该域怎么调）：`,
+        ...domains.map(([domain, count]) => `  ${domain} · ${count} 条`),
+        '命令形如：ws <domain>/<资源> <action> <ref> [--arg value]',
+      ].join('\n');
+    }
+    const scoped = rows.filter(
       (row) =>
-        !target ||
-        `${row.domain}/${row.resource}` === target ||
-        row.domain === target,
+        `${row.domain}/${row.resource}` === target || row.domain === target,
     );
     if (scoped.length === 0) {
-      return `没有匹配的命令：${target ?? ''}；用 ws --help 看全部命令`;
+      return `没有匹配的命令：${target}；用 ws --help 看全部域`;
     }
     return scoped
-      .slice(0, 200)
+      .slice(0, 400)
       .map((row) => {
         const args =
           row.args && typeof row.args === 'object'

@@ -43,6 +43,7 @@ import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
 import { AgentContext } from './context.ts';
 import {
+  applyActiveSkills,
   createExtensionsState,
   createModelsState,
   createPromptsState,
@@ -268,7 +269,29 @@ export class AgentModule implements DomainModule {
       disposeAgent: (workspaceId, key) => this.agents.dispose(workspaceId, key),
       allowAttachment: (workspaceId, path) =>
         this.allowAttachment(workspaceId, path),
+      activateSkills: (names) => this.activateSkills(names),
     };
+  }
+
+  /**
+   * 首条消息随带的技能选择：走与 `agent/skills setActive` 相同的写入点，
+   * 之后刷新快照，让助手页的勾选状态跟上。每条消息都会调一次，
+   * 没变化就直接返回——不能为了同步每轮都重建技能资源。
+   */
+  private async activateSkills(names: readonly string[]): Promise<void> {
+    const next = names.filter((name) => !this.skills.disabled.has(name));
+    const current = this.skills.active;
+    if (
+      next.length === current.size &&
+      next.every((name) => current.has(name))
+    ) {
+      return;
+    }
+    await applyActiveSkills(this.skills, next, {
+      host: () => this.host(),
+      onChanged: () => this.permissions.cancelAll(),
+    });
+    this.registry?.domainOf('agent')?.resourceOf('skills')?.publish();
   }
 
   /** 附件的原路径落在这里：工作区外文件只有登记过才允许 agent 读取。 */
@@ -633,7 +656,35 @@ export class AgentModule implements DomainModule {
       askGuide: skill.askGuide,
     }));
     this.skills.sources = this.plugins?.skillSources() ?? [];
+    this.applyDefaultSkills();
     this.registry?.define('agent').resource('skills').publish();
+  }
+
+  /**
+   * 技能默认全开：用户还没亲手选过时，把目录里的插件技能全部选中。
+   *
+   * 系统提示里每个技能只占名字与一句描述（正文按需 read），全开的上下文
+   * 成本很小；真正的门是命令闸门，全开等于“都能用”，不会再出现“附了表格
+   * 却读不了”这种要先去菜单里勾一下的死局。用户取消勾选（`picked`）之后
+   * 默认值不再覆盖他的选择。
+   */
+  private applyDefaultSkills(): void {
+    if (this.skills.picked) return;
+    const names = this.skills.catalog
+      .filter(
+        (skill) => skill.pluginId && !this.skills.disabled.has(skill.name),
+      )
+      .map((skill) => skill.name);
+    if (names.length === 0) return;
+    const current = this.skills.active;
+    if (names.length === current.size && names.every((n) => current.has(n))) {
+      return;
+    }
+    this.skills.active = new Set(names);
+    const runtime = this.host();
+    runtime?.skillsRef().setActive(names);
+    // 会话刚建好：把新选中集的技能目录重新装进 pi，首轮 system prompt 就带上。
+    void runtime?.reloadResources();
   }
 
   private async dispatchShell(
@@ -720,6 +771,7 @@ export class AgentModule implements DomainModule {
     this.skills.active = new Set();
     this.skills.disabled = new Set();
     this.skills.catalog = [];
+    this.skills.picked = false;
     this.asks.cancelAll();
     this.permissions.cancelAll();
     this.tools.bindPermission(null);

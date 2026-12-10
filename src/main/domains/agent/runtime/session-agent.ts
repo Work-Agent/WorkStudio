@@ -91,6 +91,12 @@ export class SessionAgent {
    */
   private contextUsageCache: { view: ContextUsageView | null } | null = null;
   private contextUsageOff: (() => void) | null = null;
+  /**
+   * 回合进行中被推迟的技能资源重载（模型在 bash 里刚激活了技能）。
+   * pi 的会话不能中途重载：不补这一次，新激活的技能文档就永远进不了
+   * 后续轮次的 system prompt。
+   */
+  private pendingReload = false;
 
   private constructor(private readonly options: SessionAgentOptions) {
     this.workspacePath = options.workspacePath;
@@ -230,9 +236,15 @@ export class SessionAgent {
       switch (event.type) {
         case 'message_end':
         case 'turn_end':
-        case 'agent_settled':
         case 'compaction_end':
           this.contextUsageCache = null;
+          break;
+        case 'agent_settled':
+          this.contextUsageCache = null;
+          // 出事件分发再重载：reload 会重绑会话，不能在回调里改运行时。
+          if (this.pendingReload) {
+            setTimeout(() => void this.reloadResources(), 0);
+          }
           break;
         default:
           break;
@@ -279,7 +291,6 @@ export class SessionAgent {
   async prompt(params: {
     text: string;
     newSession?: boolean;
-    activeSkills?: string[];
     images?: ImageAttachment[];
   }): Promise<void> {
     // 草稿会话还没有消息，首条消息即为它命名；显式新建的会话同样命名。
@@ -613,7 +624,12 @@ export class SessionAgent {
   }
 
   async reloadResources(): Promise<void> {
-    if (this.session.isStreaming) return;
+    if (this.session.isStreaming) {
+      // 模型在回合中调了 `agent/skills setActive`：先记下，等这一轮结束再重载。
+      this.pendingReload = true;
+      return;
+    }
+    this.pendingReload = false;
     await this.session.reload();
     this.emitStatus();
   }

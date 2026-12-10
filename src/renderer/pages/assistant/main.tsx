@@ -67,6 +67,7 @@ import {
   useAppPendingAsk,
   useAppCitations,
   useAppPendingPermission,
+  useAppSkills,
 } from './appState.ts';
 import { useAgent, useModels, useSessions, useShell } from './session.ts';
 
@@ -281,10 +282,7 @@ function Assistant() {
   const [menu, setMenu] = useState<'model' | 'thinking' | 'skills' | null>(
     null,
   );
-  const [skills, setSkills] = useState<
-    Array<{ name: string; description: string }>
-  >([]);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const { catalog: skills, active: selectedSkills } = useAppSkills();
   const [acIdx, setAcIdx] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -356,25 +354,6 @@ function Assistant() {
       if (r.ok) setThinkingLevels((r.data as ThinkingLevel[]) ?? []);
     });
   }, [agent?.provider, agent?.modelId]);
-
-  useEffect(() => {
-    void bridge
-      ?.cmd<Array<{ name: string; description: string; builtin?: boolean }>>(
-        'skills.list',
-      )
-      .then((response) => {
-        if (!response.ok) return;
-        setSkills(response.data);
-        // 内置技能默认勾选；其余技能由用户按需勾选。
-        setSelectedSkills((current) =>
-          current.length > 0
-            ? current
-            : response.data
-                .filter((skill) => skill.builtin)
-                .map((skill) => skill.name),
-        );
-      });
-  }, [activePath]);
 
   // 从会话列表重新打开已关闭的标签时恢复显示。
   useEffect(() => {
@@ -786,11 +765,11 @@ function Assistant() {
     );
   };
 
-  const toggleSkill = async (name: string): Promise<void> => {
+  const toggleSkill = (name: string): void => {
+    // 勾选以后台的 active 为准（订阅会回来），这里只发差量后的完整集合。
     const next = selectedSkills.includes(name)
       ? selectedSkills.filter((item) => item !== name)
       : [...selectedSkills, name];
-    setSelectedSkills(next);
     void bridge?.cmd('skills.setActive', { names: next });
   };
 
@@ -1562,7 +1541,7 @@ function Assistant() {
                           <button
                             key={skill.name}
                             className="w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] flex items-start gap-1.5"
-                            onClick={() => void toggleSkill(skill.name)}
+                            onClick={() => toggleSkill(skill.name)}
                           >
                             <Check
                               className={`w-3 h-3 mt-0.5 shrink-0 ${

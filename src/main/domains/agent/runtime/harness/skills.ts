@@ -57,7 +57,7 @@ export class SkillsManager {
   activeOwners(): string[] {
     const owners = new Set<string>();
     for (const info of this.infos) {
-      if (!this.active.has(info.name)) continue;
+      if (!this.isVisible(info.name)) continue;
       if (!info.pluginId || info.pluginId === 'builtin') continue;
       owners.add(info.pluginId);
     }
@@ -125,14 +125,6 @@ export class SkillsManager {
     return this.diagnostics;
   }
 
-  /**
-   * 技能是否生效：空选中 = 全量生效（pi 默认），有选中 = 只认选中的。
-   * 只用于「提问建议」的注入与闸门；命令清单的过滤另有语义。
-   */
-  private effective(name: string): boolean {
-    return this.active.size === 0 || this.active.has(name);
-  }
-
   /** 插件技能的「提问建议」：ok 才允许提问，missing 一律拒绝。 */
   askGuideOf(name: string): AskGuide | null {
     return this.guides.get(name) ?? null;
@@ -141,7 +133,7 @@ export class SkillsManager {
   /** 按插件域反查技能（`ask.about.domain` 的兜底）。 */
   skillOfDomain(domain: string): string | null {
     const row = this.infos.find(
-      (info) => info.pluginId === domain && this.effective(info.name),
+      (info) => info.pluginId === domain && this.isVisible(info.name),
     );
     return row?.name ?? null;
   }
@@ -153,7 +145,7 @@ export class SkillsManager {
   askGuideBlocks(): string[] {
     const blocks: string[] = [];
     for (const info of this.infos) {
-      if (!this.effective(info.name)) continue;
+      if (!this.isVisible(info.name)) continue;
       const guide = this.guides.get(info.name);
       if (!guide || guide.status !== 'ok' || !guide.text) continue;
       blocks.push(renderAskGuideBlock(info.name, guide));

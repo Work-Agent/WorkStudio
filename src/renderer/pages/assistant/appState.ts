@@ -199,6 +199,23 @@ export function useAppModels(): ModelOption[] | null {
   return useAppAvailable() ? models : null;
 }
 
+/**
+ * 技能目录与勾选状态。
+ *
+ * 勾选以后台的 `active` 为唯一真相：模型在 bash 里激活技能、或另一个窗口
+ * 改了选择，这里的勾选都会跟着变；界面不再自己存一份（存过就会错位）。
+ */
+export function useAppSkills(): {
+  catalog: Array<{ name: string; description: string; builtin?: boolean }>;
+  active: string[];
+} {
+  const state = useResource<{
+    catalog?: Array<{ name: string; description: string; builtin?: boolean }>;
+    active?: string[];
+  }>('agent', 'skills', {});
+  return { catalog: state.catalog ?? [], active: state.active ?? [] };
+}
+
 export function useAppSessions(): SessionMeta[] | null {
   const sessions = useSessions().items ?? [];
   return useAppAvailable() ? sessions : null;

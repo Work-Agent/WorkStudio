@@ -45,7 +45,7 @@ import type {
 import type { SessionTask } from '../../../shared/session-task.ts';
 import { stringifyToolResult } from './runtime/session-index.ts';
 import type { CommandGrantStore } from '../../registry/grant-store.ts';
-import type { GrantScope } from '../../registry/command.ts';
+import type { CommandInput, GrantScope } from '../../registry/command.ts';
 
 /** 命令参数里的图片附件：只接受 data + image/* mimeType。 */
 function readImages(value: unknown): ImageAttachment[] | undefined {
@@ -318,6 +318,13 @@ export interface SessionsPort {
   disposeAgent(workspaceId: string, key: string): Promise<void>;
   /** 用户显式附加的工作区外文件：登记后本次及后续运行都能读。 */
   allowAttachment(workspaceId: string, path: string): void;
+  /**
+   * 发消息时随带的技能选择：与 `agent/skills setActive` 走同一条写入点。
+   *
+   * 首条消息必须由这里落地——技能文档要在这一轮的 system prompt 里就位，
+   * 只靠 UI 点「技能」菜单的话，直接发消息的用户永远拿不到插件引擎命令。
+   */
+  activateSkills?(names: readonly string[]): Promise<void>;
 }
 
 /** Ask Card 的结算端口：宿主实现（runtime/ask-host.ts）。 */
@@ -393,6 +400,18 @@ export function defineSessionsResources(
     domain
       .resourceOf(`${workspaceId}/session/${key}`)
       ?.patch({ stream: entry.stream });
+  };
+
+  /**
+   * 首条消息通常带着界面上的技能选择（`activeSkills`）：必须在发出去之前
+   * 落地，否则这一轮的 system prompt 不会含技能文档，插件命令也仍然锁着。
+   * 没带就什么都不做——不能凭这个参数覆盖用户的选择。
+   */
+  const applyPromptSkills = async (input: CommandInput): Promise<void> => {
+    if (!port.activateSkills) return;
+    const names = skillNamesOf(input.activeSkills);
+    if (!names) return;
+    await port.activateSkills(names);
   };
 
   const entrySnapshot = (state: SessionsState, key: string): unknown => {
@@ -492,6 +511,7 @@ export function defineSessionsResources(
       run: async (input) => {
         const agent = guard();
         const images = readImages(input.images);
+        await applyPromptSkills(input);
         await agent.prompt({
           text: String(input.text),
           ...(images ? { images } : {}),
@@ -841,6 +861,8 @@ export function defineSessionsResources(
         entry.task = task;
         publish(workspaceId, state.current ?? undefined);
         try {
+          // 技能选择先落地：这一轮的 system prompt 需要技能文档。
+          await applyPromptSkills(input);
           await agent.prompt({
             text,
             ...(input.newSession === true ? { newSession: true } : {}),
@@ -1566,10 +1588,23 @@ export interface SkillsState {
   disabled: Set<string>;
   catalog: SkillInfo[];
   sources: SkillSourceInfo[];
+  /**
+   * 用户是否亲手选过（含取消全部）。
+   *
+   * 没选过时取默认值（插件技能全开，见 `applyDefaultSkills`）；选过之后
+   * 默认值不再覆盖——否则用户取消勾选后，下一次目录刷新就又全部勾回去了。
+   */
+  picked: boolean;
 }
 
 export function createSkillsState(): SkillsState {
-  return { active: new Set(), disabled: new Set(), catalog: [], sources: [] };
+  return {
+    active: new Set(),
+    disabled: new Set(),
+    catalog: [],
+    sources: [],
+    picked: false,
+  };
 }
 
 /** 命令授权的只读投影与撤销：授权本体在 registry/grant-store。 */
@@ -1612,6 +1647,61 @@ export function defineCommandGrantsResource(
   });
 }
 
+/**
+ * 技能名归一：UI 传数组，CLI 只能传字符串（`--names xlsx,pptx`）。
+ *
+ * 返回 null = 没给参数（调用方必须报错），空数组 = 显式清空。
+ * 别的类型（`--names` 后面没有值会落成 true）也算没给，别当成清空。
+ */
+export function skillNamesOf(value: unknown): string[] | null {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+  return value
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 技能激活的唯一写入点。
+ *
+ * `agent/skills setActive` 与「发消息时随带的技能选择」共用它：三份状态
+ * （SkillsState 快照 / 运行时技能视图 / 命令闸门）必须一起改，各改各的就会
+ * 出现「界面勾了但命令仍不可用」这类错位。
+ */
+export async function applyActiveSkills(
+  state: SkillsState,
+  names: readonly string[],
+  options: {
+    host?: () => SessionAgent | null;
+    /** 技能集合变化后回调：授权卡等的等待上下文随之失效。 */
+    onChanged?: () => void;
+  } = {},
+): Promise<{
+  active: string[];
+  disabled: string[];
+  catalog: SkillInfo[];
+  sources: SkillSourceInfo[];
+}> {
+  state.active = new Set(names.filter((name) => !state.disabled.has(name)));
+  state.picked = true;
+  options.onChanged?.();
+  const runtime = options.host?.();
+  runtime?.skillsRef().setActive([...state.active]);
+  await runtime?.reloadResources();
+  return {
+    active: [...state.active],
+    disabled: [...state.disabled],
+    catalog: state.catalog,
+    sources: state.sources,
+  };
+}
+
 export function defineSkillsResource(
   registry: DomainRegistry,
   state: SkillsState,
@@ -1627,27 +1717,40 @@ export function defineSkillsResource(
     catalog: state.catalog,
     sources: state.sources,
   }));
-  resource.command('setActive', {
-    summary: '设置激活技能',
+  resource.command('list', {
+    summary:
+      '列出技能目录：名称、所属插件、是否禁用 / 已激活（激活用 setActive）',
     args: {},
-    run: async (input) => {
-      const names = Array.isArray(input.names)
-        ? input.names.filter(
-            (value): value is string => typeof value === 'string',
-          )
-        : [];
-      state.active = new Set(names.filter((name) => !state.disabled.has(name)));
-      onChanged?.();
-      const runtime = host?.();
-      runtime?.skillsRef().setActive([...state.active]);
-      await runtime?.reloadResources();
+    run: () =>
+      state.catalog.map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
+        enabled: !state.disabled.has(skill.name),
+        active: state.active.has(skill.name),
+      })),
+  });
+  resource.command('setActive', {
+    // 参数表故意留空：UI 传的是数组，而 ArgSpec 只描述标量，声明成 string
+    // 会把界面的调用判成「参数类型非法」。CLI 的写法写进 summary 里。
+    summary: '设置激活技能：--names 技能名（逗号分隔，可多个；清空传空数组）',
+    args: {},
+    run: async (input, ctx) => {
+      const names = skillNamesOf(input.names);
+      if (!names) {
+        throw new CallFailure(
+          'invalid',
+          '缺少参数：names（技能名，多个用逗号分隔；先用 ws agent/skills list 看名字）',
+        );
+      }
+      // bash 传不了数组：名字为空的调用只可能是拼错的参数，别顺手把用户
+      // 已经勾好的技能清空。清空只允许 UI 显式传 []。
+      if (names.length === 0 && ctx.origin.type === 'tool') {
+        throw new CallFailure('invalid', 'names 不能为空');
+      }
+      const result = await applyActiveSkills(state, names, { host, onChanged });
       resource.publish();
-      return {
-        active: [...state.active],
-        disabled: [...state.disabled],
-        catalog: state.catalog,
-        sources: state.sources,
-      };
+      return result;
     },
   });
   resource.command('setEnabled', {
@@ -1666,6 +1769,9 @@ export function defineSkillsResource(
       onChanged?.();
       const runtime = host?.();
       runtime?.skillsRef().setDisabled([...state.disabled]);
+      // 停用一个已激活的技能时 active 也变了：不一起同步，命令闸门会沿用旧的
+      // 激活集合，被禁用的技能仍然能开它的插件引擎。
+      runtime?.skillsRef().setActive([...state.active]);
       await runtime?.reloadResources();
       resource.publish();
       return {

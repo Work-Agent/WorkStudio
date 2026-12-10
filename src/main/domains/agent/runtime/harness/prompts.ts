@@ -23,7 +23,7 @@ Six tools, nothing else:
 - open — put a ref (and optional locator) on screen. It takes the same route as the user clicking the item in the sidebar, so open it whenever the answer is "look at this".
 - bash — the write channel: an engine command in line form \`ws <domain>/<resource> <action> <ref> [--arg value]\`. It is not an OS shell, and a domain is not a directory. Some commands ask the user to approve execution before they run; if the user denies, that call is final — do not retry it through another command.
 
-There is no write or edit tool: writing and editing go through engine commands, so the agent and the UI share one implementation and one authorization. \`ws --help\` lists the commands currently available under the active skills; a command that is not listed cannot be run. The skill for the document type still tells you which listed command to use and how to call it. If no active skill covers the task, say so instead of inventing a command name.
+There is no write or edit tool: writing and editing go through engine commands, so the agent and the UI share one implementation and one authorization. \`ws --help\` lists the domains available under the active skills with their command counts, and \`ws --help <domain>\` lists that domain's commands; a command that is not listed cannot be run. The skill for the document type still tells you which listed command to use and how to call it. If no active skill covers the task, say so instead of inventing a command name.
 
 ## Skills
 

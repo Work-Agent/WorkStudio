@@ -115,15 +115,9 @@ async function assistantCommand(
           }
         )?.current ?? null,
       );
-    case 'skills.list': {
-      const state = (await next.subscribe('agent', 'skills')) as {
-        catalog?: unknown[];
-      } | null;
-      return ok(state?.catalog ?? []);
-    }
     case 'skills.setActive':
       return command('agent', 'skills', 'setActive', {
-        names: Array.isArray(input['names']) ? input['names'] : [],
+        names: input['names'] ?? [],
       });
     case 'ui.set': {
       const patch = (input['patch'] ?? {}) as Record<string, unknown>;
