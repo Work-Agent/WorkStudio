@@ -43,7 +43,10 @@ import type {
   SessionMeta,
 } from '../../../shared/types.ts';
 import type { SessionTask } from '../../../shared/session-task.ts';
-import { stringifyToolResult } from './runtime/session-index.ts';
+import {
+  renameSessionFile,
+  stringifyToolResult,
+} from './runtime/session-index.ts';
 import type { CommandGrantStore } from '../../registry/grant-store.ts';
 import type { CommandInput, GrantScope } from '../../registry/command.ts';
 
@@ -1046,14 +1049,24 @@ export function defineSessionsResources(
         id: { type: 'string' },
         path: { type: 'string' },
       },
-      run: (input) => {
+      run: async (input) => {
         const file = String(input.id ?? input.path ?? '');
         const key = file ? encodeURIComponent(file) : currentKey();
-        const agent = agentFor(key);
-        agent.renameSession(
-          file || (agent.getSnapshot().sessionFile ?? ''),
-          String(input.name),
-        );
+        const name = String(input.name);
+        // 未打开的会话没有驻留 agent：直接往会话文件追加命名条目。
+        const agent = resolveAgent(workspaceId, key);
+        if (agent) {
+          agent.renameSession(
+            file || (agent.getSnapshot().sessionFile ?? ''),
+            name,
+          );
+        } else if (file) {
+          renameSessionFile(file, name);
+        }
+        // 列表名从磁盘读取，改名后必须重读，否则快照里还是旧名。
+        state.items = await port
+          .listItems(workspaceId)
+          .catch(() => state.items);
         publish(workspaceId, key);
         return aggregateSnapshot(workspaceId);
       },

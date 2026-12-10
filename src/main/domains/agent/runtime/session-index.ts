@@ -6,7 +6,8 @@
  *   - 历史消息 → ParsedMessage[]（thinking / tool / text 块，工具结果按 toolCallId 配对）
  *   - 删除文件
  */
-import { existsSync, readFileSync, rmSync } from 'fs';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'fs';
+import { randomUUID } from 'crypto';
 import type {
   ParsedBlock,
   ParsedMessage,
@@ -215,6 +216,37 @@ export function deleteSessionFile(path: string): void {
   } catch {
     /* ignore */
   }
+}
+
+/** 8 位短 id，与 pi SessionManager 的 generateId 同构。 */
+function generateEntryId(taken: Set<string>): string {
+  for (let i = 0; i < 100; i++) {
+    const id = randomUUID().slice(0, 8);
+    if (!taken.has(id)) return id;
+  }
+  return randomUUID();
+}
+
+/**
+ * 给任意会话文件追加一条 session_info 命名条目（与 pi 写入侧同构）：
+ * 接在当前叶子之后（parentId 指向最后一条非 header 条目），重开会话时
+ * 叶子路径经它回溯仍能取到完整历史。用于重命名未打开的会话。
+ */
+export function renameSessionFile(path: string, name: string): void {
+  if (!existsSync(path)) return;
+  const entries = readEntries(path);
+  const taken = new Set(
+    entries.map((e) => String(e.id ?? '')).filter((id) => id !== ''),
+  );
+  const leaf = [...entries].reverse().find((e) => e.type !== 'session');
+  const entry = {
+    type: 'session_info',
+    id: generateEntryId(taken),
+    ...(leaf?.id ? { parentId: leaf.id } : {}),
+    timestamp: new Date().toISOString(),
+    name: name.replace(/[\r\n]+/g, ' ').trim(),
+  };
+  appendFileSync(path, `${JSON.stringify(entry)}\n`, 'utf-8');
 }
 
 /**
