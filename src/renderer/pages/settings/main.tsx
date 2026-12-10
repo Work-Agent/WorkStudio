@@ -320,6 +320,44 @@ function Button({
   );
 }
 
+/** 行内重命名输入：Enter 确认 / Esc 取消。Electron 不支持 window.prompt，重命名一律走这里。 */
+function RenameInput({
+  initial,
+  onConfirm,
+  onCancel,
+}: {
+  initial: string;
+  onConfirm: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const submit = (): void => {
+    const name = value.trim();
+    if (!name || name === initial) {
+      onCancel();
+      return;
+    }
+    onConfirm(name);
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        autoFocus
+        className="w-56 rounded-md border border-[#4F6BED] bg-transparent px-2 py-1 text-[12px] outline-none"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onFocus={(event) => event.target.select()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') submit();
+          if (event.key === 'Escape') onCancel();
+        }}
+      />
+      <Button onClick={submit}>确定</Button>
+      <Button onClick={onCancel}>取消</Button>
+    </div>
+  );
+}
+
 function AppearanceCard() {
   const state = useResource<{
     theme: 'light' | 'dark';
@@ -555,6 +593,7 @@ function WorkspacesCard() {
   }>('workspace', 'registry', {});
   const list = registry.workspaces ?? [];
   const current = registry.current ?? null;
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const openDirectory = async (): Promise<void> => {
     const path = await run<string | null>(
       'shell',
@@ -579,14 +618,28 @@ function WorkspacesCard() {
             className="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-[#2c3039]"
           >
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-[12px] font-medium">
-                {workspace.name}
-                {workspace.id === current?.id && (
-                  <span className="rounded bg-[#4F6BED]/10 px-1.5 py-0.5 text-[10px] text-[#4F6BED]">
-                    当前
-                  </span>
-                )}
-              </div>
+              {renamingId === workspace.id ? (
+                <RenameInput
+                  initial={workspace.name}
+                  onConfirm={(name) => {
+                    void run('workspace', 'registry', 'rename', {
+                      id: workspace.id,
+                      name,
+                    });
+                    setRenamingId(null);
+                  }}
+                  onCancel={() => setRenamingId(null)}
+                />
+              ) : (
+                <div className="flex items-center gap-2 text-[12px] font-medium">
+                  {workspace.name}
+                  {workspace.id === current?.id && (
+                    <span className="rounded bg-[#4F6BED]/10 px-1.5 py-0.5 text-[10px] text-[#4F6BED]">
+                      当前
+                    </span>
+                  )}
+                </div>
+              )}
               <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                 {workspace.path}
               </div>
@@ -611,15 +664,9 @@ function WorkspacesCard() {
               打开目录
             </Button>
             <Button
-              onClick={() => {
-                const name = window.prompt('重命名工作区', workspace.name);
-                if (name?.trim()) {
-                  void run('workspace', 'registry', 'rename', {
-                    id: workspace.id,
-                    name: name.trim(),
-                  });
-                }
-              }}
+              onClick={() =>
+                setRenamingId(renamingId === workspace.id ? null : workspace.id)
+              }
             >
               重命名
             </Button>
@@ -657,6 +704,7 @@ function SessionsCard() {
   }>('agent', sessionsResource(), { items: [], current: null });
   const sessions = aggregate.items ?? [];
   const current = aggregate.current ?? null;
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
   return (
     <Panel>
       <div className="flex justify-end gap-2">
@@ -678,9 +726,23 @@ function SessionsCard() {
             className="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-[#2c3039]"
           >
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-medium">
-                {session.name}
-              </div>
+              {renamingPath === session.path ? (
+                <RenameInput
+                  initial={session.name}
+                  onConfirm={(name) => {
+                    void run('agent', sessionsResource(), 'rename', {
+                      name,
+                      path: session.path,
+                    });
+                    setRenamingPath(null);
+                  }}
+                  onCancel={() => setRenamingPath(null)}
+                />
+              ) : (
+                <div className="truncate text-[12px] font-medium">
+                  {session.name}
+                </div>
+              )}
               <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                 {session.preview ?? session.path}
               </div>
@@ -696,15 +758,11 @@ function SessionsCard() {
               打开
             </Button>
             <Button
-              onClick={() => {
-                const name = window.prompt('重命名会话', session.name);
-                if (name?.trim()) {
-                  void run('agent', sessionsResource(), 'rename', {
-                    name: name.trim(),
-                    path: session.path,
-                  });
-                }
-              }}
+              onClick={() =>
+                setRenamingPath(
+                  renamingPath === session.path ? null : session.path,
+                )
+              }
             >
               重命名
             </Button>
