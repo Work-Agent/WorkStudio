@@ -1316,7 +1316,7 @@ function Assistant() {
               模型」中启用 image
             </div>
           )}
-          <div className="relative flex items-start px-2 pt-1.5 flex-1 min-h-0">
+          <div className="relative flex items-stretch px-2 pt-1.5 flex-1 min-h-0">
             {acItems.length > 0 && (
               <div className="absolute left-1 right-1 bottom-full z-50 mb-1 max-h-56 overflow-y-auto rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#1E2021] shadow-xl">
                 {acItems.map((command, index) => (
