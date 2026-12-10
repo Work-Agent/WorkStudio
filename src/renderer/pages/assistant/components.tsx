@@ -1,10 +1,16 @@
 /** 助手视图的消息行与浮动缩放把手。 */
 import { useEffect, useRef, useState } from 'react';
-import { BookmarkCheck, FileText, MoveDiagonal2 } from 'lucide-react';
+import {
+  BookmarkCheck,
+  CornerDownLeft,
+  FileText,
+  MoveDiagonal2,
+} from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
 import { argsPreview, resultBody } from './format.ts';
+import { splitNextSteps } from './next-steps.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
 /**
@@ -171,12 +177,16 @@ export function MessageRow({
   onFork,
   savedPages,
   onOpenSavedPage,
+  showNextSteps,
+  onSelectNextStep,
   showActivity,
 }: {
   message: ParsedMessage;
   onFork?: (entryId: string) => void;
   savedPages?: string[] | undefined;
   onOpenSavedPage: (ref: string) => void;
+  showNextSteps: boolean;
+  onSelectNextStep?: (prompt: string) => void;
   /** 设置里的「会话展示」：思考过程与工具调用都折叠展示。 */
   showActivity?: boolean;
 }) {
@@ -228,6 +238,8 @@ export function MessageRow({
         (block.toolName === 'ask' ? block.result : showActivity)),
   );
   if (!visibleBlocks.length && !savedPages?.length) return null;
+  const finalText = visibleBlocks.findLast((block) => block.type === 'text');
+  const nextSteps = finalText ? splitNextSteps(finalText.text) : null;
   return (
     <div className="max-w-full space-y-1.5">
       {message.entryId && onFork && (
@@ -242,13 +254,15 @@ export function MessageRow({
       )}
       {visibleBlocks.map((block, i) => {
         if (block.type === 'text') {
-          return (
+          const body =
+            block === finalText && nextSteps ? nextSteps.body : block.text;
+          return body.trim() ? (
             <div
               key={i}
               className="md-chat"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }}
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
             />
-          );
+          ) : null;
         }
         if (block.type === 'thinking') {
           return (
@@ -325,6 +339,26 @@ export function MessageRow({
             : `打开已保存网页 ${index + 1}`}
         </button>
       ))}
+      {showNextSteps && nextSteps && nextSteps.steps.length > 0 && (
+        <div role="group" aria-label="可选下一步" className="space-y-1">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            可选下一步
+          </div>
+          {nextSteps.steps.map(({ label, prompt }) => (
+            <button
+              key={label}
+              type="button"
+              title={prompt}
+              disabled={!onSelectNextStep}
+              onClick={() => onSelectNextStep?.(prompt)}
+              className="flex w-fit max-w-full items-center gap-2 rounded-md border border-zinc-200 px-2 py-1 text-left text-[12px] text-[#3652ca] hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-[#4F6BED] disabled:opacity-50 dark:border-zinc-700 dark:text-[#a9b7ff] dark:hover:bg-zinc-800"
+            >
+              <span className="min-w-0 break-words">{label}</span>
+              <CornerDownLeft className="size-3 shrink-0" aria-hidden />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

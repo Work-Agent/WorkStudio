@@ -261,6 +261,11 @@ function Assistant() {
   const contextUsage = agent?.contextUsage;
 
   const [text, setText] = useState('');
+  const nextStepDraft = useRef<{
+    path: string | null;
+    original: string;
+    filled: string;
+  } | null>(null);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [files, setFiles] = useState<FileAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
@@ -377,7 +382,7 @@ function Assistant() {
       if (scrollRef.current)
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     });
-  }, [messages, messages.length, pendingAsk?.id]);
+  }, [messages, messages.length, pendingAsk?.id, streaming]);
 
   const closeTabs = (paths: string[]): void => {
     const closing = new Set(paths);
@@ -719,6 +724,29 @@ function Assistant() {
     setInputScrollTop(0);
     setAcDismissed(true);
     textareaRef.current?.focus();
+  };
+
+  const canFillNextStep =
+    agent?.configured &&
+    !loginRequired &&
+    !commandTag &&
+    !text.trimStart().startsWith('/');
+  const fillNextStep = (prompt: string): void => {
+    const previous = nextStepDraft.current;
+    const original =
+      previous?.path === activePath && previous.filled === text
+        ? previous.original
+        : text.trimEnd();
+    const filled = original ? original + '\n\n' + prompt : prompt;
+    nextStepDraft.current = { path: activePath, original, filled };
+    setText(filled);
+    const input = textareaRef.current;
+    input?.focus();
+    requestAnimationFrame(() => {
+      if (input?.value !== filled || document.activeElement !== input) return;
+      input.setSelectionRange(filled.length, filled.length);
+      input.scrollTop = input.scrollHeight;
+    });
   };
 
   /** 待答卡应答：结果写回会话，等着的工具随之返回。 */
@@ -1074,6 +1102,8 @@ function Assistant() {
             showActivity={showActivity}
             savedPages={savedPages.get(i)}
             onOpenSavedPage={openSavedPage}
+            showNextSteps={Boolean(message.entryId) || !streaming}
+            onSelectNextStep={canFillNextStep ? fillNextStep : undefined}
             onFork={(entryId) => {
               if (
                 window.confirm('从这条消息创建分支？当前会话会切换为分支会话。')
