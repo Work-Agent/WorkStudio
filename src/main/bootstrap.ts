@@ -135,8 +135,8 @@ export async function bootstrapNext(
   await app.start();
   installApplicationMenu(app.shellHost);
 
-  electronApp.on('second-instance', focusWindow);
-  electronApp.on('activate', focusWindow);
+  electronApp.on('second-instance', () => void activateOrReopen(app));
+  electronApp.on('activate', () => void activateOrReopen(app));
   electronApp.on('window-all-closed', () => {
     if (process.platform !== 'darwin') electronApp.quit();
   });
@@ -157,6 +157,24 @@ function applyDevDockIcon(): void {
   if (!existsSync(icon)) return;
   const image = nativeImage.createFromPath(icon);
   if (!image.isEmpty()) electronApp.dock?.setIcon(image);
+}
+
+/**
+ * Dock / 启动器再次激活：有窗口就抬到前面，没有就按当前工作区重开。
+ *
+ * macOS 关掉最后一个窗口后进程按惯例继续驻留（window-all-closed 不退出），
+ * 此时 `activate` 只是把焦点给应用；没有窗口可聚焦，点击就表现为「没反应」，
+ * 用户只能手动结束进程。这里补上「重新开一扇」的语义。
+ */
+async function activateOrReopen(app: NextApp): Promise<void> {
+  // 有工作区窗口就抬到前面；日志窗不算，只有日志窗开着时也要把主窗口找回来。
+  if ((app.shellHost?.listWindows().length ?? 0) > 0) {
+    focusWindow();
+    return;
+  }
+  // 新窗口在首屏加载完成后自己显示（openWindow 的既有逻辑），
+  // 这里提前 show 会先闪一帧空白底。
+  await app.reopenWorkspaceWindow();
 }
 
 function focusWindow(): void {
