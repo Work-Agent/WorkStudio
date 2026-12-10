@@ -1,5 +1,5 @@
 /**
- * GrepList —— 侧栏「搜索内容」形态：走 URA grep 检索工作区内容。
+ * GrepList —— 侧栏「搜索内容」形态：检索工作区正文。
  *
  * 与 FindList 是两个独立入口；结果按文件分组，点击打开文件。
  */
@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, TextSearch } from 'lucide-react';
 import type { Item, ResourceNode } from '@work-studio/sdk';
 import { displayPath } from '../../../../shared/api/pathDisplay.ts';
-import { command } from '../../../../shared/api/bridge.ts';
+import { command, useResource } from '../../../../shared/api/bridge.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useSidebarStore } from '../../domains/sidebar.ts';
@@ -24,6 +24,21 @@ interface Match {
   snippet: string;
 }
 
+interface SearchResponse {
+  hits: Item[];
+  available?: boolean;
+  truncated?: boolean;
+  coverage?: {
+    indexing: boolean;
+    indexed: number;
+    failed: number;
+    partial: number;
+    textlessPages: number;
+    skipped: number;
+    incompleteInventory: boolean;
+  };
+}
+
 interface Group {
   ref: string;
   name: string;
@@ -36,64 +51,73 @@ export function GrepList() {
   const [hits, setHits] = useState<Match[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [regex, setRegex] = useState(false);
+  const [search, setSearch] = useState<SearchResponse | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const request = useRef(0);
 
   const { current } = useWorkspaces();
   const workspaceId = useWindowWorkspaceId();
+  const resource = workspaceId ? `${workspaceId}/search` : null;
+  const { searchRevision } = useResource(
+    'workspace',
+    resource,
+    {} as { searchRevision?: string },
+  );
   useEffect(() => {
     inputRef.current?.focus();
   }, [current?.path]);
 
   useEffect(() => {
-    if (!query.trim()) {
-      request.current += 1;
-      setHits([]);
-      setError('');
-      setLoading(false);
-      return;
-    }
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      if (!workspaceId) return;
-      const id = ++request.current;
-      setLoading(true);
-      setError('');
-      void command<Item[]>('workspace', `${workspaceId}/search`, 'grep', {
-        query: query.trim(),
-      })
-        .then((items) => {
-          if (request.current !== id) return;
-          setHits(
-            items.flatMap((item) => {
-              const ref = typeof item.ref === 'string' ? item.ref : '';
-              if (!ref || typeof item.locator !== 'string') return [];
-              return [
-                {
-                  ref,
-                  locator: item.locator,
-                  name: nameOf(ref),
-                  line: typeof item.line === 'number' ? item.line : null,
-                  snippet: typeof item.snippet === 'string' ? item.snippet : '',
-                },
-              ];
-            }),
-          );
-        })
-        .catch((reason: unknown) => {
-          if (request.current !== id) return;
-          setHits([]);
-          setError(reason instanceof Error ? reason.message : String(reason));
-        })
-        .finally(() => {
-          if (request.current === id) setLoading(false);
-        });
-    }, 200);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
+    const needle = query.trim();
+    setHits([]);
+    setError('');
+    setSearch(null);
+    setLoading(Boolean(needle && resource));
+    if (!needle || !resource) return;
+
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const run = async (): Promise<void> => {
+      try {
+        const result = await command<SearchResponse>(
+          'workspace',
+          resource,
+          'content',
+          { query: needle, regex },
+        );
+        if (disposed) return;
+        setSearch(result);
+        setHits(
+          result.hits.flatMap((item) => {
+            const ref = typeof item.ref === 'string' ? item.ref : '';
+            if (!ref || typeof item.locator !== 'string') return [];
+            return [
+              {
+                ref,
+                locator: item.locator,
+                name: nameOf(ref),
+                line: typeof item.line === 'number' ? item.line : null,
+                snippet: typeof item.snippet === 'string' ? item.snippet : '',
+              },
+            ];
+          }),
+        );
+        setLoading(false);
+        if (result.coverage?.indexing)
+          timer = setTimeout(() => void run(), 400);
+      } catch (reason) {
+        if (disposed) return;
+        setHits([]);
+        setError(reason instanceof Error ? reason.message : String(reason));
+        setLoading(false);
+      }
     };
-  }, [query, current?.id, workspaceId]);
+    timer = setTimeout(() => void run(), 200);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [query, resource, regex, searchRevision]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Group>();
@@ -129,6 +153,19 @@ export function GrepList() {
   };
 
   const total = hits.length;
+  const coverage = search?.coverage;
+  const notices = [
+    coverage?.indexing ? '正在更新索引' : '',
+    coverage?.failed ? `${coverage.failed} 个文件无法读取` : '',
+    coverage?.textlessPages
+      ? `${coverage.textlessPages} 页 PDF 无可搜索文字`
+      : '',
+    coverage?.partial || coverage?.skipped || coverage?.incompleteInventory
+      ? '部分内容未纳入索引'
+      : '',
+    search?.truncated ? '仅显示部分匹配' : '',
+    search?.available === false ? 'Office 搜索插件未启用' : '',
+  ].filter(Boolean);
 
   return (
     <div className="flex flex-col h-full" data-testid="sidebar-grep">
@@ -156,6 +193,16 @@ export function GrepList() {
             spellCheck={false}
             className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400"
           />
+          <button
+            type="button"
+            title="普通文件正则搜索"
+            aria-label="普通文件正则搜索"
+            aria-pressed={regex}
+            onClick={() => setRegex((value) => !value)}
+            className={`shrink-0 rounded px-1 font-mono text-xs ${regex ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200' : 'text-zinc-500'}`}
+          >
+            .*
+          </button>
         </div>
         <div className="mt-1.5 px-1 text-[10.5px] text-zinc-400 dark:text-zinc-600 select-none">
           {loading
@@ -164,8 +211,16 @@ export function GrepList() {
               ? error
               : query.trim()
                 ? `${groups.length} 个文件 · ${total} 处匹配`
-                : '搜索文件内容（支持正则）'}
+                : '搜索文件内容'}
         </div>
+        {notices.length > 0 && (
+          <p
+            role="status"
+            className="mt-1 text-[10.5px] text-zinc-500 dark:text-zinc-400"
+          >
+            {notices.join(' · ')}
+          </p>
+        )}
       </div>
       <div className="flex-1 overflow-y-auto px-1 pb-1 space-y-1">
         {groups.map((group) => (
@@ -202,11 +257,18 @@ export function GrepList() {
             ))}
           </div>
         ))}
-        {!loading && query.trim() !== '' && groups.length === 0 && (
-          <p className="px-2 py-3 text-[11px] text-zinc-400 dark:text-zinc-600 italic">
-            {error ? '搜索失败，请检查正则。' : '没有匹配的内容。'}
-          </p>
-        )}
+        {!loading &&
+          !coverage?.indexing &&
+          query.trim() !== '' &&
+          groups.length === 0 && (
+            <p className="px-2 py-3 text-[11px] text-zinc-400 dark:text-zinc-600 italic">
+              {error
+                ? regex
+                  ? '搜索失败，请检查正则。'
+                  : '搜索失败。'
+                : '已搜索的内容中没有匹配。'}
+            </p>
+          )}
       </div>
     </div>
   );

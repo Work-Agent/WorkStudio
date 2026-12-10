@@ -9,9 +9,11 @@
 import type { Stats } from 'node:fs';
 import {
   mkdir,
+  lstat,
   readFile,
   readdir,
   rename,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -28,6 +30,7 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CallFailure } from '../contract.ts';
 import { MAX_IMAGE_BYTES, imageMimeOf, imageSizeOf } from './image-bytes.ts';
+import { visible } from './listing.ts';
 import type {
   Entry,
   Item,
@@ -96,6 +99,81 @@ export class WorkspaceFiles implements ResourceAdapter {
       });
     }
     return result;
+  }
+
+  async listForContentIndex(ref: string, after: string): Promise<Entry[]> {
+    const path = await this.indexPath(ref);
+    const children = (await readdir(path, { withFileTypes: true }))
+      .filter(
+        (entry) =>
+          entry.name > after &&
+          visible(entry.name, {}) &&
+          (entry.isDirectory() || entry.isFile()),
+      )
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .slice(0, MAX_ITEMS);
+    const result: Entry[] = [];
+    for (const child of children) {
+      const childPath = join(path, child.name);
+      const info = await lstat(childPath).catch(() => null);
+      result.push({
+        name: child.name,
+        type: info?.isDirectory() ? 'dir' : info?.isFile() ? 'file' : 'other',
+        ref: this.refOf(childPath),
+        ...(info?.isFile()
+          ? { size: info.size, modifiedAt: info.mtimeMs }
+          : {}),
+      });
+    }
+    return result;
+  }
+
+  async projectText(ref: string): Promise<Item[]> {
+    const path = await this.indexPath(ref);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > MAX_GREP_BYTES) {
+      return [{ locator: ref, segments: [], partial: true }];
+    }
+    const bytes = await readFile(path);
+    if (bytes.includes(0)) return [{ locator: ref, segments: [] }];
+    const lines = decodeText(bytes).split(/\r?\n/);
+    const limit = Math.min(lines.length, 250_000);
+    return [
+      {
+        locator: ref,
+        partial: limit < lines.length,
+        segments: lines
+          .slice(0, limit)
+          .flatMap((text, i) =>
+            text.trim()
+              ? [{ locator: `${ref}#L${i + 1}`, text, line: i + 1 }]
+              : [],
+          ),
+      },
+    ];
+  }
+
+  async assertIndexFile(ref: string): Promise<void> {
+    const path = await this.indexPath(ref);
+    if (!(await lstat(path)).isFile()) {
+      throw new CallFailure('not_found', `索引目标不是普通文件：${ref}`);
+    }
+  }
+
+  private async indexPath(ref: string): Promise<string> {
+    const path = this.pathOf(ref, 'read');
+    const root = this.roots
+      .filter((entry) => isWithin(entry, path))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!root) throw new CallFailure('denied', `路径不在工作区：${ref}`);
+    const [resolved, resolvedRoot] = await Promise.all([
+      realpath(path),
+      realpath(root),
+    ]);
+    if (!isWithin(resolvedRoot, resolved)) {
+      throw new CallFailure('denied', `路径不在工作区：${ref}`);
+    }
+    return path;
   }
 
   async find(ref: string, query: string): Promise<Entry[]> {

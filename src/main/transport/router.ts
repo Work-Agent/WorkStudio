@@ -154,6 +154,11 @@ export class TransportRouter {
   }
 
   async read(ref: string, options?: ReadOptions): Promise<Item[]> {
+    const projection = (
+      options as (ReadOptions & { searchIndex?: true | 'text' }) | undefined
+    )?.searchIndex;
+    if (projection === 'text') return this.workspace.projectText(ref);
+    if (projection === true) await this.workspace.assertIndexFile(ref);
     const target = this.resolve(ref);
     if (!target) {
       throw new CallFailure('not_found', `没有可读取的域：${ref}`);
@@ -167,6 +172,10 @@ export class TransportRouter {
       throw new CallFailure('not_found', `没有可检索的域：${ref}`);
     }
     return bound(await target.adapter.grep(ref, query));
+  }
+
+  listForContentIndex(ref: string, after: string): Promise<Entry[]> {
+    return this.workspace.listForContentIndex(ref, after);
   }
 
   /** 解析打开目标；adapter 不知道窗口，只返回 ref / locator。 */

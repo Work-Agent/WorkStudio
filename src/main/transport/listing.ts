@@ -105,7 +105,7 @@ export async function listTree(
   return { roots, count };
 }
 
-function visible(name: string, options: ListingOptions): boolean {
+export function visible(name: string, options: ListingOptions): boolean {
   if (!name || name.startsWith('.')) return false;
   if (SHADOWED_NAMES.has(name)) return false;
   if (IGNORED_NAMES.has(name)) return false;

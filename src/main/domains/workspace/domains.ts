@@ -6,6 +6,7 @@
  */
 
 import type { WorkspaceMeta } from '../../../shared/app.ts';
+import { pathToFileURL } from 'node:url';
 import type { ResourceNode } from '../../../shared/resources.ts';
 import { CallFailure } from '../../contract.ts';
 import { pending } from '../../registry/command.ts';
@@ -390,6 +391,7 @@ export function defineWorkspaceSearchResource(
   workspaceId: string,
   transport: TransportRouter,
   pathOf: () => string,
+  revisionOf: () => string | undefined,
 ): void {
   const resource = registry
     .define('workspace')
@@ -401,6 +403,7 @@ export function defineWorkspaceSearchResource(
     workspaceId: scope().workspaceId,
     workspacePath: scope().workspacePath,
     ready: Boolean(scope().workspacePath),
+    searchRevision: revisionOf(),
   }));
   resource.command('ls', {
     summary: '列出工作区结构',
@@ -436,6 +439,46 @@ export function defineWorkspaceSearchResource(
           : fileRefOf(scope().workspacePath),
         String(input.query),
       ),
+  });
+  resource.command('content', {
+    summary: '搜索工作区中的 Office 正文和普通文本',
+    agentExposed: false,
+    args: {
+      query: { type: 'string', required: true },
+      regex: { type: 'boolean' },
+    },
+    run: async (input, ctx) => {
+      const path = pathOf();
+      if (!path) return { hits: [] };
+      const ref = pathToFileURL(path).href;
+      const query = String(input.query).trim();
+      if (!query) return { hits: [] };
+      const address = { domain: 'search', resource: 'search' };
+      if (input.regex === true || !registry.commandEntry(address, 'query')) {
+        const pattern =
+          input.regex === true
+            ? query
+            : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return {
+          hits: await access.grep(ref, pattern),
+          available: input.regex === true,
+        };
+      }
+      const result = await registry.dispatchCommand(
+        address,
+        'query',
+        {
+          ref,
+          query,
+          wait: false,
+          revision: revisionOf(),
+        },
+        ctx,
+      );
+      if (!result.ok)
+        throw new CallFailure(result.error.code, result.error.message);
+      return result.data;
+    },
   });
 }
 

@@ -14,6 +14,12 @@ export class TransportAccess implements ResourceAccess {
   constructor(private readonly transport: TransportRouter) {}
 
   ls(ref: string, options?: ListOptions): Promise<Entry[]> {
+    if (options?.scope?.startsWith('content-index:')) {
+      return this.transport.listForContentIndex(
+        ref,
+        options.scope.slice('content-index:'.length),
+      );
+    }
     return listEntries(this.transport, ref, options ?? {});
   }
 

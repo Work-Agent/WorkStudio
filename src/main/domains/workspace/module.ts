@@ -41,6 +41,8 @@ export class WorkspaceModule implements DomainModule {
   /** 工作区目录的 fs 监听：文件系统变化没有任何 IPC 来源，只能靠它。 */
   private readonly watchers = new Map<string, FSWatcher>();
   private fsTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly searchRevisions = new Map<string, number>();
+  private readonly pendingSearches = new Set<string>();
   private pendingResources = new Set<string>();
   private readonly log = createLog('workspace');
 
@@ -124,6 +126,8 @@ export class WorkspaceModule implements DomainModule {
     for (const id of Array.from(this.watchers.keys()))
       this.unwatchWorkspace(id);
     this.pendingResources.clear();
+    this.searchRevisions.clear();
+    this.pendingSearches.clear();
     this.scope.dispose();
     for (const workspaceId of this.resourceWorkspaces)
       this.resources.forget(workspaceId);
@@ -181,6 +185,8 @@ export class WorkspaceModule implements DomainModule {
       removed.add(workspaceId);
       this.resourceWorkspaces.delete(workspaceId);
       this.unwatchWorkspace(workspaceId);
+      this.searchRevisions.delete(workspaceId);
+      this.pendingSearches.delete(workspaceId);
       this.resources.forget(workspaceId);
       this.scope.releaseRefs(workspaceId);
       registry.define('workspace').remove(resourcesResourceName(workspaceId));
@@ -228,12 +234,21 @@ export class WorkspaceModule implements DomainModule {
       registry.define('workspace').resourceOf(searchResourceName(workspaceId))
     )
       return;
-    defineWorkspaceSearchResource(registry, workspaceId, this.transport, () => {
-      const meta = this.scope
-        .snapshot()
-        .workspaces.find((item) => item.id === workspaceId);
-      return meta?.path ?? '';
-    });
+    defineWorkspaceSearchResource(
+      registry,
+      workspaceId,
+      this.transport,
+      () => {
+        const meta = this.scope
+          .snapshot()
+          .workspaces.find((item) => item.id === workspaceId);
+        return meta?.path ?? '';
+      },
+      () =>
+        this.watchers.has(workspaceId)
+          ? String(this.searchRevisions.get(workspaceId) ?? 0)
+          : undefined,
+    );
   }
 
   private ensureResources(workspaceId: string): void {
@@ -270,10 +285,22 @@ export class WorkspaceModule implements DomainModule {
         { recursive: true, persistent: false },
         (_event, filename) => {
           if (filename && isIgnoredPath(String(filename))) return;
+          this.searchRevisions.set(
+            workspaceId,
+            (this.searchRevisions.get(workspaceId) ?? 0) + 1,
+          );
+          this.pendingSearches.add(workspaceId);
           if (this.fsTimer) return;
           this.fsTimer = setTimeout(() => {
             this.fsTimer = null;
             this.scheduleResourceRefresh(['docs']);
+            for (const id of this.pendingSearches) {
+              this.registry
+                ?.domainOf('workspace')
+                ?.resourceOf(searchResourceName(id))
+                ?.publish();
+            }
+            this.pendingSearches.clear();
           }, 150);
         },
       );
