@@ -122,6 +122,16 @@ export function useAppAvailable(): boolean {
   return typeof window !== 'undefined' && Boolean(window.workStudio);
 }
 
+/** 会话展示思考过程与工具调用（均折叠）：全局偏好，默认关闭。 */
+export function useShowActivity(): boolean {
+  const preferences = useResource<{ showActivity?: boolean }>(
+    'settings',
+    'preferences',
+    { showActivity: false },
+  );
+  return preferences.showActivity === true;
+}
+
 interface SessionsAggregate {
   current?: AgentSnapshot | null;
   task?: SessionTask | null;

@@ -72,6 +72,8 @@ export interface UserPreferences {
   /** 插件目录渠道：默认国内 COS 镜像，可切 GitHub。 */
   pluginSource: PluginSource;
   webSearch: WebSearchPreferences;
+  /** 会话是否展示思考过程与工具调用（均折叠）；默认关闭。 */
+  showActivity: boolean;
 }
 
 function clampInt(
@@ -198,6 +200,7 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
     pluginSource:
       raw['pluginSource'] === 'github' ? 'github' : DEFAULT_PLUGIN_SOURCE,
     webSearch: parseWebSearchPreferences(raw['webSearch']),
+    showActivity: raw['showActivity'] === true,
   };
 }
 

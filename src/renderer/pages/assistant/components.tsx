@@ -4,6 +4,7 @@ import { BookmarkCheck, FileText, MoveDiagonal2 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
+import { argsPreview, resultBody } from './format.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
 /**
@@ -170,11 +171,14 @@ export function MessageRow({
   onFork,
   savedPages,
   onOpenSavedPage,
+  showActivity,
 }: {
   message: ParsedMessage;
   onFork?: (entryId: string) => void;
   savedPages?: string[] | undefined;
   onOpenSavedPage: (ref: string) => void;
+  /** 设置里的「会话展示」：思考过程与工具调用都折叠展示。 */
+  showActivity?: boolean;
 }) {
   if (message.role === 'user') {
     const images = message.blocks.flatMap((block) =>
@@ -219,7 +223,9 @@ export function MessageRow({
     (block) =>
       (block.type === 'text' && block.text.trim()) ||
       block.type === 'image' ||
-      (block.type === 'tool' && block.toolName === 'ask' && block.result),
+      (block.type === 'thinking' && showActivity && block.text.trim()) ||
+      (block.type === 'tool' &&
+        (block.toolName === 'ask' ? block.result : showActivity)),
   );
   if (!visibleBlocks.length && !savedPages?.length) return null;
   return (
@@ -244,6 +250,24 @@ export function MessageRow({
             />
           );
         }
+        if (block.type === 'thinking') {
+          return (
+            <details
+              key={i}
+              className="rounded border border-zinc-200 dark:border-zinc-800"
+            >
+              <summary className="cursor-pointer select-none px-2 py-1 text-[11px] text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200">
+                思考过程
+              </summary>
+              <div
+                className="md-chat px-2 pb-2 text-zinc-500 dark:text-zinc-400"
+                dangerouslySetInnerHTML={{
+                  __html: renderMarkdown(block.text),
+                }}
+              />
+            </details>
+          );
+        }
         if (block.type === 'image') {
           return (
             <img
@@ -254,9 +278,39 @@ export function MessageRow({
             />
           );
         }
-        return block.type === 'tool' ? (
-          <AskSnapshot key={i} block={block} />
-        ) : null;
+        if (block.type !== 'tool') return null;
+        // ask：已结算的渲染成可回看的快照；其余工具调用默认折叠，
+        // 摘要行 = 工具名 + 参数单行预览，展开看参数与结果。
+        if (block.toolName === 'ask') {
+          return <AskSnapshot key={i} block={block} />;
+        }
+        const preview = argsPreview(block.args);
+        return (
+          <details
+            key={i}
+            data-tool={block.toolName}
+            className="group rounded border border-zinc-200 text-zinc-600 dark:border-zinc-800 dark:text-zinc-300"
+          >
+            <summary className="flex cursor-pointer items-baseline gap-1.5 px-2 py-1 text-[11px] text-zinc-500 select-none hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200">
+              <span className="shrink-0 font-medium">{block.toolName}</span>
+              {preview && <span className="min-w-0 truncate">{preview}</span>}
+            </summary>
+            <div className="min-w-0 space-y-1 px-2 pb-2">
+              {preview && (
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[10.5px] opacity-70">
+                  {typeof block.args === 'string'
+                    ? block.args
+                    : JSON.stringify(block.args, null, 2)}
+                </pre>
+              )}
+              {resultBody(block.result) && (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-[10.5px] opacity-80">
+                  {block.result}
+                </pre>
+              )}
+            </div>
+          </details>
+        );
       })}
       {savedPages?.map((ref, index) => (
         <button

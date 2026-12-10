@@ -74,6 +74,7 @@ export interface PreferencesState {
   updateSource: UpdateSource;
   updateMode: UpdateMode;
   webSearch: WebSearchPreferences;
+  showActivity: boolean;
 }
 
 export interface PreferenceValues {
@@ -82,6 +83,7 @@ export interface PreferenceValues {
   updateSource: UpdateSource;
   updateMode: UpdateMode;
   webSearch: WebSearchPreferences;
+  showActivity: boolean;
 }
 
 export function createPreferencesState(): PreferencesState {
@@ -91,6 +93,7 @@ export function createPreferencesState(): PreferencesState {
     updateSource: 'cos',
     updateMode: 'auto',
     webSearch: DEFAULT_WEB_SEARCH,
+    showActivity: false,
   };
 }
 
@@ -107,6 +110,7 @@ export function definePreferencesResource(
     updateSource: state.updateSource,
     updateMode: state.updateMode,
     webSearch: state.webSearch,
+    showActivity: state.showActivity,
   });
   resource.snapshot(snapshot);
   resource.command('set', {
@@ -119,6 +123,8 @@ export function definePreferencesResource(
       updateMode: { type: 'string' },
       /** 网络素材检索：JSON（imageUrl/pageUrl/maxCandidates/thumbWidth/minWidth/sessionBudget/allowedDomains） */
       webSearch: { type: 'string' },
+      /** 会话是否展示助手的思考过程。 */
+      showActivity: { type: 'boolean' },
     },
     run: (input) => {
       if (typeof input.locale === 'string') state.locale = input.locale;
@@ -149,6 +155,9 @@ export function definePreferencesResource(
         }
         state.webSearch = parseWebSearchPreferences(parsed);
       }
+      if (typeof input.showActivity === 'boolean') {
+        state.showActivity = input.showActivity;
+      }
       const values = snapshot();
       persist?.(values);
       resource.patch({
@@ -157,6 +166,7 @@ export function definePreferencesResource(
         updateSource: values.updateSource,
         updateMode: values.updateMode,
         webSearch: values.webSearch,
+        showActivity: values.showActivity,
       });
       return values;
     },

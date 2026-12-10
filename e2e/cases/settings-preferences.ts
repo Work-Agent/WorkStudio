@@ -38,5 +38,28 @@ export default defineCase({
       )) as { proxy?: { type?: string } };
       return value.proxy?.type === 'direct';
     }, '代理没有切回直接连接');
+    // 会话展示开关默认关闭，可写入并回读。
+    await ctx.evaluate(async () => {
+      await window.workStudio.command('settings', 'preferences', 'set', {
+        showActivity: true,
+      });
+    });
+    await ctx.expect.poll(async () => {
+      const value = (await ctx.evaluate(() =>
+        window.workStudio.subscribe('settings', 'preferences'),
+      )) as { showActivity?: boolean };
+      return value.showActivity === true;
+    }, '会话展示开关没有写入');
+    await ctx.evaluate(async () => {
+      await window.workStudio.command('settings', 'preferences', 'set', {
+        showActivity: false,
+      });
+    });
+    await ctx.expect.poll(async () => {
+      const value = (await ctx.evaluate(() =>
+        window.workStudio.subscribe('settings', 'preferences'),
+      )) as { showActivity?: boolean };
+      return value.showActivity === false;
+    }, '会话展示开关没有恢复默认');
   },
 });

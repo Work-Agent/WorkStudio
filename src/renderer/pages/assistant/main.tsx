@@ -68,6 +68,7 @@ import {
   useAppCitations,
   useAppPendingPermission,
   useAppSkills,
+  useShowActivity,
 } from './appState.ts';
 import { useAgent, useModels, useSessions, useShell } from './session.ts';
 
@@ -278,6 +279,8 @@ function Assistant() {
   const [workingMessage, setWorkingMessage] = useState<string | undefined>();
   // 模型列表来自状态路径订阅：设置页增删模型后面板立即跟随，不依赖当前模型变化。
   const models = useModels();
+  /** 会话展示思考过程与工具调用：设置里的全局开关，默认关闭。 */
+  const showActivity = useShowActivity();
   const [thinkingLevels, setThinkingLevels] = useState<ThinkingLevel[]>([]);
   const [menu, setMenu] = useState<'model' | 'thinking' | 'skills' | null>(
     null,
@@ -1068,6 +1071,7 @@ function Assistant() {
           <MessageRow
             key={i}
             message={message}
+            showActivity={showActivity}
             savedPages={savedPages.get(i)}
             onOpenSavedPage={openSavedPage}
             onFork={(entryId) => {

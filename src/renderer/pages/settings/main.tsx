@@ -170,6 +170,8 @@ interface PreferencesView {
   updateSource: UpdateSource;
   updateMode: UpdateMode;
   webSearch?: WebSearchView;
+  /** 会话展示思考过程与工具调用；默认关闭。 */
+  showActivity?: boolean;
 }
 
 interface UpdateView {
@@ -1682,6 +1684,7 @@ function PreferencesCard() {
     proxy: { type: 'system' },
     updateSource: 'cos',
     updateMode: 'auto',
+    showActivity: false,
   });
   const [locale, setLocale] = useState('');
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
@@ -1740,6 +1743,9 @@ function PreferencesCard() {
       proxyMode: type,
       ...(type === 'manual' ? { proxyUrl: trimmed } : {}),
     });
+  };
+  const saveShowActivity = (next: boolean): void => {
+    void run('settings', 'preferences', 'set', { showActivity: next });
   };
   const chooseProxy = (type: ProxySetting['type']): void => {
     setProxyType(type);
@@ -1807,6 +1813,22 @@ function PreferencesCard() {
         <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
           代理设置统一作用于网页标签、插件与更新下载；跟随系统时使用系统代理，没有则直连。改动自动保存。
         </p>
+      </Section>
+      <Section title="会话展示">
+        <label className="flex items-start gap-2 text-[12px]">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={preferences.showActivity === true}
+            onChange={(event) => saveShowActivity(event.target.checked)}
+          />
+          <span>
+            展示思考过程与工具调用
+            <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+              开启后，助手的思考内容与工具调用（工具名、参数、结果）以折叠块展示（默认收起）；关闭时不渲染。
+            </span>
+          </span>
+        </label>
       </Section>
       <Section title="网络素材检索">
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">

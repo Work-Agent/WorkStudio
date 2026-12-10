@@ -187,6 +187,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.updateSource = preferences.updateSource;
     this.preferences.updateMode = preferences.updateMode;
     this.preferences.webSearch = preferences.webSearch;
+    this.preferences.showActivity = preferences.showActivity;
 
     const initial = registry.snapshot({
       domain: 'workspace',

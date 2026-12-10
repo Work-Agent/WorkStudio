@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
     label: '偏好设置',
     desc: 'App 默认 / 本工作区两层配置',
     icon: 'sliders',
-    keywords: '代理 网络 直连 语言 素材检索',
+    keywords: '代理 网络 直连 语言 素材检索 思考过程 工具调用 会话展示',
   },
   {
     id: 'updates',
