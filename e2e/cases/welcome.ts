@@ -33,8 +33,19 @@ export default defineCase({
       return views?.filter((view) => view.title === '欢迎').length === 1;
     }, '欢迎页被重复打开');
 
+    // 从欢迎页进入设置时直接展开「模型连接」。
+    await welcomePage.expect.visible('welcome-open-models');
+    await welcomePage.evaluate(() => {
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="welcome-open-models"]')
+        ?.click();
+    });
+    const modelsPage = await ctx.waitForPage(
+      /^work:\/\/studio\/settings\/models$/,
+    );
+    await modelsPage.expect.visible('[data-page="models"][data-open="true"]');
+
     // 有别的 tab 时欢迎页可以被关闭；关闭全部后应自动回来。
-    await ctx.legacyBridge.call('/settings/open', { pageId: 'appearance' });
     await ctx.legacyBridge.call(`/views/${welcome.id}/close`);
     await ctx.expect.poll(async () => {
       const views = await ctx.legacyBridge.peek<ViewInfo[]>('/views');

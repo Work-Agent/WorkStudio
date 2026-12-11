@@ -1,6 +1,6 @@
 /** 欢迎页：没有其他标签时作为工作区入口保留。 */
 import { createRoot } from 'react-dom/client';
-import { FolderOpen, KeyRound, Settings } from 'lucide-react';
+import { Cpu, FolderOpen, KeyRound, Settings } from 'lucide-react';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import { command } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
@@ -101,6 +101,22 @@ function Welcome() {
               </div>
             </button>
           )}
+          <button
+            type="button"
+            data-testid="welcome-open-models"
+            onClick={() =>
+              run(() =>
+                command('settings', 'pages', 'open', { pageId: 'models' }),
+              )
+            }
+            className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039] dark:bg-[#141618]"
+          >
+            <Cpu className="mb-3 h-5 w-5 text-zinc-500" aria-hidden />
+            <div className="text-[13px] font-medium">自定义模型配置</div>
+            <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+              添加自定义模型或配置 API Key
+            </div>
+          </button>
           <button
             type="button"
             data-testid="welcome-open-settings"
