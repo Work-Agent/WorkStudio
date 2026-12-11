@@ -5,6 +5,7 @@
  * 状态族：写入内存快照（app.sync 重放），TUI 专属能力明确降级（no-op）；
  * 通知/编辑器镜像：注入回调 → AgentHost → ws:ui / 事件。
  */
+import { PRODUCT_NAME } from '../../../../shared/product.ts';
 import type {
   ExtensionUIContext,
   ExtensionUIDialogOptions,
@@ -353,7 +354,7 @@ export function makeUiContext(deps: UiContextDeps = {}): ExtensionUIContext {
     // 主题主权归宿主（诚实降级，不假成功）。
     setTheme: () => ({
       success: false,
-      error: 'Theme switching is managed by WorkStudio',
+      error: `Theme switching is managed by ${PRODUCT_NAME}`,
     }),
     getToolsExpanded: () => false,
     setToolsExpanded: () => {},

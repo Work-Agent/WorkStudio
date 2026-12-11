@@ -123,7 +123,7 @@ export async function announceRelease({
     }
   }
 
-  const title = `WorkStudio ${tag} 已发布`;
+  const title = `Titan ${tag} 已发布`;
   const releaseUrl = `https://github.com/${repo}/releases/tag/${tag}`;
   const downloadBase = mirror
     ? `${MIRROR}/${tag}`
@@ -133,7 +133,7 @@ export async function announceRelease({
     .join(' · ');
   const text = [
     `## ${title}`,
-    '已安装 WorkStudio 的同事，可以在应用左下角点击「更新」。',
+    '已安装 Titan（原 WorkStudio）的同事，可以在应用左下角点击「更新」。',
     `**首次安装**　${downloadLinks}`,
     releaseHighlights(release.body),
     `[GitHub 发布页与更新说明](${releaseUrl})`,

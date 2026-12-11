@@ -14,6 +14,7 @@ import {
   nativeImage,
   session,
 } from 'electron';
+import { PRODUCT_NAME } from '../shared/product.ts';
 import { NextApp } from './app.ts';
 import {
   dataRootPointerFile,
@@ -65,7 +66,6 @@ export async function bootstrapNext(
   // 锁是按 userData 划分的。
   const profile = resolveProfile({
     appData: electronApp.getPath('appData'),
-    appName: electronApp.getName(),
     isPackaged: electronApp.isPackaged,
     flavor: readAppFlavor(electronApp.getAppPath()),
     // 显式 `--user-data-dir`（Playwright、隔离调试）优先：那是调用方自己的
@@ -74,8 +74,8 @@ export async function bootstrapNext(
       ? electronApp.getPath('userData')
       : null,
   });
-  // 开发档先改名：菜单、关于面板、钥匙串条目都跟着它走，系统里也是两个应用。
-  if (profile.dev) electronApp.setName(profile.name);
+  // 在 Electron 初始化 Safe Storage 前指定运行档名称。
+  electronApp.setName(profile.name);
   mkdirSync(join(profile.dir, 'logs'), { recursive: true });
   electronApp.setPath('userData', profile.dir);
   // 日志跟档走，不落系统级的 `~/Library/Logs/<app>`。
@@ -109,6 +109,10 @@ export async function bootstrapNext(
 
   await electronApp.whenReady();
   applyDevDockIcon();
+  const appDisplayName = profile.dev ? `${PRODUCT_NAME} Dev` : PRODUCT_NAME;
+  if (process.platform === 'darwin') {
+    electronApp.setAboutPanelOptions({ applicationName: appDisplayName });
+  }
 
   const storage = createStorageLayout(dataRoot.root);
   // 安装包首次启动没有工作区：先弹原生目录面板（同时完成目录授权），
@@ -133,7 +137,7 @@ export async function bootstrapNext(
 
   serveProtocols(session.defaultSession, app.protocols);
   await app.start();
-  installApplicationMenu(app.shellHost);
+  installApplicationMenu(app.shellHost, appDisplayName);
 
   electronApp.on('second-instance', () => void activateOrReopen(app));
   electronApp.on('activate', () => void activateOrReopen(app));
@@ -152,7 +156,7 @@ export async function bootstrapNext(
  * 安装包的图标由 electron-builder 写进 bundle，这里只管源码运行。
  */
 function applyDevDockIcon(): void {
-  if (electronApp.isPackaged || process.platform !== 'darwin') return;
+  if (!process.defaultApp || process.platform !== 'darwin') return;
   const icon = join(electronApp.getAppPath(), 'build', 'icon.png');
   if (!existsSync(icon)) return;
   const image = nativeImage.createFromPath(icon);

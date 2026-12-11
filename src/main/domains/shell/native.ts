@@ -19,7 +19,9 @@ import {
 import type { BrowserWindowConstructorOptions, WebContents } from 'electron';
 import type { Origins } from '../../ipc/origins.ts';
 import type { ViewType } from '../../contract.ts';
+import { CallFailure } from '../../contract.ts';
 import { fileURLToPath } from 'node:url';
+import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { LayoutSnapshot } from '../../../shared/types.ts';
 import { defaultLayout } from './layout.ts';
 import {
@@ -164,6 +166,7 @@ export class ShellHost {
   private readonly windows = new Map<string, WindowEntry>();
   /** key = `${windowId}\u0000${viewId}`：同一 contentPath 可在不同窗口各自成页。 */
   private readonly views = new Map<string, ViewEntry>();
+  private readonly replacingPlugins = new Set<string>();
   private readonly windowClosedListeners = new Set<(id: string) => void>();
   private readonly viewClosedListeners = new Set<
     (windowId: string, viewId: string) => void
@@ -337,7 +340,7 @@ export class ShellHost {
       minWidth: 960,
       minHeight: 600,
       show: false,
-      title: 'WorkStudio',
+      title: PRODUCT_NAME,
       backgroundColor: background,
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       ...(isMac
@@ -512,6 +515,27 @@ export class ShellHost {
     return this.mountView(windowEntry, input, true);
   }
 
+  lockPluginViews(pluginId: string, label: string): () => void {
+    const open = [...this.views.values()].some(
+      ({ record }) => parsePluginUrl(record.url ?? '')?.id === pluginId,
+    );
+    if (open) {
+      throw new CallFailure(
+        'failed',
+        `请保存并关闭所有「${label}」页面，再更新或恢复插件。`,
+      );
+    }
+    this.replacingPlugins.add(pluginId);
+    return () => this.replacingPlugins.delete(pluginId);
+  }
+
+  private assertPluginPageAvailable(url: string): void {
+    const plugin = parsePluginUrl(url);
+    if (plugin && this.replacingPlugins.has(plugin.id)) {
+      throw new CallFailure('failed', '插件正在更新，请稍后打开页面。');
+    }
+  }
+
   /** pi 内置 OAuth 自己处理凭证，只有显式标记的授权标签按回跳地址收尾。 */
   closeOnOAuthCallback(windowId: string, id: string): void {
     const entry = this.viewOf(windowId, id);
@@ -532,6 +556,7 @@ export class ShellHost {
     input: ViewOpenInput,
     activate: boolean,
   ): ViewRecord {
+    if (input.url) this.assertPluginPageAvailable(input.url);
     const windowId = windowEntry.record.id;
     const existing = input.id ? this.viewOf(windowId, input.id) : undefined;
     if (existing) {
@@ -1009,6 +1034,7 @@ export class ShellHost {
   navigateView(windowId: string, id: string, url: string): void {
     const entry = this.viewOf(windowId, id);
     if (!entry) return;
+    this.assertPluginPageAvailable(url);
     this.loadIn(entry, url);
   }
 

@@ -52,7 +52,8 @@ export interface PluginServiceOptions {
   catalog: PluginCatalogService;
   files: PluginFiles;
   fetch?: PluginFetcher;
-  isBuiltin?(pluginId: string): boolean;
+  builtinSources: ReadonlyMap<string, string>;
+  lockPluginViews?(pluginId: string, label: string): (() => void) | undefined;
 }
 
 interface ResolvedSource {
@@ -114,6 +115,11 @@ export class PluginService {
     return this.options.catalog.current();
   }
 
+  builtin(id: string): PluginPackage | null {
+    const sourceDir = this.options.builtinSources.get(id);
+    return sourceDir ? this.options.store.readBuiltin({ id, sourceDir }) : null;
+  }
+
   /** 激活：清单校验 → ESM 导出 → 生命周期登记。 */
   async activate(pluginId: string): Promise<void> {
     if (this.options.lifecycle.stageOf(pluginId) === 'ready') return;
@@ -172,7 +178,7 @@ export class PluginService {
   async uninstall(pluginId: string, purgeData = false): Promise<void> {
     if (this.busy)
       throw new CallFailure('failed', '安装任务进行中，暂不能卸载');
-    if (this.options.isBuiltin?.(pluginId)) {
+    if (this.options.builtinSources.has(pluginId)) {
       throw new CallFailure('denied', '内置插件不可卸载');
     }
     await this.options.lifecycle.uninstall(pluginId);
@@ -220,7 +226,7 @@ export class PluginService {
     this.controller?.abort();
   }
 
-  /** 本地目录 / 本地 zip / catalog:<id> / 远程 zip 统一安装。 */
+  /** 本地目录、zip、官方目录更新和内置包恢复共用安装流程。 */
   async install(source: string): Promise<string> {
     if (this.busy) throw new CallFailure('failed', '已有安装任务进行中');
     const value = normalizeSource(source);
@@ -246,9 +252,14 @@ export class PluginService {
 
     let staged: StagedPlugin | null = null;
     let committed = false;
+    let unlockViews: (() => void) | undefined;
     try {
       const resolved = await this.resolveSource(value);
       this.updateTask({ label: resolved.label });
+      if (resolved.expectedId) {
+        // 目录已知插件身份，下载前先检查打开的页面；提交前再检查一次。
+        this.options.lockPluginViews?.(resolved.expectedId, resolved.label)?.();
+      }
 
       if (resolved.kind === 'remote') {
         const bytes = await this.download(resolved.url!, resolved.sha256!);
@@ -273,15 +284,22 @@ export class PluginService {
       }
       // 内置 id 不许被别的包顶替，但内置插件自己的更新（目录条目声明 builtin）
       // 必须放行，否则随宿主发布的插件永远升不了级。
-      if (this.options.isBuiltin?.(id) && !resolved.builtin) {
-        throw new CallFailure('denied', `内置插件 id 保留：${id}`);
+      if (this.options.builtinSources.has(id) && !resolved.builtin) {
+        throw new CallFailure(
+          'denied',
+          `内置插件 id 保留：${id}。请在插件管理中恢复或通过目录更新。`,
+        );
       }
       this.throwIfAborted();
+      unlockViews = this.options.lockPluginViews?.(
+        id,
+        staged.package.manifest.label ?? id,
+      );
+      this.updateTask({ phase: 'commit', message: '正在提交安装' });
 
       const wasReady = this.options.lifecycle.stageOf(id) === 'ready';
       if (wasReady) await this.deactivate(id);
 
-      this.updateTask({ phase: 'commit', message: '正在提交安装' });
       let installed: PluginPackage;
       try {
         installed = this.options.store.commit(staged);
@@ -318,6 +336,7 @@ export class PluginService {
       });
       throw error;
     } finally {
+      unlockViews?.();
       this.busy = false;
       this.controller = null;
       this.notify('installed');
@@ -325,6 +344,21 @@ export class PluginService {
   }
 
   private async resolveSource(source: string): Promise<ResolvedSource> {
+    if (source.startsWith('builtin:')) {
+      const id = source.slice('builtin:'.length).trim();
+      const pkg = this.builtin(id);
+      if (!pkg) throw new CallFailure('not_found', `找不到内置插件：${id}`);
+      if (this.options.store.read(id)) {
+        throw new CallFailure('invalid', `插件已安装：${id}`);
+      }
+      return {
+        kind: 'dir',
+        label: pkg.manifest.label ?? id,
+        path: pkg.root,
+        builtin: true,
+        expectedId: id,
+      };
+    }
     if (source.startsWith('catalog:')) {
       const id = source.slice('catalog:'.length).trim();
       const entry = this.options.catalog.entry(id);

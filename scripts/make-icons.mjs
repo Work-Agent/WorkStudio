@@ -31,19 +31,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD = join(ROOT, 'build');
 const SOURCE = join(BUILD, 'icon.svg');
 
-/** 图标墨色：设计稿的主体色，也用于给白色底版描一条极淡的边。 */
-const INK = '#0A1F40';
-
 /**
- * 设计稿里 mark 的包围盒（1024 画布坐标系，实测：x 152→871，y 324→699）。
+ * 设计稿图形的包围盒（1024 画布坐标系）。
  * 构图时按包围盒居中，而不是按画布居中——设计稿四周的空白不参与缩放。
  */
-const MARK = { x: 152, y: 324, width: 720, height: 376 };
+const MARK = { x: 164, y: 268, width: 700, height: 444 };
 
 /**
  * macOS 图标网格：内容区 824 居中位于 1024 画布，圆角 185（Big Sur 之后的规范）；
- * 满版构图给 Windows / Linux。mark 宽 1.915 的扁比例，两种构图都按「宽度占内容区
- * 约 87%」定尺，纵向留白是比例本身带来的，不靠居中补偿。
+ * 满版构图给 Windows / Linux。两种构图都按宽度占内容区约 87% 定尺。
  */
 const LAYOUT = {
   mac: { plate: { x: 100, y: 100, size: 824, radius: 185 }, markWidth: 720 },
@@ -67,13 +63,13 @@ const ICNS_TYPES = [
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const LINUX_SIZES = [16, 32, 48, 64, 128, 256, 512];
 
-/** 取出设计稿顶层 `<g>` 的内容（保持原有 path / ellipse 与填充规则不变）。 */
+/** 保留 SVG 内的路径、裁剪和其他定义。 */
 function readMark() {
   const svg = readFileSync(SOURCE, 'utf8');
-  const open = svg.indexOf('<g ');
-  const close = svg.lastIndexOf('</g>');
+  const open = svg.indexOf('<svg ');
+  const close = svg.lastIndexOf('</svg>');
   if (open < 0 || close < open) {
-    throw new Error(`${SOURCE}: 期望单个顶层 <g> 包裹图形`);
+    throw new Error(`${SOURCE}: 缺少 SVG 根元素`);
   }
   return svg.slice(svg.indexOf('>', open) + 1, close).trim();
 }
@@ -87,7 +83,7 @@ function compose(mark, layout) {
   const inset = plate.radius === 0 ? 0 : 0.5;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <rect x="${plate.x}" y="${plate.y}" width="${plate.size}" height="${plate.size}" rx="${plate.radius}" fill="#FFFFFF"/>
-<rect x="${plate.x + inset}" y="${plate.y + inset}" width="${plate.size - inset * 2}" height="${plate.size - inset * 2}" rx="${Math.max(plate.radius - inset, 0)}" fill="none" stroke="${INK}" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="${plate.x + inset}" y="${plate.y + inset}" width="${plate.size - inset * 2}" height="${plate.size - inset * 2}" rx="${Math.max(plate.radius - inset, 0)}" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/>
 <g transform="translate(${tx.toFixed(3)} ${ty.toFixed(3)}) scale(${scale.toFixed(6)})">${mark}</g>
 </svg>`;
 }

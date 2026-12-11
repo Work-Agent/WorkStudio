@@ -100,6 +100,10 @@ function ago(value: number | null): string {
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
 
+function isRestore(entry: PluginRegistryEntry): boolean {
+  return entry.builtin === true && entry.state === 'available';
+}
+
 export function PluginRegistryView() {
   const state = useResource<PluginRegistrySnapshot>(
     'plugin',
@@ -152,11 +156,8 @@ export function PluginRegistryView() {
     return () => clearTimeout(timer);
   }, [task?.id, task?.status]);
 
-  const install = (entry: PluginRegistryEntry): Promise<void> =>
-    act(() => run('install', { id: entry.id }));
-
-  const update = (entry: PluginRegistryEntry): Promise<void> =>
-    act(() => run('install', { id: entry.id }));
+  const install = (entry: PluginRegistryEntry): Promise<unknown> =>
+    run(isRestore(entry) ? 'restore' : 'install', { id: entry.id });
 
   const remove = (entry: PluginRegistryEntry): Promise<void> =>
     act(async () => {
@@ -174,11 +175,13 @@ export function PluginRegistryView() {
     act(async () => {
       if (
         entry.state === 'available' &&
-        !window.confirm(`安装「${entry.name}」并打开插件主页？`)
+        !window.confirm(
+          `${isRestore(entry) ? '恢复' : '安装'}「${entry.name}」并打开插件主页？`,
+        )
       ) {
         return;
       }
-      await run('install', { id: entry.id });
+      await install(entry);
       await run('open', { id: entry.id });
     });
 
@@ -546,7 +549,8 @@ export function PluginRegistryView() {
               <div
                 key={entry.id}
                 data-testid="plugin-registry-available"
-                title="安装并打开插件主页"
+                data-plugin-id={entry.id}
+                title={isRestore(entry) ? '恢复内置插件' : '安装并打开插件主页'}
                 onClick={() => void openAvailable(entry)}
                 className="cursor-pointer rounded-lg border border-zinc-200 px-2 py-1.5 transition-colors hover:border-[#4F6BED]/60 dark:border-[#2c3039]"
               >
@@ -576,12 +580,14 @@ export function PluginRegistryView() {
                     className={PRIMARY}
                     onClick={(event) => {
                       event.stopPropagation();
-                      void (entry.state === 'update'
-                        ? update(entry)
-                        : install(entry));
+                      void act(() => install(entry));
                     }}
                   >
-                    {entry.state === 'update' ? '更新' : '安装'}
+                    {isRestore(entry)
+                      ? '恢复'
+                      : entry.state === 'update'
+                        ? '更新'
+                        : '安装'}
                   </button>
                 </div>
               </div>

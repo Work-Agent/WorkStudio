@@ -204,6 +204,15 @@ export function definePluginResources(
       return null;
     },
   });
+  pluginRegistry.command('restore', {
+    summary: '从应用安装包恢复内置插件',
+    args: { id: { type: 'string', required: true } },
+    run: async (input) => {
+      await service.install(`builtin:${String(input.id)}`);
+      pluginRegistry.publish();
+      return null;
+    },
+  });
   pluginRegistry.command('remove', {
     summary: '卸载插件',
     args: {
@@ -371,12 +380,30 @@ function registrySnapshot(
       hasConfig: Boolean(item.package?.settingsPage),
     };
   });
-  const versions = new Map(installed.map((entry) => [entry.id, entry.version]));
+  const byId = new Map(installed.map((entry) => [entry.id, entry]));
   const catalog = service.catalog();
   const available: PluginRegistryEntry[] = [];
+  const restoreIds = new Set<string>();
+  for (const id of builtinIds) {
+    const current = byId.get(id);
+    if (current && current.stage !== 'broken') continue;
+    const pkg = service.builtin(id);
+    if (!pkg) continue;
+    restoreIds.add(id);
+    available.push({
+      id,
+      name: pkg.manifest.label ?? id,
+      version: pkg.version,
+      ...(pkg.manifest.icon ? { icon: pkg.manifest.icon } : {}),
+      description: '恢复应用自带的版本，保留插件数据。',
+      state: 'available',
+      builtin: true,
+    });
+  }
   for (const entry of catalog.entries) {
+    if (restoreIds.has(entry.id)) continue;
     const builtin = Boolean(entry.builtin || builtinIds.has(entry.id));
-    const installedVersion = versions.get(entry.id);
+    const installedVersion = byId.get(entry.id)?.version;
     // 内置插件随安装包分发，不提供安装入口；目录版本更高时仍提示更新。
     if (builtin && !installedVersion) continue;
     if (

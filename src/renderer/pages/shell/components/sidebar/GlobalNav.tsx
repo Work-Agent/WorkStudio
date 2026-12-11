@@ -14,6 +14,7 @@ import {
   useNotificationsStore,
 } from '../../../../shared/domains/notices.ts';
 import { useSimbalinkAccount } from '../../../../shared/domains/simbalink.ts';
+import { PRODUCT_NAME } from '../../../../../shared/product.ts';
 import type { ViewEntry } from '../../../../../shared/types.ts';
 import { useViewCommands, useViews } from '../../domains/views.ts';
 
@@ -28,7 +29,7 @@ function isWorkbenchView(view: ViewEntry): boolean {
   );
 }
 
-type WorkStudioUpdate = {
+type AppUpdate = {
   phase: string;
   latest: string | null;
   received: number;
@@ -40,11 +41,7 @@ type WorkStudioUpdate = {
 export function GlobalNav() {
   const { account, ready } = useSimbalinkAccount();
   const [updating, setUpdating] = useState(false);
-  const update = useResource<WorkStudioUpdate | null>(
-    'settings',
-    'updates',
-    null,
-  );
+  const update = useResource<AppUpdate | null>('settings', 'updates', null);
   const updatePending =
     update?.phase === 'available' ||
     update?.phase === 'downloading' ||
@@ -72,7 +69,7 @@ export function GlobalNav() {
     ? `${update?.latest ? `v${update.latest} ` : ''}${installing ? '正在重启安装' : update?.phase === 'ready' ? update.message || (update.silent ? '重启并安装' : '打开安装包') : downloading ? `正在下载更新 ${downloadProgress}`.trim() : '有新版本'}`
     : update?.phase === 'current'
       ? '当前已是最新版本'
-      : '检查并安装 WorkStudio 更新';
+      : `检查并安装 ${PRODUCT_NAME} 更新`;
   const signedIn =
     account?.configured === true &&
     account.connectionState !== 'expired' &&
@@ -102,14 +99,10 @@ export function GlobalNav() {
     );
   };
 
-  const updateWorkStudio = async (): Promise<void> => {
+  const updateApp = async (): Promise<void> => {
     setUpdating(true);
     try {
-      const result = await command<WorkStudioUpdate>(
-        'settings',
-        'updates',
-        'update',
-      );
+      const result = await command<AppUpdate>('settings', 'updates', 'update');
       if (result.phase === 'ready' && result.message) {
         useNotificationsStore.getState().push({
           id: crypto.randomUUID(),
@@ -164,7 +157,7 @@ export function GlobalNav() {
           title={updateTitle}
           disabled={updateBusy || update?.phase === 'checking'}
           className={`${buttonClass} aria-busy:disabled:opacity-100 data-[update-pending=true]:bg-[#4F6BED]/12 data-[update-pending=true]:font-semibold data-[update-pending=true]:text-[#3652ca] dark:data-[update-pending=true]:text-[#a9b7ff]`}
-          onClick={() => void updateWorkStudio()}
+          onClick={() => void updateApp()}
         >
           <span className="relative" aria-hidden>
             {installing ? (

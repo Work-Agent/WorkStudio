@@ -76,7 +76,7 @@ function fixture({
 test('待 GitHub 和 COS 可下载后向配置的群发送发版消息', async () => {
   const { calls, fetcher } = fixture();
   const notice = await announceRelease({ ...options, fetcher });
-  assert.equal(notice.title, `WorkStudio ${tag} 已发布`);
+  assert.equal(notice.title, `Titan ${tag} 已发布`);
   assert.match(notice.text, /工作区支持同一窗口内切换/);
   assert.match(notice.text, /点击「更新」/);
   assert.equal(calls.filter(({ method }) => method === 'HEAD').length, 4);

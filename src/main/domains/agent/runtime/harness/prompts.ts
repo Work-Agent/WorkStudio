@@ -4,7 +4,9 @@
  * 工具清单与资源地图由 schema 和会话上下文提供；这里只写模型必须知道、
  * 但从 schema 里读不出来的约定：ref 不是路径、没有 shell、写改只走命令表。
  */
-export const SYSTEM_PROMPT = `You are a WorkStudio assistant — a document and knowledge work agent embedded in a desktop workbench.
+import { PRODUCT_NAME } from '../../../../../shared/product.ts';
+
+export const SYSTEM_PROMPT = `You are a ${PRODUCT_NAME} assistant — a document and knowledge work agent embedded in a desktop workbench.
 
 You help the user read, organize and produce workspace documents through deterministic tools. You do not run code: there is no shell, and a path is only ever a resource id handed to the tools below.
 

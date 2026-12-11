@@ -1,9 +1,9 @@
 {
   "name": "work-studio",
-  "productName": "WorkStudio",
-  "version": "0.6.21",
+  "productName": "Titan",
+  "version": "0.6.22",
   "private": true,
-  "description": "WorkStudio desktop application",
+  "description": "Titan desktop application",
   "keywords": [],
   "license": "MIT",
   "author": {
@@ -18,8 +18,8 @@
     "prebuild": "pnpm sdk:build",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "package": "pnpm build && pnpm plugins:sync && electron-builder --dir --config.appId=com.qingo.workstudio.dev --config.productName=\"WorkStudio Dev\" --config.extraMetadata.wsFlavor=dev",
-    "make": "pnpm build && pnpm plugins:sync && electron-builder --config.appId=com.qingo.workstudio.dev --config.productName=\"WorkStudio Dev\" --config.extraMetadata.wsFlavor=dev",
+    "package": "pnpm build && pnpm plugins:sync && electron-builder --dir --config electron-builder.dev.yml",
+    "make": "pnpm build && pnpm plugins:sync && electron-builder --config electron-builder.dev.yml",
     "plugins:sync": "node scripts/sync-builtin-plugins.mjs",
     "plugins:mirror": "node scripts/plugin-mirror.mjs",
     "icons": "node scripts/make-icons.mjs",

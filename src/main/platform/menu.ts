@@ -3,12 +3,29 @@ import { Menu } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ShellHost } from '../domains/shell/native.ts';
 
-export function installApplicationMenu(host: ShellHost | null): void {
+export function installApplicationMenu(
+  host: ShellHost | null,
+  appDisplayName: string,
+): void {
   const isMac = process.platform === 'darwin';
   const target = (): ReturnType<ShellHost['activeContentWebContents']> =>
     host?.activeContentWebContents() ?? null;
+  const appMenu: MenuItemConstructorOptions = {
+    label: appDisplayName,
+    submenu: [
+      { label: `关于 ${appDisplayName}`, role: 'about' },
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { label: `隐藏 ${appDisplayName}`, role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { label: `退出 ${appDisplayName}`, role: 'quit' },
+    ],
+  };
   const template: MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    ...(isMac ? [appMenu] : []),
     { role: 'editMenu' },
     {
       label: '视图',

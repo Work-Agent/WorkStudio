@@ -34,7 +34,7 @@ export default defineCase({
     if (view.width !== 1440 || view.height < 600 || view.height > 900) {
       throw new Error(`默认窗口尺寸错误：${view.width}×${view.height}`);
     }
-    if (view.title !== 'WorkStudio') {
+    if (view.title !== 'Titan') {
       throw new Error(`默认窗口标题错误：${view.title}`);
     }
     if (view.sidebarWidth.trim() !== '240px') {

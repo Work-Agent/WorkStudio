@@ -160,6 +160,14 @@ export class PluginStore {
     }
   }
 
+  readBuiltin(builtin: BuiltinPackage): PluginPackage | null {
+    try {
+      return this.inspectAt(builtin.sourceDir, builtin.id);
+    } catch {
+      return null;
+    }
+  }
+
   /** 本地目录 / zip 解包后的统一入口：先复制到 staging 并校验。 */
   stageDirectory(sourceDir: string): StagedPlugin {
     this.ensure();

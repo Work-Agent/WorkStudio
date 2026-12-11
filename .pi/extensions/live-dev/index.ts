@@ -531,8 +531,8 @@ export default function liveDevExtension(pi: ExtensionAPI): void {
       const res = await fetch(CDP_URL, { signal: AbortSignal.timeout(1500) });
       if (!res.ok) return false;
       const body = await res.text();
-      // 就绪标志：json/list 含 localhost:5173（渲染层 dev server）或 WorkStudio
-      return body.includes('localhost:5173') || body.includes('WorkStudio');
+      // 就绪标志：json/list 含 localhost:5173（渲染层 dev server）或 Titan
+      return body.includes('localhost:5173') || body.includes('Titan');
     } catch {
       return false; // 离线：连接拒绝/超时都是毫秒~1.5s 级
     }

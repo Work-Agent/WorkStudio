@@ -150,7 +150,7 @@ jobs:
           cd ../..
           sha256sum "packages/sdk/$TARBALL" | awk '{print $1}' > "packages/sdk/$TARBALL.sha256"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --title "$TAG" --generate-notes || true
+            gh release create "$TAG" --draft --title "Titan $TAG" --generate-notes || true
           fi
           gh release upload "$TAG" "packages/sdk/$TARBALL" "packages/sdk/$TARBALL.sha256" --clobber
 
@@ -264,6 +264,9 @@ jobs:
           if [ "${{ matrix.platform }}" = "mac" ]; then
             # 双架构一次构建：合并产出唯一的 latest-mac.yml
             pnpm exec electron-builder --mac --arm64 --x64 --publish never $FLAVOR
+          elif [ "${{ matrix.platform }}" = "win" ]; then
+            # 安装向导显示产品名，安装目录和可执行文件名由 executableName 固定。
+            pnpm exec electron-builder --win --${{ matrix.arch }} --publish never --config.productName=Titan $FLAVOR
           else
             pnpm exec electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never $FLAVOR
           fi
@@ -325,7 +328,7 @@ jobs:
           shopt -s nullglob
           files=(dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage dist/*.deb dist/*.rpm dist/*.blockmap dist/*.yml)
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --title "$TAG" --generate-notes || true
+            gh release create "$TAG" --draft --title "Titan $TAG" --generate-notes || true
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
 
@@ -504,7 +507,7 @@ jobs:
           node scripts/cos-release.mjs manifest --tag "$TAG"
 
   notify:
-    name: Announce WorkStudio release in DingTalk
+    name: Announce Titan release in DingTalk
     needs: [publish, mirror-manifest]
     if: ${{ !cancelled() && github.event_name == 'push' && !contains(github.ref_name, '-') && needs.publish.result == 'success' && (vars.COS_MIRROR != 'true' || needs.mirror-manifest.result == 'success') }}
     runs-on: ubuntu-latest

@@ -14,12 +14,12 @@ import { join } from 'node:path';
 export type AppFlavor = 'release' | 'dev';
 
 const DEV_NAME_SUFFIX = ' Dev';
+// Electron 用运行档名称定位已有凭证和系统数据目录。
+const PROFILE_BASE_NAME = 'WorkStudio';
 
 export interface ProfileInputs {
   /** 系统级 App 数据目录（app.getPath('appData')）。 */
   appData: string;
-  /** 应用名（app.getName()：源码运行取 productName，安装包取打包后的名称）。 */
-  appName: string;
   /** 是否来自安装包（app.isPackaged）。 */
   isPackaged: boolean;
   /** 构建档：本地打包的 dev 包即使已打包也算开发档。 */
@@ -29,7 +29,7 @@ export interface ProfileInputs {
 }
 
 export interface Profile {
-  /** 档案名：开发档带 Dev 后缀，菜单、关于面板与日志目录都用它。 */
+  /** 运行档名称：开发档带 Dev 后缀，与两档的既有钥匙串和数据目录一致。 */
   readonly name: string;
   /** 档案目录：userData、Chromium 数据、日志与数据根指针都在这里。 */
   readonly dir: string;
@@ -39,12 +39,9 @@ export interface Profile {
 
 export function resolveProfile(inputs: ProfileInputs): Profile {
   const dev = !inputs.isPackaged || inputs.flavor === 'dev';
-  // dev 包的 productName 已经是 `WorkStudio Dev`，先归一化再加后缀，
-  // 避免叠成 `WorkStudio Dev Dev`。
-  const baseName = inputs.appName.endsWith(DEV_NAME_SUFFIX)
-    ? inputs.appName.slice(0, -DEV_NAME_SUFFIX.length)
-    : inputs.appName;
-  const name = dev ? `${baseName}${DEV_NAME_SUFFIX}` : baseName;
+  const name = dev
+    ? `${PROFILE_BASE_NAME}${DEV_NAME_SUFFIX}`
+    : PROFILE_BASE_NAME;
   return { name, dir: inputs.explicitDir ?? join(inputs.appData, name), dev };
 }
 

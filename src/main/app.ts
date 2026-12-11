@@ -93,20 +93,20 @@ function queryOf(value: unknown): Record<string, string> | undefined {
 function seedBuiltins(
   store: PluginStore,
   root: string | undefined,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  if (!root || !existsSync(root)) return ids;
+): ReadonlyMap<string, string> {
+  const sources = new Map<string, string>();
+  if (!root || !existsSync(root)) return sources;
   for (const name of readdirSync(root)) {
     const sourceDir = join(root, name);
     if (!statSync(sourceDir).isDirectory()) continue;
-    ids.add(name);
+    sources.set(name, sourceDir);
     try {
       store.seedBuiltin({ id: name, sourceDir });
     } catch (error) {
       console.warn('[plugin] seed builtin failed', name, error);
     }
   }
-  return ids;
+  return sources;
 }
 
 export class NextApp {
@@ -144,10 +144,11 @@ export class NextApp {
     registerSitesAdapter(this.transport, this.cache);
 
     this.pluginStore = new PluginStore(this.storage);
-    this.builtinPluginIds = seedBuiltins(
+    const builtinSources = seedBuiltins(
       this.pluginStore,
       options.builtinPluginsRoot,
     );
+    this.builtinPluginIds = new Set(builtinSources.keys());
     const pluginFiles = new PluginFiles(this.storage.pluginsTmpRoot);
     this.vault = new SecretVault(this.storage.dataRoot);
     const resources = new ResourceForestService();
@@ -166,7 +167,9 @@ export class NextApp {
       catalog: new PluginCatalogService(this.storage, pluginFetcher),
       files: pluginFiles,
       fetch: pluginFetcher,
-      isBuiltin: (id) => this.builtinPluginIds.has(id),
+      builtinSources,
+      lockPluginViews: (id, label) =>
+        this.shellHost?.lockPluginViews(id, label),
     });
     this.shellHost = options.shell
       ? new ShellHost({ ...options.shell, origins: this.origins })

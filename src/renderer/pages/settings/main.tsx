@@ -32,6 +32,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { DomainUpdate } from '@work-studio/sdk';
+import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { ProviderInfoView } from '../../../shared/types.ts';
 import { PluginRegistryView } from './PluginRegistryView.tsx';
 import '../../shared/styles/index.css';
@@ -579,7 +580,7 @@ function StorageCard() {
         <Row label="会话目录" value={storage.sessionsDir} monospace />
       </Section>
       <Section title="版本">
-        <Row label="WorkStudio" value={storage.versions?.app ?? ''} />
+        <Row label={PRODUCT_NAME} value={storage.versions?.app ?? ''} />
         <Row label="Electron" value={storage.versions?.electron ?? ''} />
         <Row label="Chromium" value={storage.versions?.chrome ?? ''} />
         <Row label="Node" value={storage.versions?.node ?? ''} />

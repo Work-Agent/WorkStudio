@@ -1,0 +1,17 @@
+extends: ./electron-builder.yml
+appId: com.qingo.workstudio.dev
+productName: WorkStudio Dev
+extraMetadata:
+  wsFlavor: dev
+dmg:
+  title: Titan Dev ${version}
+win:
+  executableName: WorkStudio Dev
+  artifactName: ${productName}-win-${arch}.${ext}
+nsis:
+  shortcutName: Titan Dev
+  uninstallDisplayName: Titan Dev ${version}
+linux:
+  desktop:
+    entry:
+      Name: Titan Dev

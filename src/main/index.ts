@@ -5,6 +5,7 @@
  */
 
 import { app as electronApp, dialog } from 'electron';
+import { PRODUCT_NAME } from '../shared/product.ts';
 import { bootstrapNext, type BootstrapOptions } from './bootstrap.ts';
 
 export { NextApp, type NextAppOptions } from './app.ts';
@@ -22,7 +23,7 @@ export function runNext(options: BootstrapOptions = {}): void {
       const detail =
         error instanceof Error ? (error.stack ?? error.message) : String(error);
       dialog.showErrorBox(
-        'WorkStudio 启动失败',
+        `${PRODUCT_NAME} 启动失败`,
         `启动过程中出现错误，应用无法继续。\n\n${detail}\n\n` +
           '若与数据目录有关，可删除或修改用户目录下的 data-root.json 后重试。',
       );

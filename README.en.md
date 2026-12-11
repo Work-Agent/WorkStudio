@@ -1,4 +1,4 @@
-# WorkStudio
+# Titan
 
 > A desktop workbench that treats working material as a first-class citizen: manage every asset in a project space from a single screen, and let AI reason across all of it and act intelligently; people and AI read and write the same real content, deliverables stay where they live, and verification happens on the object itself.
 
@@ -6,7 +6,7 @@
 
 [简体中文](./README.md) | **English**
 
-> This document covers the requirements and key modules: why working material scatters across tools, how three claims respond, how the domain model, product shape and overall architecture follow, and finally the extension surfaces, state and communication, and development workflow. It answers why WorkStudio is what it is and how its key modules are designed; implementation details live in the code.
+> This document covers the requirements and key modules: why working material scatters across tools, how three claims respond, how the domain model, product shape and overall architecture follow, and finally the extension surfaces, state and communication, and development workflow. It answers why Titan is what it is and how its key modules are designed; implementation details live in the code.
 >
 > The systematic design is in [`docs/architecture.md`](./docs/architecture.md): scopes · data models · contracts · App runtime · lists / views / resources / capabilities · extensions · acceptance. This document covers requirements and key modules; that one is the systematic design; the two do not overlap.
 
@@ -86,7 +86,7 @@ B does not remove the six stages; it adds one round of programming to each: ever
 | Execute, deliver                      | One state, one entry point for human operations and AI execution, writes never overwrite each other | **One state tree, one projection** |
 | Trace, reuse and barrier              | Content is read, edited and verified in place, with actions recorded                                | **Content surfaces stand alone**   |
 
-The five dimensions stay the same; what changes is who pays for convergence — A leaves it to the person, B turns it into programming. WorkStudio collects it into a pipeline.
+The five dimensions stay the same; what changes is who pays for convergence — A leaves it to the person, B turns it into programming. Titan collects it into a pipeline.
 
 ### 1.3 Three design claims
 
@@ -203,7 +203,7 @@ Agent layer
 
 ### 5.1 One pipeline, three extensions
 
-Every piece of software handles data through the same channel: obtain bytes → interpret into structure → present to a person or hand to a program to consume; modifications travel back the same binding table, encoded layer by layer. WorkStudio cuts it into three segments, and the cut is not by responsibility but by **identity marker**: each segment recognises exactly one marker, and a different marker means a different implementation.
+Every piece of software handles data through the same channel: obtain bytes → interpret into structure → present to a person or hand to a program to consume; modifications travel back the same binding table, encoded layer by layer. Titan cuts it into three segments, and the cut is not by responsibility but by **identity marker**: each segment recognises exactly one marker, and a different marker means a different implementation.
 
 | Segment   | Marker recognised                               | Where the marker comes from           | Replacing it means                       |
 | --------- | ----------------------------------------------- | ------------------------------------- | ---------------------------------------- |
@@ -224,7 +224,7 @@ Plugins, settings and the browser are not three facilities but three positions o
 | **Browser**  | Full bypass: live view embedded directly; allowlisted domains organised into site collections and synced to the sidecar through the resource map | Framework: does not change with content | Built in, not configured per site              |
 
 ```
-┌────────────────────────── WorkStudio ──────────────────────────┐
+┌──────────────────────────── Titan ─────────────────────────────┐
 │                                                                │
 │  Plugins                     Settings             Browser      │
 │  installable package         built-in pages       built-in     │
@@ -403,8 +403,8 @@ plugin-docx.zip
 - The app reads only its cache at startup; it fetches `index.json` when the plugin panel opens or on manual refresh. It uses the Tencent COS mirror by default and can switch to GitHub raw in the plugin panel; explicit refresh busts both branch and mirror caches, sends conditional requests, and falls back to the stale cache;
 - The catalog is for discovery only: installation always trusts the zip manifest, and the catalog id must match the manifest id;
 - Each channel publishes a self-consistent `index.json`: entries in the COS mirror point `source` at zips inside the mirror, while the GitHub channel points at Releases. The app downloads the entry URL as-is and never rewrites it;
-- The registry marks plugins that ship with the installer with `builtin: true`; packaging downloads each entry, verifies sha256, places it under `out/plugins/`, and startup seeds it into `installed/`. Their ids are reserved and external packages cannot replace them; built-in plugins have no install entry, but still show an update when the registry version is newer, so users do not have to wait for an app release;
-- No auto-update: when the catalog version is newer than the installed version the UI shows "update"; installation only happens when the user clicks (built-in plugins show it too, just without an install entry).
+- The registry marks plugins that ship with the installer with `builtin: true`. Packaging downloads each entry, verifies sha256, and places it under `out/plugins/`. Startup seeds it into `installed/`. Built-in ids accept their catalog updates and bundled recovery packages. The plugin manager can restore a missing or damaged built-in plugin offline while keeping its data;
+- The plugin manager offers an update when the catalog version is newer. Save your work and close the plugin's pages before starting the update.
 
 The registry contract is in [`docs/plugin-registry.md`](./docs/plugin-registry.md).
 
@@ -422,7 +422,7 @@ source (catalog:<id> / URL / zip / directory)
 - **Atomic replacement**: the old package moves to `recovery/` before the new one is swapped in; interrupted swaps are restored at startup;
 - **Remote artifacts must pin sha256**: registry entries carry it, manual URLs use `#sha256=`, local zips are hashed but not compared;
 - **Zip is self-contained**: dependencies are bundled into `dist` or shipped as `node_modules`; nothing runs npm at install time;
-- **Dev build and installer are separate profiles**: the judgement is “is it packaged” plus the build flavor — the shipping installer uses `WorkStudio` (`com.qingo.workstudio`), while source runs (`pnpm dev`, `electron .`, `preview`) and the dev bundles produced by local `pnpm package` / `make` use `WorkStudio Dev` (`com.qingo.workstudio.dev`), and an explicit `--user-data-dir` wins. The release flow stamps the shipping flavor (`wsFlavor: release`); without that stamp the build is treated as a dev build. The profile directory (userData, Chromium data, logs, data-root pointer) is resolved once and the two profiles never overlap; business data can still be overridden with `--data-dir` / `WA_DATA_DIR`;
+- **Dev build and installer are separate profiles**: the judgement is “is it packaged” plus the build flavor — Titan uses the `WorkStudio` runtime profile (`com.qingo.workstudio`), while source runs (`pnpm dev`, `electron .`, `preview`) and the Titan Dev bundles produced by local `pnpm package` / `make` use the `WorkStudio Dev` runtime profile (`com.qingo.workstudio.dev`), and an explicit `--user-data-dir` wins. The release flow stamps the shipping flavor (`wsFlavor: release`); without that stamp the build is treated as a dev build. The profile directory (userData, Chromium data, logs, data-root pointer) is resolved once and the two profiles never overlap; business data can still be overridden with `--data-dir` / `WA_DATA_DIR`;
 - **One plugin directory**: `<appData>/plugins/` holds only `installed/`, `staging/`, `recovery/`, `tmp/`, `data/`, `catalog/`; independent of workspaces and separate from pi resources under `agent/`;
 - **Uninstall**: revoke registrations, close plugin pages, delete the package directory; configuration is kept by default and removed only with an explicit purge;
 - **Tasks belong to the current process**: byte progress, verification, commit and activation are reported by phase; cancellation only applies before commit; no resume across restarts;
@@ -446,7 +446,7 @@ Settings does not touch the pipeline: no transport / codec / store, only pages a
 | Appearance                 | Black (pure black default), Graphite, Porcelain and Mist; follow the system with separate light/dark choices; shared editor font size                                                                                                                                                              |
 | Preferences                | Distinguish app defaults from workspace overrides; restore inheritance and protect unsaved form changes                                                                                                                                                                                            |
 | Model connections          | Account providers are pinned on top; models are grouped under providers; sign-in opens the auth/login page and the provider redirects to a loopback callback, so the main process exchanges the token; only providers without a declared auth page take an API key; sign-out clears the credential |
-| Account                    | Check the WorkStudio account status, sign in or sign out                                                                                                                                                                                                                                           |
+| Account                    | Check the Titan account status, sign in or sign out                                                                                                                                                                                                                                                |
 | Capabilities               | Keep document plugins, skills and assistant extensions distinct, with their sources, scopes and actual runtime states                                                                                                                                                                              |
 | Resource diagnostics       | Use the sidebar's source state, counts and errors; reveal registry details on demand                                                                                                                                                                                                               |
 | Storage, About and updates | Common locations and version status first; advanced paths on demand                                                                                                                                                                                                                                |
@@ -464,7 +464,7 @@ Appearance is an app preference that survives workspace changes and restarts. Th
 | **Session**   | pi runtime, messages, turns, queue, context (resource-map version, AGENTS, skill activation)                              | session        | `sessions/*.jsonl`                                                                |
 
 - **The app manages workspace lifecycles**: the main window hosts the selected workspace. Tabs, layouts, and sessions are retained while the app is running. Removing a workspace or closing the main window releases the corresponding views.
-- **Session truth lives in pi**: switching delegates to pi; WorkStudio keeps only the projection, and skill activation is resolved per session context.
+- **Session truth lives in pi**: switching delegates to pi; Titan keeps only the projection, and skill activation is resolved per session context.
 - **Resources, pages and skills are loading modes**: App loads global resources, the workspace loads workspace resources, the session activates; all directories live under the app-private data directory, never `~/.pi` or the real workspace `.pi`.
 - **Capability scopes**: assistant extensions retain Pi package user/project configuration; skill enablement belongs to a workspace, while the turn selection limits the current request.
 - **Switch semantics**: switching workspaces loads or restores the selected workbench. Switching sessions delegates to pi and rebinds the event bridge.
@@ -535,7 +535,7 @@ node node_modules/electron/install.js
 
 `pnpm verify` runs `typecheck → lint → build`, the same order as the CI `js` job.
 
-`package` / `make` produce the dev flavor: `WorkStudio Dev.app` with `com.qingo.workstudio.dev`, so data, keychain entries and system identity never touch the shipping app. Installers only come from `release` and the Release workflow.
+`package` / `make` produce Titan Dev, with the macOS bundle filename `WorkStudio Dev.app` and application ID `com.qingo.workstudio.dev`, so data, keychain entries and system identity never touch the shipping app. Installers only come from `release` and the Release workflow.
 
 ### 7.3 Project layout
 

@@ -4,6 +4,7 @@
  * 资源诊断 / URA 绑定已随 URA 退役；设置页只保留仍由新域支撑的卡片。
  */
 
+import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { SettingsPage } from './domains.ts';
 
 export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
@@ -45,7 +46,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'account',
     label: '账号',
-    desc: 'WorkStudio 登录与账号状态',
+    desc: `${PRODUCT_NAME} 登录与账号状态`,
     icon: 'account',
     keywords: 'Simbalink 扫码 登录 退出登录',
   },

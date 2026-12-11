@@ -1,6 +1,7 @@
 /** 欢迎页：没有其他标签时作为工作区入口保留。 */
 import { createRoot } from 'react-dom/client';
-import { FolderOpen, KeyRound, Settings, Sparkles } from 'lucide-react';
+import { FolderOpen, KeyRound, Settings } from 'lucide-react';
+import { PRODUCT_NAME } from '../../../shared/product.ts';
 import { command } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import {
@@ -13,6 +14,8 @@ import {
   useWorkspaces,
 } from '../../shared/domains/workspaces.ts';
 import '../../shared/styles/index.css';
+
+const logoUrl = new URL('../../../../build/icon.svg', import.meta.url).href;
 
 /** 入口按钮失败要说出来：静默失败等于按钮坏了。 */
 function run(task: () => Promise<unknown>): void {
@@ -50,11 +53,15 @@ function Welcome() {
     >
       <div className="mx-auto flex min-h-full max-w-[920px] flex-col justify-center px-8 py-12">
         <div className="mb-8 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#4F6BED] text-white">
-            <Sparkles className="h-5 w-5" />
-          </span>
+          <img
+            src={logoUrl}
+            alt=""
+            width={40}
+            height={40}
+            className="size-10 shrink-0 rounded-xl bg-white ring-1 ring-black/10"
+          />
           <div>
-            <h1 className="text-[20px] font-semibold">WorkStudio</h1>
+            <h1 className="text-[20px] font-semibold">{PRODUCT_NAME}</h1>
             <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
               {current?.name ?? '选择一个工作区开始'}
             </p>

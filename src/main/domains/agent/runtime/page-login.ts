@@ -12,6 +12,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import { PRODUCT_NAME } from '../../../../shared/product.ts';
 
 export interface PageLoginCredential {
   accessToken: string;
@@ -35,12 +36,12 @@ export type OpenAuthorizationPage = (
 const SUCCESS_HTML = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>正在完成登录</title>
 <script>history.replaceState(null, '', '/login-done')</script>
 <body style="font:14px/1.7 system-ui;padding:48px;text-align:center;background:Canvas;color:CanvasText">
-<h2>正在完成登录</h2><p>WorkStudio 正在保存授权，完成后会返回原页面。</p></body>`;
+<h2>正在完成登录</h2><p>${PRODUCT_NAME} 正在保存授权，完成后会返回原页面。</p></body>`;
 
 const FAILURE_HTML = `<!doctype html><meta charset="utf-8"><title>登录失败</title>
 <script>history.replaceState(null, '', '/login-failed')</script>
 <body style="font:14px/1.7 system-ui;padding:48px;text-align:center">
-<h2>登录失败</h2><p>授权信息不完整，请回到 WorkStudio 重试。</p></body>`;
+<h2>登录失败</h2><p>授权信息不完整，请回到 ${PRODUCT_NAME} 重试。</p></body>`;
 
 /** 回跳页属于一次性结果，别让它进磁盘缓存或被当作 referrer 带出去。 */
 const CALLBACK_HEADERS = {
