@@ -18,6 +18,8 @@ export type PageTarget =
       workspaceId: string;
       ref: string;
       locator?: string;
+      /** 页面定位参数；不参与标签身份，同一 ref 仍是同一个标签。 */
+      query?: Record<string, string>;
     }
   | {
       type: 'plugin';
@@ -25,6 +27,8 @@ export type PageTarget =
       pluginId: string;
       surface: 'content' | 'settings';
       ref?: string;
+      /** 页面定位参数；不参与标签身份。 */
+      query?: Record<string, string>;
     }
   | { type: 'web'; workspaceId: string; url: string; title?: string };
 
@@ -78,7 +82,7 @@ export class PageRouter {
         if (target.surface === 'settings') {
           return {
             type: 'plugin',
-            url: pluginUrl(plugin.id, 'settings'),
+            url: pluginUrl(plugin.id, 'settings', target.query ?? {}),
             title: `${plugin.label} · 设置`,
             contentPath: `plugin:${plugin.id}:settings`,
             pluginId: plugin.id,
@@ -87,7 +91,11 @@ export class PageRouter {
         const ref = target.ref ?? '';
         return {
           type: 'plugin',
-          url: pluginUrl(plugin.id, 'content', { ref }),
+          // 宿主参数最后写入：插件 query 不能覆盖入口的 ref。
+          url: pluginUrl(plugin.id, 'content', {
+            ...target.query,
+            ref,
+          }),
           title: plugin.label,
           contentPath: `plugin:${plugin.id}:content:${ref}`,
           ref,
@@ -102,7 +110,9 @@ export class PageRouter {
         this.options.openRef?.(ref, target.workspaceId);
         return {
           type: 'resource',
+          // 宿主参数最后写入：插件 query 不能覆盖资源 ref 与定位。
           url: pluginUrl(plugin.id, 'content', {
+            ...target.query,
             ref,
             ...(target.locator ? { locator: target.locator } : {}),
           }),

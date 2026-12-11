@@ -10,6 +10,7 @@ import type {
   PluginContribution,
   PluginContext,
   PluginCredentials,
+  PluginPageOpenInput,
   PluginScope,
   PluginSecrets,
   PluginSettings,
@@ -53,6 +54,11 @@ export interface PluginManagerOptions {
   files?: PluginFiles;
   /** App 级密钥库：插件只能拿到 `plugin:<id>` 域。 */
   vault?: SecretVault;
+  /**
+   * 打开插件自己的页面；由组合根注入。
+   * pluginId 由 manager 按 scope 归属固定传入，插件无法指定目标插件。
+   */
+  openPage?: (pluginId: string, input: PluginPageOpenInput) => Promise<void>;
 }
 
 export interface PluginRegistration {
@@ -516,6 +522,14 @@ export class PluginManager {
         resolveSave: (token) => {
           if (!this.options.files) throw new Error('文件服务不可用');
           return this.options.files.resolveSave(id, token);
+        },
+      },
+      pages: {
+        open: async (input = {}) => {
+          const port = this.options.openPage;
+          if (!port) throw new Error('页面能力未接入');
+          // 目标插件固定为当前 scope 的归属，插件无法伪造其他插件 id。
+          await port(id, input);
         },
       },
       log,

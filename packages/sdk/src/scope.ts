@@ -9,6 +9,7 @@
 
 import type { Log } from './context.ts';
 import type { PluginCredentials } from './credentials.ts';
+import type { PluginPages } from './pages.ts';
 
 export interface SecretsAvailability {
   available: boolean;
@@ -59,5 +60,7 @@ export interface PluginScope {
   readonly credentials: PluginCredentials;
   readonly events: PluginEvents;
   readonly files: PluginFiles;
+  /** 打开插件自己的页面；不能打开其他插件或宿主页面。 */
+  readonly pages: PluginPages;
   readonly log: Log;
 }

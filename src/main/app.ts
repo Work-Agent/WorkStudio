@@ -13,6 +13,7 @@
  * 不持有具体域，也不调用域的方法。
  */
 
+import type { PluginPageOpenInput } from '@work-studio/sdk';
 import type { DomainUpdate } from './contract.ts';
 import type { ResourceNode } from '../shared/resources.ts';
 import { TransportRouter } from './transport/router.ts';
@@ -77,6 +78,16 @@ function fileNameOf(ref: string): string {
   } catch {
     return tail;
   }
+}
+
+/** 页面参数只接受字符串值；其他类型忽略，避免把结构塞进 URL。 */
+function queryOf(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const query: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string') query[key] = item;
+  }
+  return Object.keys(query).length > 0 ? query : undefined;
 }
 
 function seedBuiltins(
@@ -145,6 +156,7 @@ export class NextApp {
       resources,
       files: pluginFiles,
       vault: this.vault,
+      openPage: (pluginId, input) => this.openPluginPage(pluginId, input),
     });
     this.lifecycle = new PluginLifecycle(this.plugins, this.protocols);
     const pluginFetcher = createPluginFetcher(this.storage);
@@ -305,6 +317,77 @@ export class NextApp {
     );
     if (!result.ok) throw new Error(result.error.message);
     return result.data;
+  }
+
+  /**
+   * 插件作用域打开自己的页面（SDK `scope.pages.open`）。
+   *
+   * 只能打开调用方插件自己的入口：插件身份由 manager 按 scope 固定传入，
+   * 资源页的 ref 必须由本插件认领，地址、标签与窗口都由宿主决定。
+   * 页面已打开时只激活标签，不重置页面状态；新参数由插件事件同步。
+   */
+  private async openPluginPage(
+    pluginId: string,
+    input: PluginPageOpenInput,
+  ): Promise<void> {
+    const pkg = this.pluginStore.read(pluginId);
+    if (!pkg || !this.plugins.plugin(pluginId)) {
+      throw new Error(`插件不存在或已停用：${pluginId}`);
+    }
+    const surface =
+      input.surface ?? (pkg.settingsPage ? 'settings' : 'content');
+    if (surface !== 'content' && surface !== 'settings') {
+      throw new Error(`不支持的页面入口：${String(surface)}`);
+    }
+    if (surface === 'settings' && !pkg.settingsPage) {
+      throw new Error(`插件没有自定义设置页：${pluginId}`);
+    }
+    const workspaceId = this.shellHost?.activeWindow();
+    if (!workspaceId) throw new Error('没有活动窗口');
+
+    const query = queryOf(input.query);
+    let target: PageTarget;
+    if (surface === 'content' && input.ref) {
+      const opened = await this.transport.open(input.ref);
+      // 防止伪造身份：只能打开本插件认领的资源内容页。
+      if (this.plugins.pluginOfRef(opened.ref)?.id !== pluginId) {
+        throw new Error(`资源不属于插件 ${pluginId}：${opened.ref}`);
+      }
+      target = {
+        type: 'resource',
+        workspaceId,
+        ref: opened.ref,
+        ...(opened.locator ? { locator: opened.locator } : {}),
+        ...(query ? { query } : {}),
+      };
+    } else {
+      target = {
+        type: 'plugin',
+        workspaceId,
+        pluginId,
+        surface,
+        ...(query ? { query } : {}),
+      };
+    }
+    const page = this.pages.resolve(target);
+    const result = await this.registry.dispatchCommand(
+      { domain: 'shell', resource: `${workspaceId}/views` },
+      'open',
+      {
+        id: page.contentPath,
+        type: 'page',
+        title: page.title,
+        url: page.url,
+        // 已打开时只激活：页面状态不因重复打开被重置。
+        activateOnly: true,
+      },
+      {
+        origin: { type: 'service', id: 'plugin' },
+        changed: (ref, type) => this.registry.changed(ref, type),
+        log: createLog('plugin'),
+      },
+    );
+    if (!result.ok) throw new Error(result.error.message);
   }
 
   async start(): Promise<void> {

@@ -384,6 +384,12 @@ export function defineViewsResources(
         type: { type: 'string', required: true },
         title: { type: 'string' },
         url: { type: 'string' },
+        /**
+         * 标签已存在时只激活、不跟随新 URL 导航。
+         * 插件主动打开自己的页面时用：页面状态不能因为重复打开被重置，
+         * 新参数由插件的事件通道同步。缺省沿用导航行为。
+         */
+        activateOnly: { type: 'boolean' },
       },
       run: (input) => {
         const id = String(input.id);
@@ -394,7 +400,10 @@ export function defineViewsResources(
           const url = typeof input.url === 'string' ? input.url : undefined;
           const title =
             typeof input.title === 'string' ? input.title : undefined;
-          const navigates = url !== undefined && url !== existing.url;
+          const navigates =
+            input.activateOnly !== true &&
+            url !== undefined &&
+            url !== existing.url;
           const renames = title !== undefined && title !== existing.title;
           if (navigates || renames) {
             if (navigates) host?.navigateView(windowId, id, url);

@@ -83,5 +83,10 @@ export type {
   PluginSecrets,
   SecretsAvailability,
 } from './scope.ts';
+export type {
+  PluginPageOpenInput,
+  PluginPageSurface,
+  PluginPages,
+} from './pages.ts';
 export { locator } from './command.ts';
 export { definePlugin } from './contribution.ts';

@@ -671,21 +671,23 @@ interface PluginScope {
   credentials: PluginCredentials;
   events: PluginEvents;
   files: PluginFiles;
+  pages: PluginPages;
   log: Log;
 }
 ```
 
-| 能力        | 语义                                                                          |
-| ----------- | ----------------------------------------------------------------------------- |
-| settings    | 按键同步读写，写入落盘并发布插件设置变更                                      |
-| secrets     | 插件私有密钥域 `plugin:<id>`；safeStorage 加密落盘，后端不可用时拒绝          |
-| credentials | 把授权页拿到的凭证交给宿主；只写不读，只对清单 `credentials` 声明的供应商生效 |
-| events      | 向 `<pluginId>/events` 发布事件，不携带正文、凭证或路径                       |
-| files       | 解析页面导入的 `in:` token 与另存为签发的 `save:` token                       |
-| dataDir     | 库、缓存、设置与密钥密文的家；卸载时整目录删除                                |
-| tempDir     | 导入复制件、导出附件与内联图片；与数据目录分开、随插件清理                    |
+| 能力        | 语义                                                                           |
+| ----------- | ------------------------------------------------------------------------------ |
+| settings    | 按键同步读写，写入落盘并发布插件设置变更                                       |
+| secrets     | 插件私有密钥域 `plugin:<id>`；safeStorage 加密落盘，后端不可用时拒绝           |
+| credentials | 把授权页拿到的凭证交给宿主；只写不读，只对清单 `credentials` 声明的供应商生效  |
+| events      | 向 `<pluginId>/events` 发布事件，不携带正文、凭证或路径                        |
+| files       | 解析页面导入的 `in:` token 与另存为签发的 `save:` token                        |
+| pages       | 打开插件自己的页面入口；目标插件由宿主固定为调用方，参数只含入口、ref 与 query |
+| dataDir     | 库、缓存、设置与密钥密文的家；卸载时整目录删除                                 |
+| tempDir     | 导入复制件、导出附件与内联图片；与数据目录分开、随插件清理                     |
 
-作用域里没有任意文件系统、进程或窗口；插件访问外部文件只能经 token。`deactivate` 之后作用域与其中服务一并失效，插件必须在此之前停掉后台任务。
+作用域里没有任意文件系统、进程或窗口控制；插件访问外部文件只能经 token。`pages.open` 只接受 `content` / `settings` 两个自身入口，资源页的 ref 必须由本插件认领，地址、标签与窗口由宿主决定；页面已打开时只激活标签，不重置页面状态。`deactivate` 之后作用域与其中服务一并失效，插件必须在此之前停掉后台任务。
 
 页面侧不提供 `createPage` 封装：唯一的页面入口是 `@work-studio/sdk/global` 的 `window.workStudio`，页面自己订阅投影、发送命令。
 
