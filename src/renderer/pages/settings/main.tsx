@@ -2272,11 +2272,6 @@ function UpdatesCard() {
 const CONTENT: Record<string, () => ReactNode> = {
   appearance: () => <AppearanceCard />,
   account: () => <AccountCard />,
-  plugins: () => (
-    <Panel>
-      <PluginRegistryView />
-    </Panel>
-  ),
   storage: () => <StorageCard />,
   workspaces: () => <WorkspacesCard />,
   sessions: () => <SessionsCard />,
@@ -2450,6 +2445,7 @@ function SettingsHome() {
       if (typeof active?.url !== 'string') return;
       if (!active.url.startsWith('work://studio/settings')) return;
       const card = cardFromUrl(active.url);
+      if (card === 'plugins') return;
       if (card !== selectedCard.current) {
         selectedCard.current = card;
         setQuery('');
@@ -2534,4 +2530,23 @@ function SettingsHome() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<SettingsHome />);
+function PluginsHome() {
+  return (
+    <main className="h-screen overflow-y-auto bg-zinc-100 text-zinc-900 dark:bg-[#1a1c1d] dark:text-zinc-100">
+      <ToastHost />
+      <div className="mx-auto max-w-[980px] px-4 pt-5 pb-8 sm:px-6">
+        <h1 className="mb-4 text-[18px] font-semibold">插件</h1>
+        <section
+          aria-label="插件管理"
+          className="rounded-xl border border-zinc-200 bg-white p-2 dark:border-[#2c3039] dark:bg-[#141618]"
+        >
+          <PluginRegistryView />
+        </section>
+      </div>
+    </main>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
+  cardFromAddress() === 'plugins' ? <PluginsHome /> : <SettingsHome />,
+);

@@ -8,7 +8,7 @@ interface RegistrySnapshot {
 
 export default defineCase({
   id: 'plugin.registry',
-  title: '设置里的插件管理展示已安装插件并打开插件配置',
+  title: '全局栏打开独立插件页，展示已安装插件并进入插件配置',
   tags: ['dev', 'ci'],
   async run(ctx) {
     await ensureBuiltinPlugin(ctx, 'text-editor');
@@ -21,21 +21,24 @@ export default defineCase({
       );
     }, '插件注册表未包含已安装插件');
 
-    await ctx.legacyBridge.call('/settings/open', { pageId: 'plugins' });
-    const settings = await ctx.waitForPage(/^work:\/\/studio\/settings/);
-    await settings.expect.visible('[data-testid="plugin-registry"]');
+    await ctx.clickTestId('global-plugins');
+    await ctx.expect.attribute('global-plugins', 'aria-current', 'page');
+    const manager = await ctx.waitForPage(
+      /^work:\/\/studio\/settings\/plugins$/,
+    );
+    await manager.expect.visible('[data-testid="plugin-registry"]');
     await ctx.expect.poll(
       () =>
-        settings.evaluate(() =>
+        manager.evaluate(() =>
           Boolean(
             document.querySelector(
               '[data-testid="plugin-registry-installed"][data-plugin-id="text-editor"]',
             ),
           ),
         ),
-      '设置里的插件管理未渲染已安装项',
+      '插件页未渲染已安装项',
     );
-    await settings.evaluate(() => {
+    await manager.evaluate(() => {
       document
         .querySelector<HTMLElement>(
           '[data-testid="plugin-registry-installed"][data-plugin-id="text-editor"]',
@@ -44,5 +47,8 @@ export default defineCase({
     });
     const page = await ctx.waitForPage(/text-editor\/settings/);
     await page.expect.text('body', '纯文本编辑器');
+    await ctx.expect.attribute('global-plugins', 'aria-current', 'page');
+    await ctx.clickTestId('global-workbench');
+    await ctx.expect.attribute('global-workbench', 'aria-current', 'page');
   },
 });

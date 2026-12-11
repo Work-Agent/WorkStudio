@@ -5,6 +5,7 @@
  * 至少保证 titlebar / sidebar / tabbar 不被内容视图覆盖。
  */
 
+import { DEFAULT_LEFT_PX, DEFAULT_RIGHT_PX } from '../../../shared/layout.ts';
 import { computeLayout } from '../../../shared/layout-engine.ts';
 import type { LayoutSnapshot, UiState } from '../../../shared/types.ts';
 
@@ -20,7 +21,7 @@ export const DEFAULT_UI: UiState = {
   panelCollapsed: false,
   inputExpanded: false,
   selectedSkills: [],
-  paneWidths: { left: 240, right: 420 },
+  paneWidths: { left: DEFAULT_LEFT_PX, right: DEFAULT_RIGHT_PX },
   activePath: null,
   openPaths: [],
 };

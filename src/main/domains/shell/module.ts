@@ -1,3 +1,7 @@
+import {
+  isPluginManagementPage,
+  localDocumentRef,
+} from '../../../shared/pages.ts';
 /**
  * shell 模块：窗口宿主（生命周期 + 依赖）。
  *
@@ -36,6 +40,7 @@ import {
   definePagesResource,
   defineViewsResources,
   viewResourceName,
+  type SceneState,
   defineWindowsResource,
 } from './domains.ts';
 
@@ -62,6 +67,7 @@ export class ShellModule implements DomainModule {
   private registry: DomainRegistry | null = null;
   private layoutResources: {
     ensure: (id: string) => void;
+    refreshResourceLayout: (id: string) => void;
     remove: (id: string) => void;
   } | null = null;
   private viewResources: {
@@ -107,20 +113,39 @@ export class ShellModule implements DomainModule {
       registry,
       this.views,
       this.options.host,
+      (windowId) => this.layoutResources?.refreshResourceLayout(windowId),
     );
     const storage = this.options.storage;
     this.layoutResources = defineLayoutResources(
       registry,
       this.layouts,
       this.options.host,
-      storage
-        ? {
-            sceneFor: (windowId) => readScenes(storage.uiStateFile)[windowId],
-            persist: (windowId, scene) => {
-              writeScene(storage.uiStateFile, windowId, scene);
-            },
-          }
-        : {},
+      {
+        resourceLayout: (windowId) => {
+          const active = [
+            ...(this.views.records.get(windowId)?.values() ?? []),
+          ].find((view) => view.active);
+          const url = active?.url ?? '';
+          const fullWidthResource = isPluginManagementPage(url);
+          return {
+            fullWidthResource,
+            showResourceToolbar: Boolean(
+              active &&
+              !fullWidthResource &&
+              (active.type === 'web' || !localDocumentRef(url)),
+            ),
+          };
+        },
+        ...(storage
+          ? {
+              sceneFor: (windowId: string) =>
+                readScenes(storage.uiStateFile)[windowId],
+              persist: (windowId: string, scene: SceneState) => {
+                writeScene(storage.uiStateFile, windowId, scene);
+              },
+            }
+          : {}),
+      },
     );
     defineLogsResource(registry, this.options.host);
     defineNativeResource(registry, this.options.host, this.options.files);

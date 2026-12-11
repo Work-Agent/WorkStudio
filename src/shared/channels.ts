@@ -18,3 +18,5 @@ export function workspaceIdOfArgv(
   const arg = argv.find((item) => item.startsWith(WORKSPACE_ARG));
   return arg ? arg.slice(WORKSPACE_ARG.length) : null;
 }
+
+export const FOCUS_WORKSPACE_SEARCH = 'workstudio:focus-workspace-search';

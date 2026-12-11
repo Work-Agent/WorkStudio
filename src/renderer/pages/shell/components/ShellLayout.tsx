@@ -16,6 +16,10 @@ function applyGeometry(layout: LayoutSnapshot | null): void {
   style.setProperty('--wb-workbench-h', `${layout.workbench.height}px`);
   style.setProperty('--wb-global-nav-w', `${layout.globalNav.width}px`);
   style.setProperty('--wb-sidebar-w', `${layout.sidebar.width}px`);
+  style.setProperty(
+    '--wb-sidebar-display',
+    layout.sidebar.width ? 'block' : 'none',
+  );
   style.setProperty('--wb-resource-x', `${layout.resourcePane.x}px`);
   style.setProperty('--wb-resource-w', `${layout.resourcePane.width}px`);
   style.setProperty(

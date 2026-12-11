@@ -1,4 +1,8 @@
 /** 场景投影：写入 shell/<wsId>/layout 的 scene 字段；没有持久值时用默认布局。 */
+import {
+  DEFAULT_LEFT_PX,
+  DEFAULT_RIGHT_PX,
+} from '../../../../shared/layout.ts';
 import { useCallback } from 'react';
 import { command, useResource } from '../../../shared/api/bridge.ts';
 import { useActiveWorkspaceId } from './windows.ts';
@@ -19,7 +23,7 @@ const EMPTY: SceneState = {
   sidebarCollapsed: false,
   aiOpen: true,
   aiFloating: false,
-  paneWidths: { left: 240, right: 420 },
+  paneWidths: { left: DEFAULT_LEFT_PX, right: DEFAULT_RIGHT_PX },
 };
 
 export function useScene(): {

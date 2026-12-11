@@ -51,6 +51,7 @@ function retain(
   bridge: WorkStudioBridge,
   domain: string,
   resource: string,
+  retryMissing: boolean,
 ): ResourceWatch {
   const key = watchKey(domain, resource);
   const existing = watches.get(key);
@@ -76,21 +77,30 @@ function retain(
     if (update.type === 'event') return;
     apply(update.data);
   });
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   watch.release = () => {
+    if (retryTimer) clearTimeout(retryTimer);
     offUpdate();
     bridge.unsubscribe(domain, resource);
     watches.delete(key);
   };
   watches.set(key, watch);
 
-  void bridge
-    .subscribe(domain, resource)
-    .then((data) => {
-      // 期间最后一个消费者已退订：不再回写，避免复活半死的 watch。
-      if (watches.get(key) !== watch) return;
-      apply(data);
-    })
-    .catch(() => undefined);
+  const subscribe = (attemptsLeft: number): void => {
+    void bridge
+      .subscribe(domain, resource)
+      .then((data) => {
+        // 期间最后一个消费者已退订：不再回写，避免复活半死的 watch。
+        if (watches.get(key) !== watch) return;
+        if (data == null && attemptsLeft > 0) {
+          retryTimer = setTimeout(() => subscribe(attemptsLeft - 1), 150);
+          return;
+        }
+        apply(data);
+      })
+      .catch(() => undefined);
+  };
+  subscribe(retryMissing ? 40 : 0);
   return watch;
 }
 
@@ -111,6 +121,7 @@ export function useResourceReady<T>(
   domain: string,
   resource: string | null,
   initial: T,
+  retryMissing = false,
 ): { value: T; ready: boolean } {
   const [value, setValue] = useState<T>(initial);
   const [ready, setReady] = useState(false);
@@ -118,7 +129,7 @@ export function useResourceReady<T>(
     const bridge = workStudio();
     if (!bridge || !resource) return;
     setReady(false);
-    const watch = retain(bridge, domain, resource);
+    const watch = retain(bridge, domain, resource, retryMissing);
     watch.count += 1;
     const sync = (): void => {
       if (watch.value === undefined) return;
@@ -133,7 +144,7 @@ export function useResourceReady<T>(
       watch.count -= 1;
       if (watch.count <= 0) watch.release();
     };
-  }, [domain, resource]);
+  }, [domain, resource, retryMissing]);
   return { value, ready };
 }
 

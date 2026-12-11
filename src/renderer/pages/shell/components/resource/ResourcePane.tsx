@@ -9,8 +9,9 @@ import { useEffect, useRef } from 'react';
 import { FileText, Sparkles } from 'lucide-react';
 import { command } from '../../../../shared/api/bridge.ts';
 import { useViewCommands, useViewsReady } from '../../domains/views.ts';
+import { useLayout } from '../../domains/layout.ts';
 import { useScene } from '../../domains/scene.ts';
-import { ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
+import { documentPath, ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
 import { typeIcon } from './typeIcon.ts';
 import { TabsBar } from './TabsBar.tsx';
 
@@ -18,6 +19,8 @@ export function ResourcePane() {
   const { views, ready } = useViewsReady();
   const runViewCommand = useViewCommands();
   const { scene, patch } = useScene();
+  const layout = useLayout();
+  const showAddress = Boolean(layout?.resourceToolbar.height);
   const restoring = useRef(false);
 
   // 工作区入口：快照到达且没有任何内容视图时恢复唯一欢迎页。
@@ -34,25 +37,31 @@ export function ResourcePane() {
 
   const active = views.find((v) => v.active) ?? null;
 
+  const openAssistant = layout?.sidebar.width !== 0 &&
+    scene.aiOpen === false && (
+      <button
+        type="button"
+        data-testid="assistant-open"
+        aria-expanded={false}
+        title="打开助手"
+        onClick={() => patch({ aiOpen: true })}
+        className="flex shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-[#3652ca] hover:bg-[#4F6BED]/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-[#a9b7ff]"
+      >
+        <Sparkles className="size-3.5" aria-hidden />
+        打开助手
+      </button>
+    );
+
   return (
     <>
-      <div className="shell-resource-toolbar flex items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-2 dark:border-zinc-800 dark:bg-[#1a1c1d]">
-        <div className="min-w-0 flex-1">
-          <ResourceToolbar />
+      {showAddress && (
+        <div className="shell-resource-toolbar flex items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-2 dark:border-zinc-800 dark:bg-[#1a1c1d]">
+          <div className="min-w-0 flex-1">
+            <ResourceToolbar active={active} />
+          </div>
+          {openAssistant}
         </div>
-        {scene.aiOpen === false && (
-          <button
-            type="button"
-            data-testid="assistant-open"
-            aria-expanded={false}
-            onClick={() => patch({ aiOpen: true })}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium whitespace-nowrap text-[#3652ca] hover:bg-[#4F6BED]/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-[#a9b7ff]"
-          >
-            <Sparkles className="size-3.5" aria-hidden />
-            打开助手
-          </button>
-        )}
-      </div>
+      )}
       {/* ── 统一标签栏 ── */}
       <div className="shell-tabbar">
         <TabsBar
@@ -60,16 +69,28 @@ export function ResourcePane() {
           onAdd={() =>
             void command('settings', 'pages', 'open', { pageId: 'welcome' })
           }
-          items={views.map((v) => ({
-            id: v.id,
-            label: v.title,
-            icon: typeIcon(v.type),
-            dirty: v.dirty,
-            missing: v.missing,
-            conflict: v.conflict,
-            pinned: v.pinned,
-            error: v.state === 'error',
-          }))}
+          items={views.map((v) => {
+            const path = documentPath(v);
+            return {
+              id: v.id,
+              label: path?.split('/').at(-1) || v.title,
+              ...(path ? { tooltip: path } : {}),
+              icon: typeIcon(v.type),
+              dirty: v.dirty,
+              missing: v.missing,
+              conflict: v.conflict,
+              pinned: v.pinned,
+              error: v.state === 'error',
+            };
+          })}
+          actions={
+            !showAddress && (
+              <>
+                <ResourceToolbar active={active} compact />
+                {openAssistant}
+              </>
+            )
+          }
           active={active?.id ?? ''}
           onSelect={(id) => runViewCommand('views.activate', { id })}
           onClose={(id) => runViewCommand('views.close', { id })}

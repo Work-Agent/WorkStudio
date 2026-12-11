@@ -14,6 +14,7 @@ import { displayPath } from '../../../../shared/api/pathDisplay.ts';
 export interface TabsBarItem {
   id: string;
   label: string;
+  tooltip?: string;
   icon?: ComponentType<{ className?: string }>;
   /** 徽章（如待办数；>0 显示）。 */
   badge?: number;
@@ -51,6 +52,7 @@ export function TabsBar({
   onRetry,
   onAdd,
   testId,
+  actions,
 }: {
   items: TabsBarItem[];
   active: string;
@@ -66,6 +68,7 @@ export function TabsBar({
   /** 新增标签（欢迎页 / 新建文件）。 */
   onAdd?: () => void;
   testId?: string;
+  actions?: React.ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [canLeft, setCanLeft] = useState(false);
@@ -206,9 +209,8 @@ export function TabsBar({
                 openMenu(item.id);
               }}
               title={
-                item.missing
-                  ? `${displayPath(item.label)}（文件已被删除或重命名）`
-                  : displayPath(item.label)
+                (item.tooltip ?? displayPath(item.label)) +
+                (item.missing ? '（文件已被删除或重命名）' : '')
               }
               className={`group relative flex items-center justify-center gap-1.5 px-5 shrink-0 cursor-pointer border-r border-zinc-200 dark:border-zinc-800/60 transition-colors min-w-0 max-w-32 ${
                 isActive
@@ -295,6 +297,7 @@ export function TabsBar({
           <Plus className="w-4 h-4" />
         </button>
       )}
+      {actions}
     </div>
   );
 }

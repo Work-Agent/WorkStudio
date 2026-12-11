@@ -1,12 +1,12 @@
 import { defineCase } from '../runner/contract.ts';
 
 /**
- * 侧栏只有一个搜索入口：文件、内容和任务在面板内部切换；
+ * 顶栏统一输入与切换类型，侧栏展示搜索结果；
  * 搜索结束后返回资料树与已保存网页。
  */
 export default defineCase({
   id: 'sidebar.search',
-  title: '侧栏搜索在面板内切换文件与内容，并可返回资源树',
+  title: '顶栏切换文件和内容搜索，侧栏可返回资源树',
   tags: ['dev', 'ci'],
   async run(ctx) {
     await ctx.evaluate(async () => {
@@ -22,20 +22,21 @@ export default defineCase({
     await ctx.expect.poll(
       async () =>
         ctx.evaluate(() =>
-          Boolean(document.querySelector('[data-testid="sidebar-nav-search"]')),
+          Boolean(
+            document.querySelector('[data-testid="workspace-search-input"]'),
+          ),
         ),
       '侧栏未展开',
     );
-    await ctx.clickTestId('sidebar-nav-search');
+    await ctx.clickTestId('workspace-search-input');
     await ctx.expect.visible('[data-testid="sidebar-search"]');
-    await ctx.expect.attribute('sidebar-nav-search', 'data-active', 'true');
 
-    // 检索模式是面板内部状态：先显式切到文件，再验证切换。
+    // 检索模式在顶栏切换：先显式切到文件，再验证切换。
     await ctx.clickTestId('search-mode-files');
     await ctx.expect.visible('[data-testid="sidebar-find"]');
     await ctx.expect.attribute('search-mode-files', 'data-active', 'true');
 
-    // 切换只在面板内部发生，导航上仍只有一个激活的搜索入口。
+    // 共用一个顶栏输入框。
     await ctx.clickTestId('search-mode-content');
     await ctx.expect.visible('[data-testid="sidebar-grep"]');
     await ctx.expect.attribute('search-mode-content', 'data-active', 'true');
@@ -48,7 +49,6 @@ export default defineCase({
     );
 
     await ctx.clickTestId('sidebar-back');
-    await ctx.expect.attribute('sidebar-nav-search', 'data-active', 'false');
     await ctx.expect.poll(
       async () =>
         ctx.evaluate(

@@ -38,12 +38,42 @@ export interface LayoutInput {
   floating: Rect | null;
   /** 交互预览（拖拽期间覆盖持久值）。 */
   preview: InteractionPreview | null;
+  showResourceToolbar?: boolean;
+  fullWidthResource?: boolean;
   /** 页面视口（渲染层上报；docked DevTools 时小于窗口 → 原生视图让位）。 */
   viewport?: { width: number; height: number } | null;
 }
 
 const clamp = (v: number, min: number, max: number): number =>
   Math.min(Math.max(v, min), max);
+
+function leftPaneWidth(
+  windowWidth: number,
+  target: number,
+  collapsed: boolean,
+  dragging = false,
+): number {
+  if (collapsed) return LEFT_COLLAPSED_PX;
+  return Math.round(
+    clamp(
+      target,
+      dragging ? LEFT_MIN_DRAG_PX : windowWidth * LEFT_MIN_RATIO,
+      windowWidth * LEFT_MAX_RATIO,
+    ),
+  );
+}
+
+function rightPaneWidth(
+  windowWidth: number,
+  available: number,
+  target: number,
+): number {
+  // 窄窗口下让助手至少保有和资料相同的宽度。
+  const max = Math.min(available / 2, windowWidth * RIGHT_MAX_RATIO);
+  return Math.round(
+    clamp(target, Math.min(max, windowWidth * RIGHT_MIN_RATIO), max),
+  );
+}
 
 export function computeLayout(input: LayoutInput): LayoutSnapshot {
   const rawW = Math.max(0, Math.round(input.windowWidth));
@@ -64,19 +94,10 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
 
   const leftDragging =
     preview?.type === 'pane-resize' && preview.side === 'left';
-  const leftWidth = collapsed
-    ? LEFT_COLLAPSED_PX
-    : Math.round(
-        clamp(
-          leftTarget,
-          leftDragging ? LEFT_MIN_DRAG_PX : w * LEFT_MIN_RATIO,
-          w * LEFT_MAX_RATIO,
-        ),
-      );
-  const rightDockWidth =
-    ui.aiOpen && !ui.aiFloating
-      ? Math.round(clamp(rightTarget, w * RIGHT_MIN_RATIO, w * RIGHT_MAX_RATIO))
-      : 0;
+  const leftWidth = input.fullWidthResource
+    ? 0
+    : leftPaneWidth(w, leftTarget, collapsed, leftDragging);
+  const assistantVisible = ui.aiOpen && !input.fullWidthResource;
 
   const workbench: Rect = {
     x: 0,
@@ -94,21 +115,27 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
     width: leftWidth,
     height: workbench.height,
   };
-  // 右侧把手由助手视图内的原生边缘条承担；资源视图与助手视图直接相接。
-  const resourcePane: Rect = {
-    x: sidebar.x + sidebar.width,
+  const mainX = sidebar.x + sidebar.width;
+  const mainWidth = Math.max(0, w - mainX);
+  const documentWidth =
+    assistantVisible && !ui.aiFloating
+      ? rightPaneWidth(w, mainWidth, rightTarget)
+      : mainWidth;
+  const assistantDock: Rect = {
+    x: mainX,
     y: workbench.y,
-    width: Math.max(
-      0,
-      workbench.width - sidebar.x - sidebar.width - rightDockWidth,
-    ),
+    width: mainWidth - documentWidth,
+    height: workbench.height,
+  };
+  const resourcePane: Rect = {
+    x: mainX + assistantDock.width,
+    y: workbench.y,
+    width: documentWidth,
     height: workbench.height,
   };
   const resourceToolbar: Rect = {
-    x: resourcePane.x,
-    y: resourcePane.y,
-    width: resourcePane.width,
-    height: RESOURCE_TOOLBAR_HEIGHT,
+    ...resourcePane,
+    height: input.showResourceToolbar ? RESOURCE_TOOLBAR_HEIGHT : 0,
   };
   const tabbar: Rect = {
     ...resourceToolbar,
@@ -116,19 +143,12 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
     height: TABBAR_HEIGHT,
   };
   const resourceContent: Rect = {
-    x: resourcePane.x,
+    ...resourcePane,
     y: tabbar.y + tabbar.height,
-    width: resourcePane.width,
     height: Math.max(
       0,
       resourcePane.height - resourceToolbar.height - tabbar.height,
     ),
-  };
-  const assistantDock: Rect = {
-    x: workbench.width - rightDockWidth,
-    y: workbench.y,
-    width: rightDockWidth,
-    height: workbench.height,
   };
   const floating = preview?.floating ?? input.floating;
   const assistantFloating = clampFloating(
@@ -138,7 +158,7 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
 
   return {
     assistantMode: ui.aiFloating ? 'floating' : 'dock',
-    assistantVisible: ui.aiOpen,
+    assistantVisible,
     window: { width: w, height: h },
     titlebar: { x: 0, y: 0, width: w, height: TITLEBAR_HEIGHT },
     workbench,
@@ -226,11 +246,14 @@ export function previewPaneResize(
       sidebarCollapsed: false,
     };
   }
-  const next = clamp(
-    ui.paneWidths.right - dx,
-    windowWidth * RIGHT_MIN_RATIO,
-    windowWidth * RIGHT_MAX_RATIO,
+  const available = Math.max(
+    0,
+    windowWidth -
+      GLOBAL_NAV_WIDTH -
+      leftPaneWidth(windowWidth, ui.paneWidths.left, ui.sidebarCollapsed),
   );
+  const current = rightPaneWidth(windowWidth, available, ui.paneWidths.right);
+  const next = rightPaneWidth(windowWidth, available, current - dx);
   return {
     type: 'pane-resize',
     side: 'right',

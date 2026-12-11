@@ -184,6 +184,8 @@ export type SessionMeta = {
   path: string;
   name: string;
   createdAt: number;
+  /** 用户在本工作区为此任务设置的标签。 */
+  tags?: string[];
   /** 最后一条助手消息的文本预览（截断）。 */
   preview?: string;
   /** token 统计（JSONL 累加；打开列表时不要求）。 */
@@ -456,7 +458,7 @@ export interface Rect {
 
 /** 布局引擎输出（DOM 条带与原生 bounds 共用）。 */
 export interface LayoutSnapshot {
-  /** 助手形态：dock 占据右侧，floating 使用浮动几何。 */
+  /** 助手形态：dock 位于导航与文档之间，floating 使用浮动几何。 */
   assistantMode: 'dock' | 'floating';
   /** 助手是否显示（收起时 dock / floating 均隐藏）。 */
   assistantVisible: boolean;

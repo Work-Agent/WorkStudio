@@ -145,18 +145,21 @@ All three paths work; they serve different jobs. This project chooses Studio:
 
 The price is a heavier product than a chat box: it needs a workspace, native views, local files and system integration before “AI acts on real material and a person verifies on the spot” holds.
 
-Conclusion: the primary subject is files, sessions are the process, plugins are extensions — the product can only be Studio.
+The assistant is the primary workspace control. Files provide the evidence for reviewing deliverables, and plugins supply capabilities for the current workspace.
 
 The workbench follows “material → processing → checking deliverables”:
 
-| Area                 | Responsibility                                                                                                                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Global navigation    | Return to the workbench, check for and install updates, open settings, sign in or view the account                                                                                                          |
-| Workspace navigation | Switch workspaces, start or resume tasks, search tasks and materials, and expand DingTalk approvals, local documents and saved pages. The context menu’s AI reference adds a file to the assistant composer |
-| Central content      | The address bar and tabs show documents, websites, approvals, welcome and settings                                                                                                                          |
-| Right assistant      | Conversation tabs, execution state, tool steps and deliverables to inspect. Each workspace remembers whether the assistant is open                                                                          |
+| Area                 | Responsibility                                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Global navigation    | Return to the workbench, manage plugins, check for and install updates, open settings, sign in or view the account                                                                                                      |
+| Title bar            | Switch workspaces, start a task, collapse the sidebar, and search. Search defaults to document contents and also supports file names and tasks                                                                          |
+| Workspace navigation | Resume tasks, browse search results, and expand DingTalk approvals, local documents and saved pages. More than five tasks are grouped by date. The AI reference context action adds materials to the assistant composer |
+| Central assistant    | Conversation tabs, execution state, tool steps and deliverables to inspect                                                                                                                                              |
+| Right-hand materials | Tabs show documents, websites, approvals, welcome and settings. Hover over a local document tab to see its path. Document actions are at the end of the tab bar                                                         |
 
-Drag the title bar to move the main window between displays. The address bar is in the central content area.
+Plugins fills the workspace beside the global navigation. Returning to the workbench restores the conversation, draft and open document.
+
+Drag the title bar to move the main window between displays. Web pages retain their address and navigation controls in the materials pane.
 Use the welcome page to switch workspaces, choose a directory, or sign in to Simbalink by scanning with DingTalk. Unavailable directories are identified and custom names survive switching.
 Closing, rereading, bulk closing, switching workspaces and quitting protect drafts with save/discard/cancel. External changes and failed saves preserve drafts and allow saving a copy.
 
