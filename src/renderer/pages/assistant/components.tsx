@@ -14,7 +14,7 @@ import { splitNextSteps } from './next-steps.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
 /**
- * 停靠态左边缘拉伸把手。
+ * 停靠态右边缘拉伸把手。
  *
  * 命中区独立于视觉线：10px 透明带 + hover 时 1px 靛蓝线 + 中央短握把，
  * 避免“必须精确压到 1px 线”的难用感。拖拽序列与左栏一致：本视图发起，
@@ -62,7 +62,7 @@ export function DockResizeHandle() {
       role="separator"
       aria-orientation="vertical"
       title="拖动调整助手宽度"
-      className="group absolute left-0 top-0 bottom-0 z-50 w-3 cursor-col-resize touch-none"
+      className="group absolute right-0 top-0 bottom-0 z-50 w-3 cursor-col-resize touch-none"
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
       onPointerDown={(event) => {
@@ -85,12 +85,12 @@ export function DockResizeHandle() {
       }}
     >
       <span
-        className={`pointer-events-none absolute inset-y-0 left-px w-px transition-colors ${
+        className={`pointer-events-none absolute inset-y-0 right-px w-px transition-colors ${
           active ? 'bg-[#4F6BED]' : 'bg-zinc-300 dark:bg-zinc-800'
         }`}
       />
       <span
-        className={`pointer-events-none absolute left-[3px] top-1/2 h-10 w-1 -translate-y-1/2 rounded-full bg-[#4F6BED]/70 transition-opacity ${
+        className={`pointer-events-none absolute right-[3px] top-1/2 h-10 w-1 -translate-y-1/2 rounded-full bg-[#4F6BED]/70 transition-opacity ${
           active ? 'opacity-100' : 'opacity-0'
         }`}
       />

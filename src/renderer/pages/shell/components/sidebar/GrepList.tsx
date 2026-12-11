@@ -3,18 +3,15 @@
  *
  * 与 FindList 是两个独立入口；结果按文件分组，点击打开文件。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, TextSearch } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileText } from 'lucide-react';
 import type { Item, ResourceNode } from '@work-studio/sdk';
 import { displayPath } from '../../../../shared/api/pathDisplay.ts';
 import { command, useResource } from '../../../../shared/api/bridge.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useSidebarStore } from '../../domains/sidebar.ts';
-import {
-  useWindowWorkspaceId,
-  useWorkspaces,
-} from '../../../../shared/domains/workspaces.ts';
+import { useWindowWorkspaceId } from '../../../../shared/domains/workspaces.ts';
 
 interface Match {
   ref: string;
@@ -47,15 +44,12 @@ interface Group {
 }
 
 export function GrepList() {
-  const [query, setQuery] = useState('');
+  const query = useSidebarStore((s) => s.searchQuery);
   const [hits, setHits] = useState<Match[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [regex, setRegex] = useState(false);
   const [search, setSearch] = useState<SearchResponse | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const { current } = useWorkspaces();
   const workspaceId = useWindowWorkspaceId();
   const resource = workspaceId ? `${workspaceId}/search` : null;
   const { searchRevision } = useResource(
@@ -63,10 +57,6 @@ export function GrepList() {
     resource,
     {} as { searchRevision?: string },
   );
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, [current?.path]);
-
   useEffect(() => {
     const needle = query.trim();
     setHits([]);
@@ -170,29 +160,7 @@ export function GrepList() {
   return (
     <div className="flex flex-col h-full" data-testid="sidebar-grep">
       <div className="px-2 pt-1 pb-2">
-        <div className="flex items-center gap-1.5 h-8 px-2 rounded-lg border border-zinc-300 dark:border-[#2a2d2e] bg-white dark:bg-[#202124]">
-          <TextSearch className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          <input
-            ref={inputRef}
-            data-testid="sidebar-grep-input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                setQuery('');
-                useSidebarStore.getState().setView('main');
-              }
-              if (event.key === 'Enter' && groups[0])
-                open(
-                  groups[0].ref,
-                  groups[0].name,
-                  groups[0].matches[0]?.locator,
-                );
-            }}
-            placeholder="搜索文件内容…"
-            spellCheck={false}
-            className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400"
-          />
+        <div className="flex items-center gap-2">
           <button
             type="button"
             title="普通文件正则搜索"
@@ -243,6 +211,7 @@ export function GrepList() {
               <div
                 key={`${match.locator}-${index}`}
                 data-testid="sidebar-grep-item"
+                data-workspace-search-result
                 title={displayPath(match.locator)}
                 onClick={() => open(match.ref, match.name, match.locator)}
                 className="flex items-start gap-2 pl-5 pr-2 py-1 rounded-md cursor-pointer hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e] transition-colors"

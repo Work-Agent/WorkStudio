@@ -8,7 +8,7 @@ interface LayoutRecord {
 
 export default defineCase({
   id: 'shell.panel-toggle',
-  title: '工作区导航和助手可收起再展开',
+  title: '工作区导航可折叠，原有收起状态可重新打开助手',
   tags: ['dev', 'ci'],
   async run(ctx) {
     // 常驻窗口会沿用持久化布局，先归一化再断言折叠 / 展开。
@@ -46,11 +46,19 @@ export default defineCase({
     );
 
     const assistant = await ctx.waitForPage(/work:\/\/studio\/assistant/);
-    await assistant.expect.visible('[data-testid="assistant-close"]');
-    await assistant.evaluate(() => {
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="assistant-close"]')
-        ?.click();
+    if (
+      await assistant.evaluate(() =>
+        Boolean(document.querySelector('[data-testid="assistant-close"]')),
+      )
+    ) {
+      throw new Error('停靠助手仍展示收起按钮');
+    }
+    await ctx.evaluate(async () => {
+      const id = window.workStudio.workspaceId;
+      if (!id) return;
+      await window.workStudio.command('shell', `${id}/layout`, 'scene', {
+        patch: { aiOpen: false },
+      });
     });
     await ctx.expect.poll(
       async () =>

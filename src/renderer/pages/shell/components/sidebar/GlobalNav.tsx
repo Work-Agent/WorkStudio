@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   LogIn,
+  Package,
   RotateCw,
   Settings,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   useNotificationsStore,
 } from '../../../../shared/domains/notices.ts';
 import { useSimbalinkAccount } from '../../../../shared/domains/simbalink.ts';
+import { isPluginManagementPage } from '../../../../../shared/pages.ts';
 import { PRODUCT_NAME } from '../../../../../shared/product.ts';
 import type { ViewEntry } from '../../../../../shared/types.ts';
 import { useViewCommands, useViews } from '../../domains/views.ts';
@@ -25,6 +27,7 @@ const navigationButtonClass = `${buttonClass} aria-[current=page]:bg-[#4F6BED]/1
 function isWorkbenchView(view: ViewEntry): boolean {
   return (
     !view.url.startsWith('work://studio/settings') &&
+    !isPluginManagementPage(view.url) &&
     !view.id.startsWith('authorization-')
   );
 }
@@ -79,6 +82,7 @@ export function GlobalNav() {
   const runViewCommand = useViewCommands();
   const active = views.find((view) => view.active);
   const workbenchActive = !active || isWorkbenchView(active);
+  const pluginsActive = active ? isPluginManagementPage(active.url) : false;
   const accountActive =
     active?.url === 'work://studio/settings/account' ||
     (account?.connectionState === 'authorizing' &&
@@ -147,6 +151,16 @@ export function GlobalNav() {
         <LayoutGrid className="size-4" aria-hidden />
         工作台
       </button>
+      <button
+        type="button"
+        data-testid="global-plugins"
+        className={navigationButtonClass}
+        aria-current={pluginsActive ? 'page' : undefined}
+        onClick={() => openPage('plugins')}
+      >
+        <Package className="size-4" aria-hidden />
+        插件
+      </button>
       <div className="mt-auto flex flex-col gap-1 border-t border-zinc-200 pt-1.5 dark:border-zinc-800">
         <button
           type="button"
@@ -182,6 +196,7 @@ export function GlobalNav() {
           aria-current={
             !workbenchActive &&
             !accountActive &&
+            !pluginsActive &&
             active?.url.startsWith('work://studio/settings')
               ? 'page'
               : undefined

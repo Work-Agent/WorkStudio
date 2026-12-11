@@ -5,6 +5,7 @@
  * 常量与夹取规则算出。interaction 只是 layout 的 preview 状态，不单独设 controller。
  */
 
+import { DEFAULT_LEFT_PX, DEFAULT_RIGHT_PX } from '../../../shared/layout.ts';
 import type { LayoutSnapshot } from '../../../shared/types.ts';
 
 export type NativeScene = Record<string, unknown>;
@@ -13,6 +14,7 @@ import {
   commitPaneResize,
   computeLayout as computeSharedLayout,
   defaultFloating,
+  type LayoutInput,
   previewPaneResize,
 } from '../../../shared/layout-engine.ts';
 import type {
@@ -53,8 +55,8 @@ function uiOf(scene: NativeScene): UiState {
     aiOpen: scene['aiOpen'] !== false,
     aiFloating: scene['aiFloating'] === true,
     paneWidths: {
-      left: number(paneWidths.left, 240),
-      right: number(paneWidths.right, 420),
+      left: number(paneWidths.left, DEFAULT_LEFT_PX),
+      right: number(paneWidths.right, DEFAULT_RIGHT_PX),
     },
   } as UiState;
 }
@@ -67,6 +69,7 @@ export function computeLayout(
   size: { width: number; height: number },
   scene: NativeScene,
   preview: InteractionPreview | null = null,
+  resource: Pick<LayoutInput, 'showResourceToolbar' | 'fullWidthResource'> = {},
 ): LayoutSnapshot {
   const layout = computeSharedLayout({
     windowWidth: size.width,
@@ -74,6 +77,7 @@ export function computeLayout(
     ui: uiOf(scene),
     floating: floatingOf(scene),
     preview,
+    ...resource,
   });
   return layout;
 }

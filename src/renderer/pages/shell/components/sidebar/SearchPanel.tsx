@@ -1,69 +1,58 @@
-/**
- * SearchPanel —— 在工作区查找文件、内容和任务。
- *
- * 外面只有一个搜索按钮：检索模式属于搜索这件事本身，不该占两个导航位。
- * 返回键回到资源树（`main`）；
- */
-import { useState } from 'react';
-import {
-  ChevronLeft,
-  FileSearch,
-  MessageSquare,
-  TextSearch,
-} from 'lucide-react';
+/** 左侧只渲染顶栏搜索的结果和筛选项。 */
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, Tag } from 'lucide-react';
 import type { SessionMeta } from '../../../../../shared/types.ts';
-import { useSidebarStore, type SearchMode } from '../../domains/sidebar.ts';
+import { useSidebarStore } from '../../domains/sidebar.ts';
 import { FindList } from './FindList.tsx';
 import { GrepList } from './GrepList.tsx';
+import { taskDateGroups } from '../../domains/tasks.ts';
 import { TaskList } from './TaskList.tsx';
-
-const MODES: Array<{
-  id: SearchMode;
-  label: string;
-  title: string;
-  icon: typeof FileSearch;
-  testId: string;
-}> = [
-  {
-    id: 'files',
-    label: '文件',
-    title: '按文件名查找',
-    icon: FileSearch,
-    testId: 'search-mode-files',
-  },
-  {
-    id: 'content',
-    label: '内容',
-    title: '按内容搜索',
-    icon: TextSearch,
-    testId: 'search-mode-content',
-  },
-  {
-    id: 'tasks',
-    label: '任务',
-    title: '搜索任务标题',
-    icon: MessageSquare,
-    testId: 'search-mode-tasks',
-  },
-];
 
 export function SearchPanel({
   tasks,
   activePath,
   openTask,
+  renameTask,
+  editTags,
 }: {
   tasks: SessionMeta[];
   activePath: string | null;
   openTask: (path: string) => void;
+  renameTask: (path: string, name: string) => void;
+  editTags: (task: SessionMeta) => void;
 }) {
   const mode = useSidebarStore((s) => s.searchMode);
-  const setMode = useSidebarStore((s) => s.setSearchMode);
+  const taskQuery = useSidebarStore((s) => s.searchQuery);
   const setView = useSidebarStore((s) => s.setView);
-  const [taskQuery, setTaskQuery] = useState('');
+  const [taskTag, setTaskTag] = useState('');
+  const tags = useMemo(() => {
+    const unique = new Map<string, string>();
+    for (const task of tasks) {
+      for (const label of task.tags ?? []) {
+        const key = label.toLowerCase();
+        if (!unique.has(key)) unique.set(key, label);
+      }
+    }
+    return [...unique].sort(([, a], [, b]) => a.localeCompare(b));
+  }, [tasks]);
+  const selectedTag = tags.some(([key]) => key === taskTag) ? taskTag : '';
+  useEffect(() => {
+    if (taskTag && !selectedTag) setTaskTag('');
+  }, [taskTag, selectedTag]);
   const query = taskQuery.trim().toLowerCase();
-  const taskMatches = tasks.filter((task) =>
-    (task.name || task.preview || '未命名任务').toLowerCase().includes(query),
-  );
+  const groups =
+    mode === 'tasks'
+      ? taskDateGroups(
+          tasks.filter(
+            (task) =>
+              (task.name || task.preview || '未命名任务')
+                .toLowerCase()
+                .includes(query) &&
+              (!selectedTag ||
+                task.tags?.some((tag) => tag.toLowerCase() === selectedTag)),
+          ),
+        )
+      : [];
 
   return (
     <div data-testid="sidebar-search" className="flex h-full flex-col">
@@ -77,52 +66,47 @@ export function SearchPanel({
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <div className="ml-auto inline-flex min-w-0 items-center gap-0.5 rounded-md bg-zinc-100 p-0.5 dark:bg-[#23272a]">
-          {MODES.map((item) => {
-            const active = item.id === mode;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={item.testId}
-                data-active={active ? 'true' : 'false'}
-                title={item.title}
-                onClick={() => setMode(item.id)}
-                className={`flex h-6 min-w-0 cursor-pointer items-center justify-center gap-1 rounded px-1 text-[11px] whitespace-nowrap transition-colors ${
-                  active
-                    ? 'bg-white text-zinc-900 shadow-sm dark:bg-[#2f3336] dark:text-zinc-100'
-                    : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
-                }`}
-              >
-                <Icon className="size-3 shrink-0" aria-hidden />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
       </div>
       <div className="min-h-0 flex-1">
         {mode === 'files' && <FindList />}
         {mode === 'content' && <GrepList />}
         {mode === 'tasks' && (
           <div className="space-y-2 px-1">
-            <input
-              type="search"
-              aria-label="搜索任务"
-              placeholder="按任务标题查找"
-              value={taskQuery}
-              onChange={(event) => setTaskQuery(event.target.value)}
-              className="h-8 w-full rounded-md border border-zinc-200 bg-white px-2 text-[12px] focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:bg-[#202124]"
-            />
-            <TaskList
-              tasks={taskMatches}
-              activePath={activePath}
-              openTask={openTask}
-            />
-            {taskMatches.length === 0 && (
+            {tags.length > 0 && (
+              <div className="flex items-center gap-2 px-1 text-zinc-500 dark:text-zinc-400">
+                <Tag className="size-3.5 shrink-0" aria-hidden />
+                <select
+                  aria-label="按标签筛选"
+                  value={selectedTag}
+                  onChange={(event) => setTaskTag(event.target.value)}
+                  className="h-7 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-1.5 text-[11px] text-zinc-700 focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:bg-[#202124] dark:text-zinc-200"
+                >
+                  <option value="">全部标签</option>
+                  {tags.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {groups.map((group) => (
+              <section key={group.label} aria-label={group.label}>
+                <h3 className="px-2 py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  {group.label}
+                </h3>
+                <TaskList
+                  tasks={group.tasks}
+                  activePath={activePath}
+                  openTask={openTask}
+                  renameTask={renameTask}
+                  editTags={editTags}
+                />
+              </section>
+            ))}
+            {groups.length === 0 && (
               <p className="px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                {query ? '没有匹配的任务' : '暂无任务'}
+                {query || selectedTag ? '没有匹配的任务' : '暂无任务'}
               </p>
             )}
           </div>

@@ -39,9 +39,8 @@ test('侧栏搜索多层目录下的文件，索引列举包含同名业务目�
 
     fixture = await launchApp(dataDir);
     const shell = await shellWindow(fixture.app);
-    await shell.getByTestId('sidebar-nav-search').click();
     await shell.getByTestId('search-mode-files').click();
-    const findInput = shell.getByTestId('sidebar-find-input');
+    const findInput = shell.getByTestId('workspace-search-input');
     const findItem = shell.getByTestId('sidebar-find-item');
     await findInput.fill(title);
     const display = ['workspace', ...folders, title].join('/');
@@ -58,7 +57,12 @@ test('侧栏搜索多层目录下的文件，索引列举包含同名业务目�
 
     await shell.getByTestId('search-mode-content').click();
     await shell.getByRole('button', { name: '普通文件正则搜索' }).click();
-    await shell.getByTestId('sidebar-grep-input').fill(keyword);
+    await expect(findInput).toHaveValue(
+      [...folders.slice(-2), title].join(
+        process.platform === 'win32' ? '\\' : '/',
+      ),
+    );
+    await findInput.fill(keyword);
     await expect(shell.getByTestId('sidebar-grep-group')).toHaveAttribute(
       'title',
       fileRef,

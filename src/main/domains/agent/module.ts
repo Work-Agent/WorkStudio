@@ -14,6 +14,7 @@ import type { ToolSurface } from './tools.ts';
 import type { BrowserCapability } from '../browser/capability.ts';
 import type { SecretVault } from '../../platform/vault.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
+import { readJson, writeJson } from '../../platform/json.ts';
 import type { SettingsManager } from '@earendil-works/pi-coding-agent';
 import type {
   AskAnswer,
@@ -261,7 +262,25 @@ export class AgentModule implements DomainModule {
         const meta = this.workspaceMeta(workspaceId);
         const app = this.app;
         if (!meta || !app) return [];
-        return app.listSessions(workspaceId, meta.path).catch(() => []);
+        const sessions = await app
+          .listSessions(workspaceId, meta.path)
+          .catch(() => []);
+        const taskTags = readJson(this.taskTagsFile(workspaceId));
+        return sessions.map((session) => {
+          const stored = taskTags[session.path];
+          const tags = Array.isArray(stored)
+            ? stored.filter((tag): tag is string => typeof tag === 'string')
+            : [];
+          return tags.length ? { ...session, tags } : session;
+        });
+      },
+      setTaskTags: (workspaceId, path, tags) => {
+        const file = this.taskTagsFile(workspaceId);
+        const current = readJson(file);
+        if (tags.length) current[path] = tags;
+        else if (Object.hasOwn(current, path)) delete current[path];
+        else return;
+        writeJson(file, current);
       },
       agentOf: (workspaceId, key) => this.agents.get(workspaceId, key),
       ensureAgent: (workspaceId, input) =>
@@ -271,6 +290,10 @@ export class AgentModule implements DomainModule {
         this.allowAttachment(workspaceId, path),
       activateSkills: (names) => this.activateSkills(names),
     };
+  }
+
+  private taskTagsFile(workspaceId: string): string {
+    return join(this.storage.workspaceBase(workspaceId), 'task-tags.json');
   }
 
   /**

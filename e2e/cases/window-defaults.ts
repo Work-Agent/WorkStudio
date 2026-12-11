@@ -7,6 +7,7 @@ interface LayoutRecord {
     window?: { width: number; height: number };
     globalNav?: { width: number };
     sidebar?: { width: number };
+    assistantDock?: { x: number; width: number };
     resourcePane?: { x: number; width: number };
     resourceToolbar?: { y: number; height: number };
     resourceContent?: { y: number };
@@ -40,7 +41,7 @@ export default defineCase({
     if (view.sidebarWidth.trim() !== '240px') {
       throw new Error(`默认侧栏宽度错误：${view.sidebarWidth}`);
     }
-    if (view.resourceWidth.trim() !== '724px') {
+    if (view.resourceWidth.trim() !== '470px') {
       throw new Error(`默认资源宽度错误：${view.resourceWidth}`);
     }
     const urls = await ctx.windowUrls();
@@ -64,7 +65,9 @@ export default defineCase({
         record.snapshot.window?.height === view.height &&
         record.snapshot.globalNav?.width === 56 &&
         record.snapshot.sidebar?.width === 240 &&
-        record.snapshot.resourcePane?.x === 296 &&
+        record.snapshot.assistantDock?.x === 296 &&
+        record.snapshot.assistantDock?.width === 674 &&
+        record.snapshot.resourcePane?.x === 970 &&
         record.snapshot.resourceToolbar?.y === 40 &&
         record.snapshot.resourceContent?.y === 116
       );

@@ -313,6 +313,7 @@ export function reduceSessionFrame(
 export interface SessionsPort {
   workspacePath(workspaceId: string): string | null;
   listItems(workspaceId: string): Promise<SessionMeta[]>;
+  setTaskTags(workspaceId: string, path: string, tags: string[]): void;
   agentOf(workspaceId: string, key: string): SessionAgent | null;
   ensureAgent(
     workspaceId: string,
@@ -1068,6 +1069,32 @@ export function defineSessionsResources(
           .listItems(workspaceId)
           .catch(() => state.items);
         publish(workspaceId, key);
+        return aggregateSnapshot(workspaceId);
+      },
+    });
+    resource.command('setTaskTags', {
+      summary: '设置任务标签',
+      args: {
+        path: { type: 'string', required: true },
+        tags: { type: 'string', required: true },
+      },
+      run: (input) => {
+        const path = String(input.path);
+        if (!state.items.some((item) => item.path === path)) {
+          throw new CallFailure('not_found', '此任务不在当前工作区');
+        }
+        const unique = new Map<string, string>();
+        for (const part of String(input.tags).split(/[、，,]/)) {
+          const tag = part.trim();
+          if (tag && !unique.has(tag.toLowerCase()))
+            unique.set(tag.toLowerCase(), tag);
+        }
+        const tags = [...unique.values()];
+        port.setTaskTags(workspaceId, path, tags);
+        state.items = state.items.map((item) =>
+          item.path === path ? { ...item, tags } : item,
+        );
+        publish(workspaceId);
         return aggregateSnapshot(workspaceId);
       },
     });

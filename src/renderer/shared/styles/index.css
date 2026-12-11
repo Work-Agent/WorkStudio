@@ -134,11 +134,11 @@
   --wb-sidebar-w: 240px;
   --wb-resource-x: calc(var(--wb-global-nav-w) + var(--wb-sidebar-w));
   --wb-resource-w: calc(100vw - var(--wb-resource-x));
-  --wb-resource-toolbar-h: 40px;
-  --wb-tabbar-y: 80px;
+  --wb-resource-toolbar-h: 0px;
+  --wb-tabbar-y: 40px;
   --wb-tabbar-h: 36px;
-  --wb-content-y: 116px;
-  --wb-content-h: calc(100dvh - 116px);
+  --wb-content-y: 76px;
+  --wb-content-h: calc(100dvh - 76px);
   --wb-splitter-w: 6px;
 }
 
@@ -161,6 +161,7 @@
 }
 
 .shell-sidebar {
+  display: var(--wb-sidebar-display, block);
   position: absolute;
   left: var(--wb-global-nav-w);
   top: var(--wb-workbench-y);
@@ -200,8 +201,11 @@
 }
 
 .shell-left-splitter {
+  display: var(--wb-sidebar-display, block);
   position: absolute;
-  left: calc(var(--wb-resource-x) - var(--wb-splitter-w));
+  left: calc(
+    var(--wb-global-nav-w) + var(--wb-sidebar-w) - var(--wb-splitter-w)
+  );
   top: var(--wb-workbench-y);
   width: var(--wb-splitter-w);
   height: var(--wb-workbench-h);

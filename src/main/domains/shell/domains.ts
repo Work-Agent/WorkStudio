@@ -205,6 +205,7 @@ export function defineViewsResources(
   registry: DomainRegistry,
   state: ViewState,
   host?: ShellHost,
+  onActiveViewChanged?: (windowId: string) => void,
 ): { ensure: (windowId: string) => void; remove: (windowId: string) => void } {
   const recordsOf = (windowId: string): Map<string, ViewRecord> => {
     let records = state.records.get(windowId);
@@ -270,6 +271,7 @@ export function defineViewsResources(
       recordsOf(windowId).set(viewId, { ...record, active: viewId === id });
       publishViewResource(windowId, viewId);
     }
+    onActiveViewChanged?.(windowId);
   };
 
   const ensureViewResource = (windowId: string, viewId: string): void => {
@@ -375,6 +377,7 @@ export function defineViewsResources(
       records.set(record.id, record);
       ensureViewResource(windowId, record.id);
       publishViewResource(windowId, record.id);
+      onActiveViewChanged?.(windowId);
     };
 
     list.command('open', {
@@ -716,24 +719,6 @@ function sceneOfState(scene: SceneState): NativeScene {
   };
 }
 
-function snapshotOf(
-  windowId: string,
-  scene: SceneState,
-  preview: InteractionPreview | null,
-  host?: ShellHost,
-): LayoutRecord {
-  const size = host?.windowSize(windowId) ?? { width: 1440, height: 900 };
-  const layout = computeLayout(size, sceneOfState(scene), preview);
-  return {
-    windowId,
-    scene,
-    preview,
-    input: null,
-    cursor: null,
-    snapshot: { ...layout, scene },
-  };
-}
-
 export function layoutResourceName(windowId: string): string {
   return `${windowId}/layout`;
 }
@@ -745,9 +730,39 @@ export function defineLayoutResources(
   host?: ShellHost,
   options: {
     sceneFor?: (windowId: string) => SceneState | undefined;
+    resourceLayout?: (windowId: string) => {
+      showResourceToolbar: boolean;
+      fullWidthResource: boolean;
+    };
     persist?: (windowId: string, scene: SceneState) => void;
   } = {},
-): { ensure: (windowId: string) => void; remove: (windowId: string) => void } {
+): {
+  ensure: (windowId: string) => void;
+  refreshResourceLayout: (windowId: string) => void;
+  remove: (windowId: string) => void;
+} {
+  function snapshotOf(
+    windowId: string,
+    scene: SceneState,
+    preview: InteractionPreview | null,
+  ): LayoutRecord {
+    const size = host?.windowSize(windowId) ?? { width: 1440, height: 900 };
+    const layout = computeLayout(
+      size,
+      sceneOfState(scene),
+      preview,
+      options.resourceLayout?.(windowId),
+    );
+    return {
+      windowId,
+      scene,
+      preview,
+      input: null,
+      cursor: null,
+      snapshot: { ...layout, scene },
+    };
+  }
+
   const recordOf = (windowId: string): LayoutRecord | null =>
     state.records.get(windowId) ?? null;
 
@@ -759,16 +774,15 @@ export function defineLayoutResources(
       windowId,
       { ...defaultScene(), ...restored },
       null,
-      host,
     );
     state.records.set(windowId, record);
     return record;
   };
 
-  const publish = (record: LayoutRecord): void => {
+  const publish = (record: LayoutRecord, persist = true): void => {
     state.records.set(record.windowId, record);
     host?.applyLayout(record.windowId, record.snapshot);
-    options.persist?.(record.windowId, record.scene);
+    if (persist) options.persist?.(record.windowId, record.scene);
     registry
       .define('shell')
       .resource(layoutResourceName(record.windowId))
@@ -816,7 +830,7 @@ export function defineLayoutResources(
               ? { floating: patch.floating }
               : {}),
         };
-        const record = snapshotOf(windowId, next, null, host);
+        const record = snapshotOf(windowId, next, null);
         publish(record);
         return record;
       },
@@ -844,7 +858,7 @@ export function defineLayoutResources(
           host?.windowSize(windowId) ?? { width: 1440, height: 900 },
         );
         const record: LayoutRecord = {
-          ...snapshotOf(windowId, current.scene, preview, host),
+          ...snapshotOf(windowId, current.scene, preview),
           input: interaction,
           cursor,
         };
@@ -883,7 +897,7 @@ export function defineLayoutResources(
           host?.windowSize(windowId) ?? { width: 1440, height: 900 },
         );
         const record: LayoutRecord = {
-          ...snapshotOf(windowId, current.scene, preview, host),
+          ...snapshotOf(windowId, current.scene, preview),
           input: current.input,
           cursor: current.cursor,
         };
@@ -917,7 +931,7 @@ export function defineLayoutResources(
             ? { floating: committed.floating }
             : {}),
         };
-        const record = snapshotOf(windowId, next, null, host);
+        const record = snapshotOf(windowId, next, null);
         publish(record);
         host?.hideCapture(windowId);
         return record;
@@ -929,7 +943,7 @@ export function defineLayoutResources(
       args: {},
       run: () => {
         const current = ensureRecord(windowId);
-        const record = snapshotOf(windowId, current.scene, null, host);
+        const record = snapshotOf(windowId, current.scene, null);
         publish(record);
         host?.hideCapture(windowId);
         return record;
@@ -941,12 +955,7 @@ export function defineLayoutResources(
       args: {},
       run: () => {
         const current = ensureRecord(windowId);
-        const record = snapshotOf(
-          windowId,
-          current.scene,
-          current.preview,
-          host,
-        );
+        const record = snapshotOf(windowId, current.scene, current.preview);
         publish(record);
         return record;
       },
@@ -958,6 +967,18 @@ export function defineLayoutResources(
       const record = ensureRecord(windowId);
       define(windowId);
       publish(record);
+    },
+    refreshResourceLayout: (windowId) => {
+      const current = recordOf(windowId);
+      if (!current) return;
+      const next = snapshotOf(windowId, current.scene, current.preview);
+      if (
+        next.snapshot.resourceToolbar.height ===
+          current.snapshot.resourceToolbar.height &&
+        next.snapshot.sidebar.width === current.snapshot.sidebar.width
+      )
+        return;
+      publish({ ...current, snapshot: next.snapshot }, false);
     },
     remove: (windowId: string) => {
       registry.define('shell').remove(layoutResourceName(windowId));

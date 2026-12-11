@@ -1,0 +1,167 @@
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+import {
+  closeApp,
+  launchApp,
+  shellWindow,
+  windowByUrl,
+} from '../support/fixtures.ts';
+import { openBrowser, openResource } from '../support/commands.ts';
+
+test('助手居中，文档标签与网页地址栏使用相应的原生视图布局', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'titan-workbench-layout-'));
+  const workspace = join(dataDir, '验收 工作区');
+  const file = join(workspace, '设备 验收记录.txt');
+  mkdirSync(workspace);
+  writeFileSync(file, '本地验收资料');
+  const id = 'layout-fixture';
+  const metadata = join(dataDir, 'workspaces', id);
+  mkdirSync(metadata, { recursive: true });
+  writeFileSync(
+    join(metadata, 'workspace.json'),
+    JSON.stringify({ name: '验收 工作区', path: workspace }),
+  );
+  writeFileSync(
+    join(dataDir, 'windows.json'),
+    JSON.stringify({ workspaceId: id }),
+  );
+
+  const server = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<title>浏览验收资料</title><h1>浏览验收资料</h1>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string')
+    throw new Error('本地浏览页未启动');
+  const url = `http://127.0.0.1:${address.port}/`;
+  const fixture = await launchApp(dataDir);
+  try {
+    const shell = await shellWindow(fixture.app);
+    const assistant = await windowByUrl(
+      fixture.app,
+      /^work:\/\/studio\/assistant$/,
+    );
+    const query = shell.getByTestId('workspace-search-input');
+    await expect(shell.getByTestId('search-mode-content')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(query).toHaveAttribute('placeholder', '搜索文件正文');
+    await expect(assistant.getByTestId('assistant-close')).toHaveCount(0);
+
+    await openResource(shell, pathToFileURL(file).href);
+    const tab = shell
+      .getByTestId('doc-tabs')
+      .getByText('设备 验收记录.txt', { exact: true });
+    await expect(tab).toBeVisible();
+    await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
+    await expect(
+      shell
+        .getByTestId('resource-tab-actions')
+        .getByRole('button', { name: '重新加载' }),
+    ).toBeVisible();
+    const assistantBounds = async () =>
+      fixture.app.evaluate(({ BrowserWindow, WebContentsView }) => {
+        const workspace = BrowserWindow.getAllWindows().find((window) =>
+          window.isVisible(),
+        )?.contentView.children[0];
+        return workspace?.children
+          .find(
+            (view) =>
+              view instanceof WebContentsView &&
+              view.webContents.getURL() === 'work://studio/assistant',
+          )
+          ?.getBounds();
+      });
+    const resourceTabs = shell.locator('.shell-tabbar');
+    const sidebar = await shell.getByTestId('sidebar').boundingBox();
+    expect(sidebar).not.toBeNull();
+    await expect
+      .poll(async () => (await assistantBounds())?.x)
+      .toBe(sidebar!.x + sidebar!.width);
+    const center = await assistantBounds();
+    const right = await resourceTabs.boundingBox();
+    expect(right?.x).toBe(center!.x + center!.width);
+    expect(center?.width).toBeGreaterThanOrEqual(right!.width);
+    expect(right?.y).toBe(40);
+
+    await openBrowser(shell, url);
+    await expect(shell.getByTestId('resource-url-bar')).toContainText(url);
+    await expect(
+      shell.getByRole('button', { name: '后退', exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await resourceTabs.boundingBox())?.y)
+      .toBe(80);
+    await tab.click();
+    await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
+    await expect
+      .poll(async () => (await resourceTabs.boundingBox())?.y)
+      .toBe(40);
+    await expect(shell.getByTestId('resource-tab-actions')).toBeVisible();
+
+    const nativeView = async (url: string) =>
+      fixture.app.evaluate(({ BrowserWindow, WebContentsView }, url) => {
+        const window = BrowserWindow.getAllWindows().find((window) =>
+          window.isVisible(),
+        );
+        const view = window?.contentView.children[0]?.children.find(
+          (view) =>
+            view instanceof WebContentsView &&
+            view.webContents.getURL() === url,
+        );
+        return view
+          ? { bounds: view.getBounds(), visible: view.getVisible() }
+          : null;
+      }, url);
+    const assistantUrl = assistant.url();
+    const currentAssistant = await nativeView(assistantUrl);
+    await shell.getByTestId('global-plugins').click();
+    const manager = await windowByUrl(
+      fixture.app,
+      /^work:\/\/studio\/settings\/plugins$/,
+    );
+    await expect(manager.getByTestId('plugin-registry')).toBeVisible();
+    await expect(shell.getByTestId('sidebar')).toBeHidden();
+    await expect(query).toBeHidden();
+    const nav = await shell.getByTestId('global-nav').boundingBox();
+    await expect
+      .poll(async () => (await nativeView(assistantUrl))?.visible)
+      .toBe(false);
+    expect((await nativeView(assistantUrl))?.bounds).toEqual(
+      currentAssistant?.bounds,
+    );
+    await expect
+      .poll(async () => (await nativeView(manager.url()))?.bounds.x)
+      .toBe(nav!.width);
+    expect((await nativeView(manager.url()))?.bounds.width).toBe(
+      await shell.evaluate(
+        (navWidth) => window.innerWidth - navWidth,
+        nav!.width,
+      ),
+    );
+    await shell.getByTestId('global-workbench').click();
+    await expect(shell.getByTestId('sidebar')).toBeVisible();
+    await expect.poll(() => nativeView(assistantUrl)).toEqual(currentAssistant);
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
+    await expect(tab).toBeVisible();
+
+    await fixture.app.evaluate(({ Menu }) => {
+      const item = Menu.getApplicationMenu()
+        ?.items.find((item) => item.label === '视图')
+        ?.submenu?.items.find((item) => item.label === '搜索工作区');
+      if (!item) throw new Error('找不到工作区搜索菜单');
+      item.click();
+    });
+    await expect(query).toBeFocused();
+    await expect(shell.getByTestId('sidebar-grep')).toBeVisible();
+  } finally {
+    await closeApp(fixture, true, true);
+    server.close();
+  }
+});

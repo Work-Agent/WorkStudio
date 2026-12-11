@@ -5,7 +5,7 @@
  * 重渲染。按下 → `interaction.begin`，移动 → `interaction.move`（主进程算几何并推布局帧），
  * 松手 → `interaction.end`（提交 paneWidths）。
  *
- * 命中区在侧栏内部最后 6px；资源视图从侧栏右边缘直接开始，不绘制右侧让位带。
+ * 命中区在侧栏内部最后 6px；相邻视图从侧栏右边缘直接开始，不绘制右侧让位带。
  */
 import { useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { command } from '../../../shared/api/bridge.ts';
@@ -25,13 +25,6 @@ export function PaneSplitter() {
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
     >
-      {/* 与 TabsBar / SidebarNav / 助手 tabs 下边框同一条线 */}
-      <div
-        className="absolute left-0 right-0 h-px bg-zinc-200 dark:bg-zinc-800 pointer-events-none"
-        style={{
-          top: 'calc(var(--wb-resource-toolbar-h) + var(--wb-tabbar-h) - 1px)',
-        }}
-      />
       {/* 视觉线体：1px 常显分隔线，hover / 拖拽时变靛蓝 */}
       <div
         className={`absolute inset-y-0 right-0 w-px transition-colors ${

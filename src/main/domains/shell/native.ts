@@ -5,6 +5,7 @@
  * 不持有业务状态，窗口/视图投影仍由 shell 聚合状态维护。
  */
 
+import { FOCUS_WORKSPACE_SEARCH } from '../../../shared/channels.ts';
 import {
   BrowserWindow,
   Menu,
@@ -30,7 +31,10 @@ import {
 } from '../../../shared/titlebar.ts';
 import { hardenWebContents } from '../../platform/policy.ts';
 import { recoverFromRendererCrash } from '../../platform/crash-guard.ts';
-import { parsePluginUrl } from '../../../shared/pages.ts';
+import {
+  isPluginManagementPage,
+  parsePluginUrl,
+} from '../../../shared/pages.ts';
 import {
   capturePage,
   waitForContentSettled,
@@ -779,6 +783,16 @@ export class ShellHost {
     void entry.view.webContents.loadURL(url).catch(() => undefined);
   }
 
+  focusWorkspaceSearch(): void {
+    const windowId = this.activeWindow();
+    const shell = windowId
+      ? this.windows.get(windowId)?.shell.webContents
+      : undefined;
+    if (!shell || shell.isDestroyed()) return;
+    shell.focus();
+    shell.send(FOCUS_WORKSPACE_SEARCH);
+  }
+
   activeContentWebContents(): WebContents | null {
     const id = this.activeWindow();
     if (!id) return null;
@@ -1186,17 +1200,26 @@ export class ShellHost {
     windowEntry.content.setBounds(bounds);
     windowEntry.shell.setBounds(bounds);
     const layout = this.layouts.get(windowId) ?? defaultLayout(width, height);
+    const fullWidthResource = layout.sidebar.width === 0;
     for (const entry of this.views.values()) {
       if (entry.windowId !== windowId) continue;
-      const bounds = this.boundsOf(entry, layout, window);
-      entry.view.setBounds(bounds);
-      if (entry.record.type === 'page' || entry.record.type === 'web') {
+      const { type, url } = entry.record;
+      const content = type === 'page' || type === 'web';
+      if (
+        fullWidthResource &&
+        (type === 'assistant' ||
+          (content && !isPluginManagementPage(url ?? '')))
+      ) {
+        // 保留工作台视图的尺寸，避免后台 PDF 因适宽重排而改变阅读位置。
+        entry.view.setVisible(false);
+        continue;
+      }
+      entry.view.setBounds(this.boundsOf(entry, layout, window));
+      if (content) {
         entry.view.setVisible(
-          entry.record.type === 'web'
-            ? entry.record.active
-            : entry.record.active && entry.ready,
+          entry.record.active && (type === 'web' || entry.ready),
         );
-      } else if (entry.record.type === 'assistant') {
+      } else if (type === 'assistant') {
         entry.view.setVisible(layout.assistantVisible);
       }
     }

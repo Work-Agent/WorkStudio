@@ -10,7 +10,11 @@ import type {
   DomainUpdate,
   WorkStudioBridge,
 } from '@work-studio/sdk';
-import { BRIDGE_CHANNELS, workspaceIdOfArgv } from '../shared/channels.ts';
+import {
+  BRIDGE_CHANNELS,
+  FOCUS_WORKSPACE_SEARCH,
+  workspaceIdOfArgv,
+} from '../shared/channels.ts';
 
 function argvOf(): readonly string[] {
   try {
@@ -96,3 +100,7 @@ const bridge: WorkStudioBridge = {
 };
 
 contextBridge.exposeInMainWorld('workStudio', bridge);
+
+ipcRenderer.on(FOCUS_WORKSPACE_SEARCH, () => {
+  window.dispatchEvent(new Event(FOCUS_WORKSPACE_SEARCH));
+});

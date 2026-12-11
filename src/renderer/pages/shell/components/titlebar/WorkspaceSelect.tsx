@@ -1,5 +1,5 @@
 /**
- * 工作区导航栏的工作区选择器。
+ * 顶栏的工作区选择器。
  *
  * 弹出面板 = 原生 Menu.popup（中栏扩展视图恒绘制于 DOM 之上——DOM 弹层必被遮挡）；
  * 按钮本体保留 DOM（工作区名 + 图标常态展示），仅弹出层走原生。
@@ -18,7 +18,7 @@ import {
 /** popup 菜单 source 标识（路由回本组件处理器）。 */
 const MENU_SOURCE = 'workspace';
 
-export function WorkspaceSelect({ compact = false }: { compact?: boolean }) {
+export function WorkspaceSelect() {
   const { list, current: registryCurrent, open } = useWorkspaces();
   // 保留的工作台视图各自显示对应的工作区。
   const windowWorkspaceId = useWindowWorkspaceId();
@@ -80,26 +80,17 @@ export function WorkspaceSelect({ compact = false }: { compact?: boolean }) {
       onClick={openMenu}
       aria-haspopup="menu"
       aria-label={`切换工作区，当前为${workspaceName}`}
-      className={`flex h-8 min-w-0 items-center gap-1 rounded-md text-zinc-600 transition-colors hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-300 dark:hover:bg-[#2f3233] ${compact ? 'w-6 justify-center' : 'flex-1 px-1'}`}
+      className="flex h-8 min-w-0 items-center gap-1 rounded-md px-1 text-zinc-600 transition-colors hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-300 dark:hover:bg-[#2f3233]"
       title={`切换工作区 · ${workspaceName}`}
     >
-      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#4F6BED]" aria-hidden />
-      {!compact && (
-        <>
-          <span className="shrink-0 whitespace-nowrap text-[12px] font-medium">
-            切换工作区
-          </span>
-          {workspacePath && (
-            <span
-              data-testid="workspace-name"
-              className="max-w-32 truncate text-[12px] text-zinc-500 dark:text-zinc-400"
-            >
-              {workspaceName}
-            </span>
-          )}
-          <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden />
-        </>
-      )}
+      <FolderOpen className="size-3.5 shrink-0 text-[#4F6BED]" aria-hidden />
+      <span
+        data-testid="workspace-name"
+        className="max-w-32 truncate text-[12px] text-zinc-500 dark:text-zinc-400"
+      >
+        {workspaceName}
+      </span>
+      <ChevronDown className="size-3 shrink-0 text-zinc-400" aria-hidden />
     </button>
   );
 }

@@ -31,6 +31,11 @@ export function installApplicationMenu(
       label: '视图',
       submenu: [
         {
+          label: '搜索工作区',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => host?.focusWorkspaceSearch(),
+        },
+        {
           label: '重载当前视图',
           accelerator: 'CmdOrCtrl+R',
           click: () => {

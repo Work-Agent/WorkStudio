@@ -71,3 +71,17 @@ export function parsePluginUrl(
     return null;
   }
 }
+
+/** 本地文档可能由插件或系统的页视图承载，统一取文件引用。 */
+export function localDocumentRef(url: string): string | undefined {
+  const ref = parsePluginUrl(url)?.ref ?? url;
+  return ref.startsWith('file://') ? ref : undefined;
+}
+
+/** 独立插件页与其配置标签共用插件管理区。 */
+export function isPluginManagementPage(url: string): boolean {
+  return (
+    url === workUrl('settings', 'plugins') ||
+    parsePluginUrl(url)?.kind === 'settings'
+  );
+}

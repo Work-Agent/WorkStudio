@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'plugins',
     label: '插件管理',
+    internal: true,
     desc: '已安装插件与插件目录 · 安装 / 更新 / 卸载',
     icon: 'package',
     keywords: 'COS GitHub 插件来源 手动安装',

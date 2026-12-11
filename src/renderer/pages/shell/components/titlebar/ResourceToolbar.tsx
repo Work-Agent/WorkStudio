@@ -18,8 +18,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { typeIcon } from '../resource/typeIcon.ts';
-import { useViewCommands, useViews } from '../../domains/views.ts';
+import { useViewCommands } from '../../domains/views.ts';
 import type { ViewEntry } from '../../../../../shared/types.ts';
+import { localDocumentRef } from '../../../../../shared/pages.ts';
 import { displayPath } from '../../../../shared/api/pathDisplay.ts';
 import { useResource } from '../../../../shared/api/bridge.ts';
 import { FALLBACK_ACTION, TITLEBAR_ACTIONS } from './actions.ts';
@@ -37,8 +38,13 @@ interface ToolbarAction {
   disabled?: boolean;
 }
 
-export function ResourceToolbar() {
-  const views = useViews();
+export function ResourceToolbar({
+  active,
+  compact = false,
+}: {
+  active: ViewEntry | null;
+  compact?: boolean;
+}) {
   const runViewCommand = useViewCommands();
   const settingsPages = useResource<{ id: string; label: string }[]>(
     'settings',
@@ -46,8 +52,6 @@ export function ResourceToolbar() {
     [],
   );
   settingsPagesCache = settingsPages;
-  const active = views.find((v) => v.active) ?? null;
-
   if (!active) return null;
 
   const loading =
@@ -113,28 +117,36 @@ export function ResourceToolbar() {
 
   return (
     <div
-      data-testid="resource-url-bar"
-      className="no-drag flex items-center gap-1.5 w-full max-w-[680px] h-8 pl-3 pr-1.5 rounded-full bg-white dark:bg-[#202124] border border-zinc-300/80 dark:border-zinc-700/60 shadow-sm shadow-black/[0.04] dark:shadow-none transition-colors"
-      title={url}
+      data-testid={compact ? 'resource-tab-actions' : 'resource-url-bar'}
+      className={
+        compact
+          ? 'flex h-full max-w-1/2 shrink-0 items-center gap-1 overflow-x-auto border-l border-zinc-200 px-1 dark:border-zinc-800'
+          : 'no-drag flex h-8 w-full max-w-[680px] items-center gap-1.5 rounded-full border border-zinc-300/80 bg-white pr-1.5 pl-3 shadow-sm shadow-black/[0.04] dark:border-zinc-700/60 dark:bg-[#202124] dark:shadow-none'
+      }
+      title={compact ? undefined : url}
     >
-      {active.renderer?.iconUrl ? (
-        <img
-          src={active.renderer.iconUrl}
-          alt=""
-          className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
-          onError={(event) => {
-            event.currentTarget.style.display = 'none';
-          }}
-        />
-      ) : (
-        <KindIcon className="w-3.5 h-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+      {!compact && (
+        <>
+          {active.renderer?.iconUrl ? (
+            <img
+              src={active.renderer.iconUrl}
+              alt=""
+              className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
+              onError={(event) => {
+                event.currentTarget.style.display = 'none';
+              }}
+            />
+          ) : (
+            <KindIcon className="w-3.5 h-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+          )}
+          <span
+            className="flex-1 min-w-0 text-[12px] font-mono text-zinc-700 dark:text-zinc-300 truncate select-text"
+            title={url}
+          >
+            {url}
+          </span>
+        </>
       )}
-      <span
-        className="flex-1 min-w-0 text-[12px] font-mono text-zinc-700 dark:text-zinc-300 truncate select-text"
-        title={url}
-      >
-        {url}
-      </span>
       {loading && (
         <span title="加载中…">
           <LoaderCircle className="w-3.5 h-3.5 animate-spin text-[#4F6BED] shrink-0" />
@@ -158,6 +170,11 @@ export function ResourceToolbar() {
       ))}
     </div>
   );
+}
+
+export function documentPath(view: ViewEntry): string | undefined {
+  const ref = localDocumentRef(view.url);
+  return ref ? displayPath(ref) : undefined;
 }
 
 /** 地址栏只展示逻辑地址或相对工作区路径，不暴露本机绝对路径。 */

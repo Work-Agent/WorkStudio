@@ -3,8 +3,8 @@
  *
  * 只发统一标识（ref），不碰路径与内容；点击结果按资源页面打开。
  */
-import { useEffect, useRef, useState } from 'react';
-import { FileText, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { FileText } from 'lucide-react';
 import type { ResourceNode } from '../../../../../shared/resources.ts';
 import { displayPath } from '../../../../shared/api/pathDisplay.ts';
 import type { Entry } from '@work-studio/sdk';
@@ -12,10 +12,7 @@ import { command } from '../../../../shared/api/bridge.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useSidebarStore } from '../../domains/sidebar.ts';
-import {
-  useWindowWorkspaceId,
-  useWorkspaces,
-} from '../../../../shared/domains/workspaces.ts';
+import { useWindowWorkspaceId } from '../../../../shared/domains/workspaces.ts';
 
 interface Hit {
   ref: string;
@@ -24,32 +21,23 @@ interface Hit {
 }
 
 export function FindList() {
-  const [query, setQuery] = useState('');
+  const query = useSidebarStore((s) => s.searchQuery).trim();
   const [hits, setHits] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const { current } = useWorkspaces();
   const workspaceId = useWindowWorkspaceId();
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, [current?.path]);
 
   useEffect(() => {
-    if (!query.trim()) {
-      setHits([]);
-      return;
-    }
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      const pattern = query.includes('*') ? query.trim() : `*${query.trim()}*`;
-      setLoading(true);
-      if (!workspaceId) return;
+    setHits([]);
+    setLoading(Boolean(query && workspaceId));
+    if (!query || !workspaceId) return;
+    let disposed = false;
+    const timer = setTimeout(() => {
+      const pattern = query.includes('*') ? query : `*${query}*`;
       void command<Entry[]>('workspace', `${workspaceId}/search`, 'find', {
         query: pattern,
       })
         .then((items) => {
+          if (disposed) return;
           setHits(
             items.map((item) => ({
               ref: item.ref,
@@ -58,13 +46,18 @@ export function FindList() {
             })),
           );
         })
-        .catch(() => setHits([]))
-        .finally(() => setLoading(false));
+        .catch(() => {
+          if (!disposed) setHits([]);
+        })
+        .finally(() => {
+          if (!disposed) setLoading(false);
+        });
     }, 180);
     return () => {
-      if (timer.current) clearTimeout(timer.current);
+      disposed = true;
+      clearTimeout(timer);
     };
-  }, [query, current?.id]);
+  }, [query, workspaceId]);
 
   const rows = hits;
 
@@ -86,26 +79,6 @@ export function FindList() {
   return (
     <div className="flex flex-col h-full" data-testid="sidebar-find">
       <div className="px-2 pt-1 pb-2">
-        <div className="flex items-center gap-1.5 h-8 px-2 rounded-lg border border-zinc-300 dark:border-[#2a2d2e] bg-white dark:bg-[#202124]">
-          <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          <input
-            ref={inputRef}
-            data-testid="sidebar-find-input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                setQuery('');
-                useSidebarStore.getState().setView('main');
-              }
-              if (event.key === 'Enter' && rows[0])
-                open(rows[0].ref, rows[0].name);
-            }}
-            placeholder="搜索项目资源…"
-            spellCheck={false}
-            className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400"
-          />
-        </div>
         <div className="mt-1.5 px-1 text-[10.5px] text-zinc-400 dark:text-zinc-600 select-none">
           {loading
             ? '查找中…'
@@ -119,6 +92,7 @@ export function FindList() {
           <div
             key={row.ref}
             data-testid="sidebar-find-item"
+            data-workspace-search-result
             title={displayPath(row.ref)}
             onClick={() => open(row.ref, row.name)}
             className="flex items-start gap-2 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e] transition-colors"

@@ -26,8 +26,8 @@ export const COLLAPSE_THRESHOLD_PX = 120;
 /** 左栏展开默认宽度。 */
 export const DEFAULT_LEFT_PX = 240;
 
-/** 右停靠默认宽度。 */
-export const DEFAULT_RIGHT_PX = 420;
+/** 右侧文档默认宽度。 */
+export const DEFAULT_RIGHT_PX = 470;
 
 /** 栏宽夹取比例（相对窗口宽）。 */
 export const LEFT_MIN_RATIO = 0.15;

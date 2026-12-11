@@ -7,6 +7,7 @@
  * 会话标签集合语义（打开/关闭/激活）在主进程（session.openTab / closeTabs）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
   BookOpen,
@@ -20,8 +21,7 @@ import {
   Paperclip,
   Terminal,
   Minimize2,
-  PanelRight,
-  PanelRightClose,
+  PanelLeft,
   PictureInPicture2,
   Send,
   Sparkles,
@@ -740,14 +740,12 @@ function Assistant() {
         : text.trimEnd();
     const filled = original ? original + '\n\n' + prompt : prompt;
     nextStepDraft.current = { path: activePath, original, filled };
-    setText(filled);
+    flushSync(() => setText(filled));
     const input = textareaRef.current;
-    input?.focus();
-    requestAnimationFrame(() => {
-      if (input?.value !== filled || document.activeElement !== input) return;
-      input.setSelectionRange(filled.length, filled.length);
-      input.scrollTop = input.scrollHeight;
-    });
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(filled.length, filled.length);
+    input.scrollTop = input.scrollHeight;
   };
 
   /** 待答卡应答：结果写回会话，等着的工具随之返回。 */
@@ -936,16 +934,6 @@ function Assistant() {
             aria-hidden
           />
           <h1 className="flex-1 text-[12px] font-semibold">助手</h1>
-          <button
-            type="button"
-            data-testid="assistant-close"
-            aria-expanded={true}
-            onClick={() => setUi({ aiOpen: false })}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] whitespace-nowrap text-zinc-600 hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-400 dark:hover:bg-zinc-800"
-          >
-            <PanelRightClose className="size-3.5" aria-hidden />
-            收起助手
-          </button>
         </header>
       )}
       {/* 会话标签栏（单排；浮动态此排即标题栏：把手/空白处拖拽移动） */}
@@ -1034,32 +1022,18 @@ function Assistant() {
           </button>
         )}
 
-        {/* 形态切换与浮动助手的收起入口。 */}
+        {/* 切换停靠与浮动。 */}
         <button
           onClick={() => setUi({ aiFloating: !floating })}
           className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829]"
-          title={floating ? '停靠到右栏' : '浮动为独立面板'}
+          title={floating ? '停靠到中间' : '浮动为独立面板'}
         >
           {floating ? (
-            <PanelRight className="w-3.5 h-3.5" />
+            <PanelLeft className="w-3.5 h-3.5" />
           ) : (
             <PictureInPicture2 className="w-3.5 h-3.5" />
           )}
         </button>
-        {floating && (
-          <button
-            type="button"
-            data-no-drag
-            data-testid="assistant-close"
-            title="收起助手"
-            aria-label="收起助手"
-            onClick={() => setUi({ aiOpen: false })}
-            className="shrink-0 border-l border-zinc-200 px-2.5 text-zinc-500 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-[#252829]"
-          >
-            <PanelRightClose className="size-3.5" aria-hidden />
-          </button>
-        )}
-
         {/* 新会话（tabs 栏右端常驻） */}
         <button
           onClick={() => {

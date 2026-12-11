@@ -87,7 +87,9 @@ export default defineCase({
 
       await open(pathToFileURL(files[0]!).toString(), names[0]);
       await ctx.expect.text('doc-tabs', names[0]);
-      await ctx.expect.text('resource-url-bar', names[0]);
+      await ctx.expect.visible(
+        '[data-testid="resource-tab-actions"] [data-testid="url-action-reload"]',
+      );
 
       // 收起 → rail 挂载；展开 → rail 卸载（修复前这一步会带走标签栏的订阅）。
       await ctx.clickTestId('sidebar-toggle');
@@ -101,10 +103,12 @@ export default defineCase({
       await open(pathToFileURL(files[1]!).toString(), names[1]);
       await ctx.expect.poll(async () => {
         const list = (await views()) ?? [];
-        return list.some((view) => view.title === names[1]);
-      }, '第二个文件没有进入视图集合');
+        return list.some((view) => view.title === names[1] && view.active);
+      }, '第二个文件没有成为活动标签');
       await ctx.expect.text('doc-tabs', names[1]);
-      await ctx.expect.text('resource-url-bar', names[1]);
+      await ctx.expect.visible(
+        '[data-testid="resource-tab-actions"] [data-testid="url-action-reload"]',
+      );
     } finally {
       for (const file of files) rmSync(file, { force: true });
       await ctx.evaluate(async () => {
