@@ -10,7 +10,7 @@ import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
 import { argsPreview, resultBody } from './format.ts';
-import { splitNextSteps } from './next-steps.ts';
+import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
 /**
@@ -239,7 +239,7 @@ export function MessageRow({
   );
   if (!visibleBlocks.length && !savedPages?.length) return null;
   const finalText = visibleBlocks.findLast((block) => block.type === 'text');
-  const nextSteps = finalText ? splitNextSteps(finalText.text) : null;
+  const nextSteps = finalText ? splitAssistantReply(finalText.text) : null;
   return (
     <div className="max-w-full space-y-1.5">
       {message.entryId && onFork && (

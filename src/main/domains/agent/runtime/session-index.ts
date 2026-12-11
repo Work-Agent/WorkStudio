@@ -8,6 +8,7 @@
  */
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'fs';
 import { randomUUID } from 'crypto';
+import { splitAssistantReply } from '../../../../shared/assistant-reply.ts';
 import type {
   ParsedBlock,
   ParsedMessage,
@@ -147,7 +148,8 @@ export function readSessionPreview(path: string): string {
     for (let j = content.length - 1; j >= 0; j--) {
       const c = content[j];
       if (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
-        return c.text.trim().replace(/\s+/g, ' ').slice(0, 80);
+        const body = splitAssistantReply(c.text).body.trim();
+        if (body) return body.replace(/\s+/g, ' ').slice(0, 80);
       }
     }
   }

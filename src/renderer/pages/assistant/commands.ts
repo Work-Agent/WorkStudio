@@ -1,6 +1,7 @@
 /** 助手 slash 命令：内置 GUI 命令 + pi 扩展命令目录。 */
 import { useEffect, useState } from 'react';
 import type { ParsedMessage } from '../../../shared/types.ts';
+import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { bridge } from './bridge.ts';
 
 export interface CommandInfo {
@@ -49,15 +50,13 @@ function lastAssistantText(messages: ParsedMessage[]): string | null {
     .reverse()
     .find((message) => message.role === 'assistant');
   if (!last) return null;
-  return (
-    last.blocks
-      .filter(
-        (block): block is { type: 'text'; text: string } =>
-          block.type === 'text',
-      )
-      .map((block) => block.text)
-      .join('\n') || null
-  );
+  const text = last.blocks
+    .filter(
+      (block): block is { type: 'text'; text: string } => block.type === 'text',
+    )
+    .map((block) => block.text)
+    .join('\n');
+  return splitAssistantReply(text).body || null;
 }
 
 export interface CommandActions {

@@ -19,6 +19,7 @@ import {
   type CreateAgentSessionRuntimeFactory,
 } from '@earendil-works/pi-coding-agent';
 import type { ImageContent } from '@earendil-works/pi-ai';
+import { splitAssistantReply } from '../../../../shared/assistant-reply.ts';
 import type { StorageLayout } from '../../../platform/paths.ts';
 import type {
   AgentSnapshot,
@@ -301,25 +302,25 @@ export class SessionAgent {
     newSession?: boolean;
     images?: ImageAttachment[];
   }): Promise<void> {
-    // 草稿会话还没有消息，首条消息即为它命名；显式新建的会话同样命名。
     const isEmpty = this.session.messages.length === 0;
     if (params.newSession && !isEmpty) {
       this.pendingReason = 'new';
       await this.runtime.newSession();
     }
+    const session = this.session;
+    const sessionId = session.sessionId;
+    const titleEntry = () =>
+      session.sessionManager
+        .getEntries()
+        .findLast((entry) => entry.type === 'session_info');
+    let temporaryTitleId: string | undefined;
     if (params.newSession || isEmpty) {
-      // 附件注记是给工具看的，不参与会话命名。
-      const title = params.text
-        .split('\n')
-        .filter((line) => !line.startsWith('[附件] '))
-        .join(' ')
-        .trim();
-      this.session.setSessionName(
-        title ? title.slice(0, 30) + (title.length > 30 ? '…' : '') : '新任务',
-      );
-      if (this.session.sessionFile) {
-        this.options.onSessionCreated?.(this.session.sessionFile);
+      if (!titleEntry()) {
+        session.setSessionName('新任务');
+        temporaryTitleId = titleEntry()?.id;
       }
+      if (session.sessionFile)
+        this.options.onSessionCreated?.(session.sessionFile);
     }
     const images = this.toImages(params.images);
     const provider = this.session.model?.provider;
@@ -327,12 +328,30 @@ export class SessionAgent {
       ? this.app.providerCredentialGeneration(provider)
       : 0;
     try {
-      await this.session.prompt(
+      await session.prompt(
         this.expandSkillCommand(params.text),
         images ? { images } : undefined,
       );
-      const error = this.session.agent.state.errorMessage;
+      const error = session.agent.state.errorMessage;
       if (error) throw new Error(error);
+      // 只替换这轮写入的临时标题。手动命名会新增条目，即使名称碰巧相同也会优先。
+      if (
+        temporaryTitleId &&
+        this.session === session &&
+        session.sessionId === sessionId &&
+        titleEntry()?.id === temporaryTitleId
+      ) {
+        const reply = session.messages.find(
+          (message) =>
+            message.role === 'assistant' && message.stopReason === 'stop',
+        );
+        const finalText =
+          reply?.role === 'assistant'
+            ? reply.content.findLast((block) => block.type === 'text')
+            : undefined;
+        const title = finalText && splitAssistantReply(finalText.text).title;
+        if (title) session.setSessionName(title);
+      }
     } catch (error) {
       if (provider)
         this.app.reportModelAuthFailure(provider, generation, error);

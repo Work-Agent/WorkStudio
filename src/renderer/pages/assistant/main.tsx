@@ -39,8 +39,10 @@ import type {
   ThinkingLevel,
 } from '../../../shared/types.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
+import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { openResourceNode } from '../../shared/domains/resources.ts';
+import { renameTask } from '../../shared/domains/tasks.ts';
 import {
   runSimbalinkAction,
   SIMBALINK_PROVIDER,
@@ -261,6 +263,9 @@ function Assistant() {
   const contextUsage = agent?.contextUsage;
 
   const [text, setText] = useState('');
+  const [dismissedNextSteps, setDismissedNextSteps] = useState<
+    Record<string, string>
+  >({});
   const nextStepDraft = useRef<{
     path: string | null;
     original: string;
@@ -415,12 +420,26 @@ function Assistant() {
       el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
-  // ── tab 右键菜单（原生 Menu.popup；关闭族语义与资源面板一致）──
+  const renameTab = async (path: string): Promise<void> => {
+    const workspaceId = window.workStudio?.workspaceId;
+    if (!workspaceId) return;
+    try {
+      await renameTask(workspaceId, path, tabLabel(sessions, path));
+    } catch (error) {
+      notifyError(
+        error instanceof Error ? error.message : '任务重命名失败',
+        'agent',
+      );
+    }
+  };
+
+  // ── tab 右键菜单（原生 Menu.popup）──
   const runTabAction = (actionId: string): void => {
     // 动作 id 里带着会话路径（Windows 盘符含冒号），只在第一个冒号处切分。
     const { action, value: path } = parsePopupAction(actionId);
     const state = openPaths;
-    if (action === 'close' && path) closeTabs([path]);
+    if (action === 'rename' && path) void renameTab(path);
+    else if (action === 'close' && path) closeTabs([path]);
     else if (action === 'closeOthers' && path)
       closeTabs(state.filter((p) => p !== path));
     else if (action === 'closeLeft' && path)
@@ -433,6 +452,7 @@ function Assistant() {
   const openTabMenu = (anchor: string): void => {
     const idx = openPaths.indexOf(anchor);
     const items: PopupItem[] = [
+      { id: `rename:${anchor}`, label: '重命名' },
       { id: `close:${anchor}`, label: '关闭' },
       {
         id: `closeOthers:${anchor}`,
@@ -776,6 +796,42 @@ function Assistant() {
     task?.status === 'running' ||
     task?.status === 'stopping',
   );
+  const latestMessage = messages.at(-1);
+  const nextStep = useMemo(() => {
+    if (
+      !activePath ||
+      latestMessage?.role !== 'assistant' ||
+      !latestMessage.entryId
+    )
+      return null;
+    const finalText = latestMessage.blocks.findLast(
+      (block) => block.type === 'text' && block.text.trim(),
+    );
+    const first =
+      finalText?.type === 'text'
+        ? splitAssistantReply(finalText.text).steps[0]
+        : null;
+    return first
+      ? {
+          path: activePath,
+          entryId: latestMessage.entryId,
+          prompt: first.prompt,
+        }
+      : null;
+  }, [activePath, latestMessage]);
+  const nextStepPreview =
+    nextStep &&
+    canFillNextStep &&
+    !text &&
+    !images.length &&
+    !files.length &&
+    !attaching &&
+    !running &&
+    !pendingAsk &&
+    !pendingPermission &&
+    dismissedNextSteps[nextStep.path] !== nextStep.entryId
+      ? nextStep
+      : null;
   const { progress, savedPages } = useMemo(
     () => conversationActivity(messages, running),
     [messages, running],
@@ -962,7 +1018,9 @@ function Assistant() {
               <div
                 key={path}
                 data-no-drag
-                onClick={() => void bridge?.cmd('session.openTab', { path })}
+                onClick={() => {
+                  if (!isActive) void bridge?.cmd('session.openTab', { path });
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   openTabMenu(path);
@@ -983,7 +1041,10 @@ function Assistant() {
                     title="正在执行"
                   />
                 )}
-                <span className="text-[12px] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">
+                <span
+                  onDoubleClick={() => void renameTab(path)}
+                  className="text-[12px] whitespace-nowrap overflow-hidden text-ellipsis min-w-0"
+                >
                   {label}
                 </span>
                 <button
@@ -1369,8 +1430,26 @@ function Assistant() {
                   </button>
                 </div>
               )}
+              {nextStepPreview && (
+                <div
+                  id="assistant-next-step-preview"
+                  data-testid="assistant-next-step-preview"
+                  className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2 pr-5 text-[12.5px] leading-normal text-zinc-500 dark:text-zinc-400"
+                >
+                  <span className="min-w-0 flex-1 line-clamp-3 break-words">
+                    {nextStepPreview.prompt}
+                  </span>
+                  <kbd className="mt-px shrink-0 rounded border border-zinc-300 px-1 font-sans text-[10px] dark:border-zinc-600">
+                    Tab 填入
+                  </kbd>
+                </div>
+              )}
               <textarea
                 ref={textareaRef}
+                aria-label="助手输入框"
+                aria-describedby={
+                  nextStepPreview ? 'assistant-next-step-preview' : undefined
+                }
                 className={`w-full min-w-0 flex-1 resize-none bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none text-[12.5px] leading-normal overflow-y-auto pr-5 ${
                   inputExpanded ? 'h-full' : ''
                 }`}
@@ -1382,7 +1461,9 @@ function Assistant() {
                       ? '未配置模型'
                       : commandTag
                         ? '输入参数…'
-                        : '描述任务，或 / 命令'
+                        : nextStepPreview
+                          ? undefined
+                          : '描述任务，或 / 命令'
                 }
                 value={text}
                 disabled={!agent?.configured}
@@ -1460,6 +1541,23 @@ function Assistant() {
                       applyCompletion(command.name);
                       return;
                     }
+                  }
+                  if (
+                    nextStepPreview &&
+                    !e.nativeEvent.isComposing &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    !e.shiftKey &&
+                    (e.key === 'Tab' || e.key === 'Escape')
+                  ) {
+                    e.preventDefault();
+                    setDismissedNextSteps((previous) => ({
+                      ...previous,
+                      [nextStepPreview.path]: nextStepPreview.entryId,
+                    }));
+                    if (e.key === 'Tab') fillNextStep(nextStepPreview.prompt);
+                    return;
                   }
                   if (
                     e.key === 'Enter' &&
@@ -1699,7 +1797,10 @@ function Assistant() {
               <button
                 className="p-1 text-[#4F6BED] hover:text-[#3D56E0] disabled:opacity-40 transition-colors"
                 disabled={!canSend || !bridge}
-                onClick={() => void submit('prompt')}
+                onClick={() => {
+                  textareaRef.current?.focus();
+                  void submit('prompt');
+                }}
                 title="发送（Enter）"
               >
                 <Send className="w-3.5 h-3.5" />

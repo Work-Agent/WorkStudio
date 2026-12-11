@@ -1,14 +1,15 @@
 type NextStep = { label: string; prompt: string };
 
-const LANGUAGE = 'workstudio-next-steps';
+export const ASSISTANT_REPLY_FENCE = 'workstudio-next-steps';
 const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)/gm;
 
 /** 只认回复末尾的顶层专用围栏，保留正文里的列表、引用和代码示例。 */
-export function splitNextSteps(text: string): {
+export function splitAssistantReply(text: string): {
   body: string;
+  title?: string;
   steps: NextStep[];
 } {
-  if (!text.includes(LANGUAGE)) return { body: text, steps: [] };
+  if (!text.includes(ASSISTANT_REPLY_FENCE)) return { body: text, steps: [] };
   let opening: RegExpMatchArray | undefined;
   for (const line of text.matchAll(FENCE_LINE)) {
     if (!opening) {
@@ -25,33 +26,49 @@ export function splitNextSteps(text: string): {
       continue;
     if (
       opening[0].startsWith(startDelimiter) &&
-      opening[2]!.trim() === LANGUAGE &&
+      opening[2]!.trim() === ASSISTANT_REPLY_FENCE &&
       !text.slice(line.index! + line[0].length).trim()
     ) {
       return {
         body: text.slice(0, opening.index).trimEnd(),
-        steps: parseSteps(
+        ...parseMetadata(
           text.slice(opening.index! + opening[0].length, line.index),
         ),
       };
     }
     opening = undefined;
   }
-  if (opening?.[0].startsWith(opening[1]!) && opening[2]?.trim() === LANGUAGE) {
+  if (
+    opening?.[0].startsWith(opening[1]!) &&
+    opening[2]?.trim() === ASSISTANT_REPLY_FENCE
+  ) {
     return { body: text.slice(0, opening.index).trimEnd(), steps: [] };
   }
   return { body: text, steps: [] };
 }
 
-function parseSteps(json: string): NextStep[] {
-  // 最多三条单行短文本，先限制待解析体积。
-  if (json.length > 8_192) return [];
+function parseMetadata(json: string): { title?: string; steps: NextStep[] } {
+  if (json.length > 8_192) return { steps: [] };
   let data: unknown;
   try {
     data = JSON.parse(json);
   } catch {
-    return [];
+    return { steps: [] };
   }
+  // 已有会话将建议保存在 JSON 数组里。
+  if (Array.isArray(data)) return { steps: parseSteps(data) };
+  if (!data || typeof data !== 'object') return { steps: [] };
+  const metadata = data as { title?: unknown; steps?: unknown };
+  const title = typeof metadata.title === 'string' ? metadata.title.trim() : '';
+  return {
+    ...(title && title.length <= 40 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)
+      ? { title }
+      : {}),
+    steps: parseSteps(metadata.steps),
+  };
+}
+
+function parseSteps(data: unknown): NextStep[] {
   if (!Array.isArray(data)) return [];
   const steps: NextStep[] = [];
   for (const item of data) {
