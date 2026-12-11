@@ -93,7 +93,7 @@ const RAW_IMAGE_TYPES = new Set([
 ]);
 /** 单条消息最多携带的文档附件数。 */
 const MAX_FILES = 10;
-/** 单个文档附件大小上限（base64 经 IPC 落盘，太大容易卡 UI）。 */
+/** 无磁盘来源的文档附件大小上限（base64 经 IPC 落盘，太大容易卡 UI）。 */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** 附件选择器的类型范围：图片内联，其余走工作区附件。 */
@@ -458,16 +458,17 @@ function Assistant() {
    */
   const attachFile = async (file: File): Promise<void> => {
     if (!bridge) return;
-    if (file.size > MAX_FILE_BYTES) {
-      notifyError(
-        `附件过大（单个上限 20MB）：${file.name || '未命名文件'}`,
-        'attachment',
-      );
-      return;
-    }
     const path = bridge.localPathOf(file);
     let data: string | null = null;
     if (!path) {
+      // 只有按字节落盘的文件才受体积限制：磁盘文件只记路径，内容不进内存。
+      if (file.size > MAX_FILE_BYTES) {
+        notifyError(
+          `附件过大（单个上限 20MB）：${file.name || '未命名文件'}`,
+          'attachment',
+        );
+        return;
+      }
       const attachment = await readAsAttachment(
         file,
         file.type || 'application/octet-stream',
