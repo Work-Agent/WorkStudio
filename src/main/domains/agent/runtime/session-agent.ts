@@ -97,6 +97,14 @@ export class SessionAgent {
    * 后续轮次的 system prompt。
    */
   private pendingReload = false;
+  /**
+   * 当前运行时交给 pi 的技能目录数组。
+   *
+   * pi 的 ResourceLoader 在构造时只保存这个数组的引用，reload() 不会重新
+   * 询问宿主；插件更新新增 skills/ 目录后，必须把最新路径原地写回同一个
+   * 数组，reload() 才能看到新技能。
+   */
+  private skillPaths: string[] = [];
 
   private constructor(private readonly options: SessionAgentOptions) {
     this.workspacePath = options.workspacePath;
@@ -630,6 +638,14 @@ export class SessionAgent {
       return;
     }
     this.pendingReload = false;
+    // 插件可能在会话创建后才新增技能目录（例如从没有 skills/ 的版本升级）。
+    // ResourceLoader 只在构造时保存 additionalSkillPaths 的数组引用，先原地
+    // 写回最新路径，再 reload 才能装载新增或移除的技能目录。
+    this.skillPaths.splice(
+      0,
+      this.skillPaths.length,
+      ...this.app.additionalSkillPaths(),
+    );
     await this.session.reload();
     this.emitStatus();
   }
@@ -746,6 +762,10 @@ export class SessionAgent {
         () => this.sessionKey,
       );
       const additionalSkillPaths = this.app.additionalSkillPaths();
+      // 保存引用：ResourceLoader 之后按这个数组 reload，不能换成新数组。
+      // 即使当前为空也要传下去，让 pi 持有的就是这里的数组；否则空数组时
+      // assemble 会另建一个 []，之后插件新增技能目录时 reload 看不到。
+      this.skillPaths = additionalSkillPaths;
       const session = await WorkAgentSession.assemble({
         cwd,
         workspaceId,
@@ -755,7 +775,7 @@ export class SessionAgent {
         settingsManager,
         skills: this.app.skills,
         ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
-        ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
+        additionalSkillPaths,
         resourceRoots: this.options.resourceRoots?.() ?? [],
         skillOwner: (source) => this.app.skillOwner(source),
         openUrl: (url) => this.app.openUrl(url),
