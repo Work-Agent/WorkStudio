@@ -94,6 +94,7 @@ export class PluginService {
 
   private controller: AbortController | null = null;
   private busy = false;
+  private catalogQueue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<(type: PluginChange) => void>();
 
   constructor(private readonly options: PluginServiceOptions) {}
@@ -188,27 +189,37 @@ export class PluginService {
     this.notify('installed');
   }
 
-  async refreshCatalog(): Promise<CatalogResult> {
-    const result = await this.options.catalog.load({ fresh: true });
-    this.notify('catalog');
-    return result;
+  refreshCatalog(): Promise<CatalogResult> {
+    return this.queueCatalog(() => this.options.catalog.load({ fresh: true }));
   }
 
   /** 切换官方渠道（COS / GitHub）并立即拉取。 */
-  async setCatalogSource(source: PluginSource): Promise<CatalogResult> {
-    await this.options.catalog.setSource(source);
-    return this.refreshCatalog();
+  setCatalogSource(source: PluginSource): Promise<CatalogResult> {
+    return this.queueCatalog(async () => {
+      await this.options.catalog.setSource(source);
+      return this.options.catalog.load({ fresh: true });
+    });
   }
 
-  async setCatalogUrl(url: string): Promise<CatalogResult> {
-    if (!url.trim()) {
-      await this.options.catalog.setUrl('');
-      const result = this.options.catalog.current();
+  setCatalogUrl(url: string): Promise<CatalogResult> {
+    return this.queueCatalog(async () => {
+      await this.options.catalog.setUrl(url);
+      return url.trim()
+        ? this.options.catalog.load({ fresh: true })
+        : this.options.catalog.current();
+    });
+  }
+
+  // 多个窗口共用同一份缓存，刷新和切换来源按发起顺序完成。
+  private queueCatalog(
+    operation: () => Promise<CatalogResult>,
+  ): Promise<CatalogResult> {
+    const next = this.catalogQueue.then(operation).then((result) => {
       this.notify('catalog');
       return result;
-    }
-    await this.options.catalog.setUrl(url);
-    return this.refreshCatalog();
+    });
+    this.catalogQueue = next.catch(() => undefined);
+    return next;
   }
 
   clearTask(): void {

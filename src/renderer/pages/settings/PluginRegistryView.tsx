@@ -9,9 +9,11 @@ import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
 } from '@work-studio/sdk';
+import { isPluginManagementPage } from '../../../shared/pages.ts';
 import { command, useResource, workStudio } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { rendererIcon } from '../shell/components/titlebar/icons.ts';
+import { useViews } from '../shell/domains/views.ts';
 
 const INITIAL: PluginRegistrySnapshot = {
   revision: 0,
@@ -120,6 +122,15 @@ export function PluginRegistryView() {
   const task = state.task;
   const running = task?.status === 'running';
   const locked = busy || running;
+  const active = useViews().some(
+    (view) => view.active && isPluginManagementPage(view.url),
+  );
+
+  useEffect(() => {
+    if (active) {
+      void command('plugin', 'registry', 'refresh').catch(() => undefined);
+    }
+  }, [active]);
 
   const act = async (action: () => Promise<unknown>): Promise<void> => {
     try {
@@ -137,14 +148,6 @@ export function PluginRegistryView() {
 
   const run = (action: string, input?: unknown): Promise<unknown> =>
     command('plugin', 'registry', action, input);
-
-  // 进面板就同步一次目录：用户不该先看到一个「未加载」的中间态。
-  const synced = useRef(false);
-  useEffect(() => {
-    if (synced.current || state.catalog.fetchedAt) return;
-    synced.current = true;
-    void act(() => run('refresh'));
-  }, [state.catalog.fetchedAt]);
 
   // 装成功不留「安装完成 x/x」的卡片：结果已经在已安装列表里。
   // 失败 / 取消保留，那才是用户唯一线索。
@@ -541,7 +544,7 @@ export function PluginRegistryView() {
 
       <section>
         <h3 className="mb-1 px-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-          可安装 · {state.available.length}
+          可安装与更新 · {state.available.length}
         </h3>
         <div className="space-y-1">
           {state.available.map((entry) => {

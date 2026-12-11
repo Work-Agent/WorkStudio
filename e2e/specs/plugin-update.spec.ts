@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
-import { closeView, openSettings } from '../support/commands.ts';
+import { closeView, openSettings, viewList } from '../support/commands.ts';
 import {
   closeApp,
   launchApp,
@@ -23,7 +23,7 @@ import {
 const id = 'text-editor';
 const newVersion = '9.0.0';
 
-test('插件更新保护打开的页面，缺失的内置插件可离线恢复', async () => {
+test('插件面板自动检查更新，保护打开的页面，并可离线恢复内置插件', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'ws-plugin-update-'));
   const pluginDir = join(dataDir, 'plugins', 'installed', id);
   const dataFile = join(dataDir, 'plugins', 'data', id, 'test-draft.txt');
@@ -50,6 +50,7 @@ test('插件更新保护打开的页面，缺失的内置插件可离线恢复',
   const zip = join(dataDir, 'manual.zip');
   let origin = '';
   let offline = false;
+  let catalogVersion = newVersion;
   let downloads = 0;
   const server = createServer((req, res) => {
     if (offline) return res.writeHead(503).end();
@@ -61,7 +62,7 @@ test('插件更新保护打开的页面，缺失的内置插件可离线恢复',
             {
               id,
               name: '更新测试编辑器',
-              version: newVersion,
+              version: catalogVersion,
               builtin: true,
               description: '本机测试',
               source: origin + '/plugin.zip',
@@ -100,6 +101,7 @@ test('插件更新保护打开的页面，缺失的内置插件可离线恢复',
     const oldVersion = JSON.parse(
       readFileSync(join(pluginDir, 'package.json'), 'utf8'),
     ).version;
+    catalogVersion = oldVersion;
     expect((await run('setSource', { url: origin + '/index.json' })).ok).toBe(
       true,
     );
@@ -115,6 +117,7 @@ test('插件更新保护打开的页面，缺失的内置插件可离线恢复',
       document.body.append(input);
     });
 
+    catalogVersion = newVersion;
     await openSettings(shell, 'plugins');
     const settings = await windowByUrl(
       fixture.app,
@@ -127,6 +130,20 @@ test('插件更新保护打开的页面，缺失的内置插件可离线恢复',
       `[data-testid="plugin-registry-available"][data-plugin-id="${id}"]`,
     );
     const update = available.getByRole('button', { name: '更新', exact: true });
+    await expect(available).toContainText('可更新');
+    await expect(update).toBeEnabled();
+    expect(downloads).toBe(0);
+
+    await openSettings(shell, '');
+    await expect
+      .poll(async () => (await viewList(shell)).find((view) => view.active)?.id)
+      .toBe('settings');
+    offline = true;
+    await openSettings(shell, 'plugins');
+    await expect(settings.getByText(/离线缓存/)).toBeVisible();
+    await expect(update).toBeEnabled();
+    offline = false;
+
     await update.click();
     await expect(settings.getByText(/请保存并关闭所有/).first()).toBeVisible();
     await expect(installed).toContainText(`v${oldVersion}`);
