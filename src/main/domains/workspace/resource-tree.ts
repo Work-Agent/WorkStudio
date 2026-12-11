@@ -6,6 +6,7 @@
  * 侧栏需要的节点形状。
  */
 
+import { pathToFileURL } from 'node:url';
 import type {
   PluginResourceGroup,
   ResourceContext,
@@ -26,8 +27,7 @@ export interface TransportTreeOptions {
 
 /** 工作区路径 → file:// ref。 */
 export function fileRef(path: string): string {
-  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
-  return `file://${normalized.startsWith('/') ? normalized : `/${normalized}`}`;
+  return pathToFileURL(path).href;
 }
 
 export async function buildTransportRoots(

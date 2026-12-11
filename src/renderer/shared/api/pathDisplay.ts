@@ -1,4 +1,6 @@
 /** 展示路径：相对 dataRoot / 当前工作区；不暴露本机绝对路径。 */
+import { electronAPI } from './runtime.ts';
+
 let dataRoot = '';
 let workspacePath = '';
 let workspaceId = '';
@@ -37,15 +39,24 @@ function normalize(value: string): string {
 export function displayPath(value: unknown): string {
   const raw = String(value ?? '');
   if (!raw) return '';
+  const windows = electronAPI.platform === 'win32';
   let path = raw;
   if (path.startsWith('file://')) {
     try {
-      path = decodeURIComponent(path.slice('file://'.length));
+      const url = new URL(path);
+      const pathname = decodeURIComponent(url.pathname);
+      const localPath =
+        windows && /^\/[A-Za-z]:\//.test(pathname)
+          ? pathname.slice(1)
+          : pathname;
+      const prefix = url.hostname ? `//${url.hostname}` : '';
+      path = prefix + localPath + url.search + url.hash;
     } catch {
       /* keep */
     }
   }
   path = normalize(path);
+  const comparablePath = windows ? path.toLowerCase() : path;
   const root = normalize(dataRoot);
   const workspaceData =
     root && workspaceId ? `${root}/workspaces/${workspaceId}` : '';
@@ -56,8 +67,9 @@ export function displayPath(value: unknown): string {
     ['app', normalize(appPath)],
   ] as const) {
     if (!current) continue;
-    if (path === current) return label;
-    if (path.startsWith(`${current}/`))
+    const comparableRoot = windows ? current.toLowerCase() : current;
+    if (comparablePath === comparableRoot) return label;
+    if (comparablePath.startsWith(`${comparableRoot}/`))
       return `${label}/${path.slice(current.length + 1)}`;
   }
   return path;

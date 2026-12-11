@@ -483,6 +483,5 @@ export function defineWorkspaceSearchResource(
 }
 
 function fileRefOf(path: string): string {
-  if (!path) return 'file:///';
-  return `file://${path.startsWith('/') ? path : `/${path}`}`;
+  return pathToFileURL(path || '/').href;
 }

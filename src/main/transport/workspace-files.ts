@@ -30,7 +30,7 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CallFailure } from '../contract.ts';
 import { MAX_IMAGE_BYTES, imageMimeOf, imageSizeOf } from './image-bytes.ts';
-import { visible } from './listing.ts';
+import { searchable } from './listing.ts';
 import type {
   Entry,
   Item,
@@ -107,7 +107,7 @@ export class WorkspaceFiles implements ResourceAdapter {
       .filter(
         (entry) =>
           entry.name > after &&
-          visible(entry.name, {}) &&
+          searchable(entry.name) &&
           (entry.isDirectory() || entry.isFile()),
       )
       .sort((a, b) => (a.name < b.name ? -1 : 1))
@@ -178,12 +178,14 @@ export class WorkspaceFiles implements ResourceAdapter {
 
   async find(ref: string, query: string): Promise<Entry[]> {
     const root = this.pathOf(ref, 'read');
-    const matcher = globToRegExp(query);
+    const searchPath = (value: string): string =>
+      sep === '\\' ? value.replace(/\\/g, '/') : value;
+    const matcher = globToRegExp(searchPath(query));
     const result: Entry[] = [];
     await this.walk(root, async (path, info) => {
       if (result.length >= MAX_ITEMS) return false;
-      const name = path.slice(path.lastIndexOf(sep) + 1);
-      if (!matcher.test(name) && !matcher.test(path)) return true;
+      const name = basename(path);
+      if (!matcher.test(name) && !matcher.test(searchPath(path))) return true;
       result.push({
         name,
         type: info.isDirectory() ? 'dir' : info.isFile() ? 'file' : 'other',
@@ -251,13 +253,10 @@ export class WorkspaceFiles implements ResourceAdapter {
     const root = this.pathOf(ref, 'read');
     const regex = new RegExp(query, 'i');
     const result: Item[] = [];
-    let scanned = 0;
     await this.walk(root, async (path, info) => {
-      if (result.length >= MAX_ITEMS || scanned >= MAX_ITEMS) return false;
       if (!info.isFile() || info.size > MAX_GREP_BYTES) return true;
-      scanned += 1;
       const bytes = await readFile(path).catch(() => null);
-      if (!bytes) return true;
+      if (!bytes || bytes.includes(0)) return true;
       const text = decodeText(bytes);
       const lines = text.split('\n');
       for (let index = 0; index < lines.length; index += 1) {
@@ -269,7 +268,7 @@ export class WorkspaceFiles implements ResourceAdapter {
           line: index + 1,
           snippet: line.slice(0, 240),
         });
-        if (result.length >= MAX_ITEMS) break;
+        if (result.length >= MAX_ITEMS) return false;
       }
       return true;
     });
@@ -344,28 +343,28 @@ export class WorkspaceFiles implements ResourceAdapter {
   private async walk(
     root: string,
     visit: (path: string, info: Stats) => Promise<boolean>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const info = await stat(root).catch(() => null);
-    if (!info) return;
-    if (!info.isDirectory()) {
-      await visit(root, info);
-      return;
-    }
+    if (!info) return true;
+    if (!info.isDirectory()) return visit(root, info);
     const names = await readdir(root).catch(() => []);
     for (const name of names) {
+      if (!searchable(name)) continue;
       const path = join(root, name);
-      const child = await stat(path).catch(() => null);
-      if (!child) continue;
-      if (!(await visit(path, child))) return;
-      if (child.isDirectory()) await this.walk(path, visit);
+      const child = await lstat(path).catch(() => null);
+      if (!child || child.isSymbolicLink()) continue;
+      if (!(await visit(path, child))) return false;
+      if (child.isDirectory() && !(await this.walk(path, visit))) return false;
     }
+    return true;
   }
 }
 
 function isWithin(root: string, path: string): boolean {
   if (!isAbsolute(path)) return false;
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !rel.includes(`..${sep}`));
+  // Windows 的不同盘符或共享目录会返回绝对路径。
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
 function decodeText(bytes: Uint8Array): string {

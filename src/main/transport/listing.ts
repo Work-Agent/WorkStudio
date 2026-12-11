@@ -17,7 +17,6 @@ const LIST_CONCURRENCY = 8;
 
 /** 构建产物与运行时目录：结构视图里一律不出现。 */
 const IGNORED_NAMES = new Set([
-  'node_modules',
   'sites',
   'dist',
   'out',
@@ -58,14 +57,14 @@ export async function listEntries(
   return entries.filter((entry) => visible(entry.name, options));
 }
 
-/** 按名字过滤结构条目，可见性规则与 listEntries 一致。 */
+/** 按名字过滤搜索结果：目录名不能决定其中的资料是否可以搜索。 */
 export async function findEntries(
   transport: TransportRouter,
   ref: string,
   query: string,
 ): Promise<Entry[]> {
   const entries = await transport.find(ref, query);
-  return entries.filter((entry) => visible(entry.name, {}));
+  return entries.filter((entry) => searchable(entry.name));
 }
 
 /** 整树遍历：同一层的子目录并发展开，预算按叶子计数。 */
@@ -106,12 +105,20 @@ export async function listTree(
 }
 
 export function visible(name: string, options: ListingOptions): boolean {
-  if (!name || name.startsWith('.')) return false;
-  if (SHADOWED_NAMES.has(name)) return false;
-  if (IGNORED_NAMES.has(name)) return false;
+  if (!searchable(name) || IGNORED_NAMES.has(name)) return false;
   if (options.exclude?.includes(name)) return false;
   if (options.include?.length && !options.include.includes(name)) return false;
   return true;
+}
+
+/** 隐藏条目、依赖目录和虚拟资源的同名条目不参与工作区搜索。 */
+export function searchable(name: string): boolean {
+  return (
+    Boolean(name) &&
+    !name.startsWith('.') &&
+    name !== 'node_modules' &&
+    !SHADOWED_NAMES.has(name)
+  );
 }
 
 /** 有界并发：同一层宽目录不会把适配器同时打满。 */
