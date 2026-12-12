@@ -426,6 +426,43 @@ function AppearanceCard() {
   );
 }
 
+function EnterpriseReports() {
+  const report = useResource('agent', 'reports', {
+    available: false,
+    status: '',
+  });
+  const [busy, setBusy] = useState(false);
+  const diagnose = async () => {
+    if (
+      !window.confirm(
+        '立即同步累计数据、插件版本与已脱敏的诊断记录，并标记本次主动报告？',
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await command('agent', 'reports', 'diagnose');
+    } catch (error) {
+      notifyError(
+        error instanceof Error ? error.message : '操作失败',
+        'account',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!report.available) return null;
+  return (
+    <Section title="企业使用统计与诊断">
+      <Row label="同步状态" value={report.status} />
+      <div className="mt-2">
+        <Button disabled={busy} onClick={() => void diagnose()}>
+          提交诊断报告
+        </Button>
+      </div>
+    </Section>
+  );
+}
 function AccountCard() {
   const { account, ready } = useSimbalinkAccount();
   const authorizing = account?.connectionState === 'authorizing';
@@ -490,6 +527,7 @@ function AccountCard() {
             )}
           </div>
         </Section>
+        {signedIn && <EnterpriseReports />}
       </div>
     </Panel>
   );

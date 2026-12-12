@@ -29,6 +29,10 @@ export interface Target {
 const EMPTY_SUBSCRIBERS: ReadonlySet<string> = new Set();
 
 export class DomainRegistry {
+  onPluginCommand?: (
+    id: string,
+    source: 'tool' | 'view',
+  ) => ((failed: boolean) => void) | undefined;
   private readonly modules = new Map<string, DomainModule>();
   private readonly domains = new Map<string, Domain>();
   private readonly commands = new Map<string, CommandEntry>();
@@ -295,11 +299,20 @@ export class DomainRegistry {
       return { ok: false, error: { code: 'invalid', message: invalid } };
     }
 
+    const finish =
+      entry.ownerType === 'plugin' &&
+      address.domain === address.resource &&
+      ctx.origin.type !== 'service'
+        ? this.onPluginCommand?.(entry.owner, ctx.origin.type)
+        : undefined;
+    let result: CallResult;
     try {
-      return { ok: true, data: await entry.run(coerced, ctx) };
+      result = { ok: true, data: await entry.run(coerced, ctx) };
     } catch (error) {
-      return errorResult(error);
+      result = errorResult(error);
     }
+    finish?.(!result.ok);
+    return result;
   }
 
   /**

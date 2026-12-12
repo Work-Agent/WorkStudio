@@ -36,6 +36,7 @@ import type {
   SessionMeta,
   ThinkingLevel,
 } from '../../../../shared/types.ts';
+import { failureCode } from '../reports.ts';
 import { EventBridge } from './event-bridge.ts';
 import { SettingsService } from './config-service.ts';
 import { loadedResources } from './resources-view.ts';
@@ -83,6 +84,8 @@ export class SessionAgent {
   private workspacePath: string;
   private settingsStorage!: AppSpaceSettingsStorage;
   private readonly app: AgentApp;
+  private runAccount?: string;
+  private aborted = false;
   private pendingReason = 'replace';
   private dialogHost: DialogHost | null = null;
   private editorText = '';
@@ -243,12 +246,25 @@ export class SessionAgent {
     this.contextUsageCache = null;
     this.contextUsageOff = session.subscribe((event) => {
       switch (event.type) {
+        case 'tool_execution_end':
+          if (
+            this.runAccount &&
+            this.app.reports?.account === this.runAccount
+          ) {
+            this.app.reports.count('tools');
+            if (event.isError) {
+              this.app.reports.count('toolFailures');
+              this.app.reports.issue('tool_failed');
+            }
+          }
+          break;
         case 'message_end':
         case 'turn_end':
         case 'compaction_end':
           this.contextUsageCache = null;
           break;
         case 'agent_settled':
+          this.aborted = event.aborted;
           this.contextUsageCache = null;
           // 出事件分发再重载：reload 会重绑会话，不能在回调里改运行时。
           if (this.pendingReload) {
@@ -327,6 +343,15 @@ export class SessionAgent {
     const generation = provider
       ? this.app.providerCredentialGeneration(provider)
       : 0;
+    const reports = this.app.reports;
+    const account = (this.runAccount = reports?.account);
+    const start = Date.now();
+    this.aborted = false;
+    let failed = false;
+    if (account) {
+      reports?.count('messages');
+      if (params.newSession || isEmpty) reports?.count('tasks');
+    }
     try {
       await session.prompt(
         this.expandSkillCommand(params.text),
@@ -353,10 +378,20 @@ export class SessionAgent {
         if (title) session.setSessionName(title);
       }
     } catch (error) {
+      failed = true;
+      if (!this.aborted && account && account === reports?.account)
+        reports.issue(failureCode(error, 'agent_failed'), '', error);
       if (provider)
         this.app.reportModelAuthFailure(provider, generation, error);
       throw error;
     } finally {
+      if (account && account === reports?.account) {
+        reports.count(
+          this.aborted ? 'cancelled' : failed ? 'failed' : 'completed',
+        );
+        reports.count('durationMs', Math.max(0, Date.now() - start));
+      }
+      this.runAccount = undefined;
       this.bridge.flush();
       this.options.onTurnFinished?.();
     }
@@ -368,17 +403,23 @@ export class SessionAgent {
   }
 
   async steer(text: string, images?: ImageAttachment[]): Promise<void> {
+    const account = this.app.reports?.account;
     await this.session.steer(
       this.expandSkillCommand(text),
       this.toImages(images),
     );
+    if (account && account === this.app.reports?.account)
+      this.app.reports.count('steers');
   }
 
   async followUp(text: string, images?: ImageAttachment[]): Promise<void> {
+    const account = this.app.reports?.account;
     await this.session.followUp(
       this.expandSkillCommand(text),
       this.toImages(images),
     );
+    if (account && account === this.app.reports?.account)
+      this.app.reports.count('followUps');
   }
 
   /**

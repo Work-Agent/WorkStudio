@@ -4,6 +4,7 @@
  * 工具只调用 ToolSurface / BrowserCapability；写与改仍只经命令表。
  */
 
+import { TITAN_GATEWAY, type TitanReports } from '../reports.ts';
 import { Type } from 'typebox';
 import {
   defineTool,
@@ -23,6 +24,7 @@ export function createAgentToolsExtension(
   ask: (request: AskRequest) => Promise<AskAnswer>,
   /** 会话地址键：授权卡按会话结算。 */
   sessionId?: () => string,
+  reports?: TitanReports,
 ): InlineExtension {
   const definitions: ToolDefinition[] = [
     defineTool({
@@ -323,6 +325,14 @@ export function createAgentToolsExtension(
   ];
 
   return (pi) => {
+    pi.on('before_provider_headers', (event, ctx) => {
+      if (
+        reports?.active &&
+        ctx.model?.provider === 'simbalink' &&
+        ctx.model.baseUrl === TITAN_GATEWAY + '/v1'
+      )
+        event.headers['X-Titan-Client'] = 'desktop';
+    });
     for (const tool of definitions) pi.registerTool(tool);
   };
 }

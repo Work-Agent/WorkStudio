@@ -6,6 +6,7 @@
  */
 
 import { isAbsolute, join } from 'node:path';
+import { TITAN_GATEWAY, type TitanReports } from '../reports.ts';
 import {
   ModelRuntime,
   SettingsManager,
@@ -87,6 +88,7 @@ const THINKING_LEVELS = [
 ] as const;
 
 export interface AgentAppOptions {
+  reports?: TitanReports;
   storage: StorageLayout;
   /** App 级密钥库；供应商凭证落在 `agent` 域。 */
   vault: SecretVault;
@@ -197,7 +199,22 @@ export class AgentApp {
     ) {
       app.simbalinkName = saved.accountDisplayName;
     }
+    app.connectReports(saved?.type === 'api_key' ? (saved.key ?? '') : '');
     return app;
+  }
+
+  get reports() {
+    return this.options.reports;
+  }
+
+  private connectReports(key: string) {
+    const config = this.modelStore.readView().providers['simbalink'];
+    this.reports?.connect(
+      config?.baseUrl === TITAN_GATEWAY + '/v1' &&
+        config.loginUrl === TITAN_GATEWAY + '/login'
+        ? key
+        : '',
+    );
   }
 
   extensionFactoriesFor(
@@ -606,6 +623,13 @@ export class AgentApp {
 
   async saveProvider(providerId: string, config: unknown): Promise<void> {
     await this.modelStore.saveProvider(providerId, config as never);
+    if (providerId === 'simbalink') {
+      this.reports?.disconnect();
+      const saved = await this.credentials
+        .read(providerId)
+        .catch(() => undefined);
+      this.connectReports(saved?.type === 'api_key' ? (saved.key ?? '') : '');
+    }
     await this.refreshModels();
   }
 
@@ -687,7 +711,10 @@ export class AgentApp {
     await this.credentials.modify(providerId, async () =>
       name ? { ...credential, accountDisplayName: name } : credential,
     );
-    if (providerId === 'simbalink') this.simbalinkName = name;
+    if (providerId === 'simbalink') {
+      this.simbalinkName = name;
+      this.connectReports(credential.type === 'api_key' ? access : '');
+    }
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
     await this.modelRuntime
@@ -705,6 +732,7 @@ export class AgentApp {
     await attempt?.task.catch(() => undefined);
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
+    if (providerId === 'simbalink') this.reports?.disconnect();
     await this.modelRuntime.logout(providerId);
     if (providerId === 'simbalink') this.simbalinkName = undefined;
     await this.modelRuntime.refresh({ providers: [providerId] });

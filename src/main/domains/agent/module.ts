@@ -5,6 +5,9 @@
  * prompts / themes / thinking / extensions / context 都是该服务的 resource。
  */
 
+import { app as electronApp, webContents, type WebContents } from 'electron';
+import { TitanReports } from './reports.ts';
+import type { PluginViewState } from '../plugin/domains.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -119,6 +122,33 @@ export class AgentModule implements DomainModule {
     remove: (workspaceId: string) => void;
   } | null = null;
   private app: AgentApp | null = null;
+  private readonly reports: TitanReports;
+  private readonly onCrash = (
+    _event: Electron.Event,
+    _wc: WebContents,
+    details: Electron.RenderProcessGoneDetails,
+  ) => {
+    if (details.reason === 'oom') this.reports.issue('renderer_oom');
+    else if (details.reason === 'crashed' || details.reason === 'abnormal-exit')
+      this.reports.issue('renderer_crash');
+  };
+  private readonly onException = (error: Error) =>
+    this.reports.issue('main_exception', '', error);
+  private readonly unresponsive = () => this.reports.issue('unresponsive');
+  private readonly loadFailed = (
+    _: Electron.Event,
+    code: number,
+    _desc: string,
+    url: string,
+    main: boolean,
+  ) => {
+    if (main && code !== -3 && /^(work|plugin):/.test(url))
+      this.reports.issue('load_failed');
+  };
+  private readonly watchPage = (_: unknown, wc: WebContents) => {
+    wc.on('unresponsive', this.unresponsive);
+    wc.on('did-fail-load', this.loadFailed);
+  };
   private currentWorkspaceId: string | null = null;
   private packages: PiPackageService | null = null;
 
@@ -133,6 +163,15 @@ export class AgentModule implements DomainModule {
     /** 命令授权存储：设置页的授权列表与撤销入口。 */
     private readonly commandGrants?: CommandGrantStore,
   ) {
+    this.reports = new TitanReports(
+      storage.dataRoot,
+      electronApp.getVersion(),
+      () =>
+        (this.registry?.snapshot({
+          domain: 'plugin',
+          resource: 'installed',
+        }) as PluginViewState[]) ?? [],
+    );
     this.agents = new SessionAgents((input) => this.bootstrapSession(input));
   }
 
@@ -346,6 +385,7 @@ export class AgentModule implements DomainModule {
 
   attach(registry: DomainRegistry): void {
     this.registry = registry;
+    this.reports.attach(registry);
     this.sessionResources = defineSessionsResources(
       registry,
       this.sessionsByWorkspace,
@@ -399,7 +439,12 @@ export class AgentModule implements DomainModule {
       resource: 'registry',
     }) as { current?: { id?: string; path?: string } | null } | null;
     const current = snapshot?.current;
+    process.on('uncaughtExceptionMonitor', this.onException);
+    electronApp.on('render-process-gone', this.onCrash);
+    electronApp.on('web-contents-created', this.watchPage);
+    for (const wc of webContents.getAllWebContents()) this.watchPage(null, wc);
     this.app = await AgentApp.create({
+      reports: this.reports,
       storage: this.storage,
       vault: this.vault,
       extensionFactories: ({ workspaceId, sessionId }) => [
@@ -409,6 +454,7 @@ export class AgentModule implements DomainModule {
           workspaceId,
           (req) => this.openAsk(workspaceId, req),
           sessionId,
+          this.reports,
         ),
       ],
       additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
@@ -770,6 +816,14 @@ export class AgentModule implements DomainModule {
   }
 
   stop(): void {
+    process.off('uncaughtExceptionMonitor', this.onException);
+    electronApp.off('render-process-gone', this.onCrash);
+    electronApp.off('web-contents-created', this.watchPage);
+    for (const wc of webContents.getAllWebContents()) {
+      wc.off('unresponsive', this.unresponsive);
+      wc.off('did-fail-load', this.loadFailed);
+    }
+    this.reports.stop();
     this.off?.();
     this.off = null;
     this.offPlugins?.();
