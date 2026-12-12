@@ -125,6 +125,7 @@ export class AgentApp {
   /** 连接状态更新不需要重建会话。 */
   onProviderStateChanged: (() => void) | null = null;
   private simbalinkName?: string;
+  private nameLookup?: AbortController;
   private readonly pageLogins = new Map<string, PageLoginAttempt>();
   private readonly connectionStates = new Map<
     string,
@@ -185,21 +186,14 @@ export class AgentApp {
     const app = new AgentApp(runtime, options, credentials, modelStore);
     // 迁移必须在 runtime 建好之后：迁完再刷新一次状态，避免启动时读到空域。
     await migrateAgentDomain(options.vault, credentials).catch(() => undefined);
-    migrateLegacyAuthFile(credentials, join(agentDir, 'auth.json'));
+    await migrateLegacyAuthFile(credentials, join(agentDir, 'auth.json'));
     await runtime.refresh({ allowNetwork: false }).catch(() => null);
     // 旧版本发现的模型没有模态字段：补上图片输入，避免历史模型收不到图片。
     if (await app.ensureImageInput()) {
       await runtime.refresh({ allowNetwork: false }).catch(() => null);
     }
     const saved = await credentials.read('simbalink').catch(() => undefined);
-    if (
-      saved &&
-      'accountDisplayName' in saved &&
-      typeof saved.accountDisplayName === 'string'
-    ) {
-      app.simbalinkName = saved.accountDisplayName;
-    }
-    app.connectReports(saved?.type === 'api_key' ? (saved.key ?? '') : '');
+    app.connectSimbalink(saved);
     return app;
   }
 
@@ -207,14 +201,70 @@ export class AgentApp {
     return this.options.reports;
   }
 
-  private connectReports(key: string) {
+  private connectSimbalink(saved?: Credential) {
+    this.nameLookup?.abort();
+    this.simbalinkName =
+      saved &&
+      'accountDisplayName' in saved &&
+      typeof saved.accountDisplayName === 'string'
+        ? saved.accountDisplayName.trim()
+        : undefined;
     const config = this.modelStore.readView().providers['simbalink'];
-    this.reports?.connect(
+    const key =
       config?.baseUrl === TITAN_GATEWAY + '/v1' &&
-        config.loginUrl === TITAN_GATEWAY + '/login'
-        ? key
-        : '',
+      config.loginUrl === TITAN_GATEWAY + '/login' &&
+      saved?.type === 'api_key'
+        ? saved.key
+        : undefined;
+    this.reports?.connect(key ?? '');
+    if (!key || this.simbalinkName) return;
+
+    // 旧凭证可能只有模型令牌。姓名补全不阻塞启动，也不影响模型连接状态。
+    const lookup = new AbortController();
+    this.nameLookup = lookup;
+    void this.restoreSimbalinkName(key, lookup.signal)
+      .catch(() => {
+        // 离线或网关尚未升级时保留原登录，下次启动再试。
+      })
+      .finally(() => {
+        if (this.nameLookup === lookup) this.nameLookup = undefined;
+      });
+  }
+
+  private async restoreSimbalinkName(key: string, signal: AbortSignal) {
+    const response = await fetch(TITAN_GATEWAY + '/api/titan/me', {
+      headers: { Authorization: 'Bearer ' + key },
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    if (!response.ok || signal.aborted) return;
+    const result = (await response.json()) as {
+      success?: boolean;
+      data?: { display_name?: unknown };
+    };
+    const value = result?.data?.display_name;
+    if (result?.success !== true || typeof value !== 'string') return;
+    const name = value.trim();
+    if (!name || name.length > 100 || signal.aborted) return;
+
+    // 与登录和退出共用凭证写队列，旧响应不能覆盖另一个账号的凭证。
+    const updated = await this.credentials.modify(
+      'simbalink',
+      async (current) => {
+        if (
+          signal.aborted ||
+          current?.type !== 'api_key' ||
+          current.key !== key
+        )
+          return undefined;
+        return { ...current, accountDisplayName: name };
+      },
     );
+    if (signal.aborted || updated?.type !== 'api_key' || updated.key !== key)
+      return;
+    this.simbalinkName = name;
+    this.onProviderStateChanged?.();
   }
 
   extensionFactoriesFor(
@@ -624,11 +674,11 @@ export class AgentApp {
   async saveProvider(providerId: string, config: unknown): Promise<void> {
     await this.modelStore.saveProvider(providerId, config as never);
     if (providerId === 'simbalink') {
-      this.reports?.disconnect();
+      this.connectSimbalink();
       const saved = await this.credentials
         .read(providerId)
         .catch(() => undefined);
-      this.connectReports(saved?.type === 'api_key' ? (saved.key ?? '') : '');
+      this.connectSimbalink(saved);
     }
     await this.refreshModels();
   }
@@ -706,15 +756,12 @@ export class AgentApp {
             ...extra,
           }
         : { type: 'api_key', key: access };
-    // 显示名只来自本次扫码回调，与凭证一起替换和删除。
+    // 扫码回调带回的显示名与凭证一起替换和删除。
     const name = providerId === 'simbalink' ? displayName : undefined;
-    await this.credentials.modify(providerId, async () =>
+    const saved = await this.credentials.modify(providerId, async () =>
       name ? { ...credential, accountDisplayName: name } : credential,
     );
-    if (providerId === 'simbalink') {
-      this.simbalinkName = name;
-      this.connectReports(credential.type === 'api_key' ? access : '');
-    }
+    if (providerId === 'simbalink') this.connectSimbalink(saved);
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
     await this.modelRuntime
@@ -732,9 +779,8 @@ export class AgentApp {
     await attempt?.task.catch(() => undefined);
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
-    if (providerId === 'simbalink') this.reports?.disconnect();
+    if (providerId === 'simbalink') this.connectSimbalink();
     await this.modelRuntime.logout(providerId);
-    if (providerId === 'simbalink') this.simbalinkName = undefined;
     await this.modelRuntime.refresh({ providers: [providerId] });
     this.onChanged?.();
   }

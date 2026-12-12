@@ -123,10 +123,10 @@ export async function migrateAgentDomain(
  * 只补缺失项，成功后把文件改名留档，避免每次启动重复导入；
  * 迁移失败不阻塞启动（凭证可重新注入）。
  */
-export function migrateLegacyAuthFile(
+export async function migrateLegacyAuthFile(
   credentials: AgentCredentials,
   file: string,
-): void {
+): Promise<void> {
   if (!existsSync(file)) return;
   try {
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as Record<
@@ -135,7 +135,7 @@ export function migrateLegacyAuthFile(
     >;
     for (const [providerId, credential] of Object.entries(raw ?? {})) {
       if (!credential || typeof credential !== 'object') continue;
-      void credentials.modify(
+      await credentials.modify(
         providerId,
         async (current) => current ?? credential,
       );

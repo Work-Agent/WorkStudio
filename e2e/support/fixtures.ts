@@ -14,7 +14,10 @@ export interface AppFixture {
 }
 
 /** 每个测试独立数据根，避免工作区、窗口状态、单实例互相污染。 */
-export async function launchApp(existingDataDir?: string): Promise<AppFixture> {
+export async function launchApp(
+  existingDataDir?: string,
+  entry = '.',
+): Promise<AppFixture> {
   const dataDir =
     existingDataDir ?? mkdtempSync(join(tmpdir(), 'work-studio-e2e-'));
   const app = await electron.launch({
@@ -22,7 +25,7 @@ export async function launchApp(existingDataDir?: string): Promise<AppFixture> {
     // colorScheme=light 覆盖 prefers-color-scheme。
     colorScheme: null,
     args: [
-      '.',
+      entry,
       `--data-dir=${dataDir}`,
       `--user-data-dir=${join(dataDir, 'profile')}`,
     ],
