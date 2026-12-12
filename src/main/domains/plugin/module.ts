@@ -15,6 +15,7 @@ import { definePluginResources } from './domains.ts';
 export class PluginModule implements DomainModule {
   readonly id = 'plugin';
   readonly dependencies = ['workspace'] as const;
+  private checkTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly store: PluginStore,
@@ -35,6 +36,15 @@ export class PluginModule implements DomainModule {
 
   async start(): Promise<void> {
     await this.service.start();
+    // 先用缓存启动，联网检查不阻塞插件激活和首屏。
+    const check = () => {
+      void this.service.refreshCatalog({ fresh: false }).catch((error) => {
+        console.warn('[plugin] update check failed', error);
+      });
+    };
+    check();
+    this.checkTimer = setInterval(check, 4 * 60 * 60 * 1000);
+    this.checkTimer.unref();
     for (const item of this.store.scan()) {
       if (!item.package) continue;
       try {
@@ -46,6 +56,7 @@ export class PluginModule implements DomainModule {
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.checkTimer);
     for (const pkg of this.store.list()) {
       if (this.lifecycle.stageOf(pkg.manifest.id) === 'ready') {
         await this.service.deactivate(pkg.manifest.id);

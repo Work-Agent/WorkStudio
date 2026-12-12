@@ -122,6 +122,9 @@ export function PluginRegistryView() {
   const task = state.task;
   const running = task?.status === 'running';
   const locked = busy || running;
+  const updateCount = state.available.filter(
+    (entry) => entry.state === 'update',
+  ).length;
   const active = useViews().some(
     (view) => view.active && isPluginManagementPage(view.url),
   );
@@ -352,6 +355,30 @@ export function PluginRegistryView() {
       {!state.catalog.fetchedAt && state.catalog.error && (
         <p className="px-1 text-[11px] text-amber-600 dark:text-amber-400">
           {state.catalog.error}
+        </p>
+      )}
+
+      {updateCount > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-[#4F6BED]/10 px-2 py-1.5">
+          <span className="font-medium text-[#3652ca] dark:text-[#a9b7ff]">
+            {updateCount} 个插件可更新
+          </span>
+          <button
+            type="button"
+            className={`${PRIMARY} h-6`}
+            disabled={locked}
+            onClick={() => void act(() => run('updateAll'))}
+          >
+            全部更新
+          </button>
+        </div>
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="whitespace-pre-line break-words px-1 text-[11px] text-red-500"
+        >
+          {error}
         </p>
       )}
 
@@ -601,8 +628,6 @@ export function PluginRegistryView() {
           )}
         </div>
       </section>
-
-      {error && <p className="px-1 text-[11px] text-red-500">{error}</p>}
     </div>
   );
 }

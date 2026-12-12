@@ -91,6 +91,9 @@ export function GlobalNav() {
   const active = views.find((view) => view.active);
   const workbenchActive = !active || isWorkbenchView(active);
   const pluginsActive = active ? isPluginManagementPage(active.url) : false;
+  const pluginUpdates = useResource('plugin', 'updateCount', 0);
+  const pluginsLabel =
+    pluginUpdates > 0 ? `插件，${pluginUpdates} 个可更新` : '插件';
   const accountActive =
     active?.url === 'work://studio/settings/account' ||
     (account?.connectionState === 'authorizing' &&
@@ -162,11 +165,23 @@ export function GlobalNav() {
       <button
         type="button"
         data-testid="global-plugins"
+        aria-label={pluginsLabel}
+        title={pluginsLabel}
         className={navigationButtonClass}
         aria-current={pluginsActive ? 'page' : undefined}
         onClick={() => openPage('plugins')}
       >
-        <Package className="size-[18px]" aria-hidden />
+        <span className="relative" aria-hidden>
+          <Package className="size-[18px]" />
+          {pluginUpdates > 0 && (
+            <span
+              data-testid="plugin-update-count"
+              className="absolute -top-1.5 left-3 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#3652ca] px-0.5 text-[10px] font-semibold leading-none text-white tabular-nums dark:bg-[#a9b7ff] dark:text-zinc-950"
+            >
+              {pluginUpdates > 99 ? '99+' : pluginUpdates}
+            </span>
+          )}
+        </span>
         插件
       </button>
       <div className="mt-auto flex flex-col gap-1 border-t border-zinc-200 pt-1.5 dark:border-zinc-800">

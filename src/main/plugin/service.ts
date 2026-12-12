@@ -189,8 +189,8 @@ export class PluginService {
     this.notify('installed');
   }
 
-  refreshCatalog(): Promise<CatalogResult> {
-    return this.queueCatalog(() => this.options.catalog.load({ fresh: true }));
+  refreshCatalog(options = { fresh: true }): Promise<CatalogResult> {
+    return this.queueCatalog(() => this.options.catalog.load(options));
   }
 
   /** 切换官方渠道（COS / GitHub）并立即拉取。 */

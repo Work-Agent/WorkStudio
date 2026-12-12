@@ -191,10 +191,42 @@ export function definePluginResources(
   });
 
   const pluginRegistry = registry.define('plugin').resource('registry');
-  pluginRegistry.snapshot(
-    (): PluginRegistrySnapshot =>
-      registrySnapshot(store, service, lifecycle, builtinIds),
-  );
+  const snapshot = () =>
+    registrySnapshot(store, service, lifecycle, builtinIds);
+  pluginRegistry.snapshot(snapshot);
+  const pendingUpdates = () =>
+    snapshot().available.filter((entry) => entry.state === 'update');
+  // 全局栏只订阅数量，不接收图标、包信息或每次下载进度。
+  const updateCount = registry.define('plugin').resource('updateCount');
+  updateCount.snapshot(() => pendingUpdates().length);
+  pluginRegistry.command('updateAll', {
+    summary: '更新全部有新版本的已安装插件',
+    agentExposed: false,
+    args: {},
+    run: async () => {
+      const source = service.catalog().url;
+      const failures: string[] = [];
+      for (const entry of pendingUpdates()) {
+        // 其他窗口可能切换渠道，后台检查也可能在批次中刷新目录。
+        const catalog = service.catalog();
+        const current = catalog.entries.find((item) => item.id === entry.id);
+        if (catalog.url !== source || current?.version !== entry.version) {
+          failures.push(`${entry.name}：目录已变更，请重新检查`);
+          continue;
+        }
+        try {
+          await service.install(`catalog:${entry.id}`);
+        } catch (error) {
+          if (service.task?.status === 'cancelled') break;
+          const message =
+            error instanceof Error ? error.message : String(error);
+          failures.push(`${entry.name}：${message}`);
+        }
+      }
+      if (failures.length) throw new CallFailure('failed', failures.join('\n'));
+      return null;
+    },
+  });
   pluginRegistry.command('install', {
     summary: '按目录条目安装插件',
     args: { id: { type: 'string', required: true } },
@@ -303,14 +335,10 @@ export function definePluginResources(
       pluginRegistry.publish();
       return;
     }
-    if (type === 'installed') {
-      installed.publish();
-      catalog.publish();
-      pluginRegistry.publish();
-      return;
-    }
+    if (type === 'installed') installed.publish();
     catalog.publish();
     pluginRegistry.publish();
+    if (updateCount.subscribersOf().size) updateCount.publish();
   });
 }
 
@@ -401,7 +429,7 @@ function registrySnapshot(
     });
   }
   for (const entry of catalog.entries) {
-    if (restoreIds.has(entry.id)) continue;
+    if (entry.deprecated || restoreIds.has(entry.id)) continue;
     const builtin = Boolean(entry.builtin || builtinIds.has(entry.id));
     const installedVersion = byId.get(entry.id)?.version;
     // 内置插件随安装包分发，不提供安装入口；目录版本更高时仍提示更新。

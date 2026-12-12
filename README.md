@@ -404,11 +404,11 @@ plugin-docx.zip
 
 - 一个插件一个条目 JSON，CI 校验字段、id、版本与 sha256，合并后生成 `index.json`；
 - 条目字段：`id` / `name` / `description` / `version` / `source` / `sha256` / `repo` / `tags` / `category`；`source` 必须是自包含 zip，`sha256` 固定具体产物；
-- 应用启动只读缓存；打开插件面板或手动刷新时才拉取 `index.json`；默认从腾讯云 COS 镜像读取，可在插件面板切到 GitHub raw；显式刷新会穿透分支与镜像缓存；请求带条件头，失败回退缓存并标记 `stale`；
+- 启动时先读缓存，后台立即检查插件更新，之后每 4 小时检查一次。后台请求可带条件头，打开插件面板或手动刷新时强制拉取 `index.json`。默认使用腾讯云 COS 镜像，可在插件面板切到 GitHub raw。拉取失败时回退缓存并标记 `stale`；
 - 清单只负责发现：安装仍以 zip 内的 manifest 为准，清单 id 与 manifest id 必须一致；
 - 两个渠道各自提供自洽的 `index.json`：COS 镜像条目的 `source` 指向镜像内的 zip，GitHub 渠道指向 Releases；应用按条目地址下载，不改写 URL；
 - 注册表用 `builtin: true` 标记随安装包分发的插件；打包时按条目下载、校验 sha256 后放入 `out/plugins/`，启动时播种到 `installed/`。内置 id 仅接受对应的目录更新或内置包恢复；插件缺失或损坏时可在管理页离线恢复，保留插件数据；
-- 目录版本高于已安装版本时显示「可更新」，用户点击后才安装。更新前先保存并关闭该插件的页面，再从管理页更新。
+- 全局栏「插件」角标显示有新版本的已安装插件数量。保存并关闭相关插件页面后，可在插件面板逐个更新或点击「全部更新」。批量更新按顺序执行，单项失败会提示原因并继续处理其他插件，取消会停止后续更新。
 
 注册表契约见 [`docs/plugin-registry.md`](./docs/plugin-registry.md)。
 

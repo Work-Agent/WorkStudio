@@ -405,11 +405,11 @@ plugin-docx.zip
 
 - One JSON entry per plugin; CI validates fields, id, version and sha256, then generates `index.json` on merge;
 - Entry fields: `id` / `name` / `description` / `version` / `source` / `sha256` / `repo` / `tags` / `category`; `source` must be a self-contained zip and `sha256` pins the exact artifact;
-- The app reads only its cache at startup; it fetches `index.json` when the plugin panel opens or on manual refresh. It uses the Tencent COS mirror by default and can switch to GitHub raw in the plugin panel; explicit refresh busts both branch and mirror caches, sends conditional requests, and falls back to the stale cache;
+- The app loads the cached catalog at startup and checks for updates in the background immediately and every four hours. Background checks use conditional requests when possible. Opening the plugin panel or refreshing manually forces a fresh fetch of `index.json`. If the fetch fails, the app keeps the cached catalog and marks it as stale.
 - The catalog is for discovery only: installation always trusts the zip manifest, and the catalog id must match the manifest id;
 - Each channel publishes a self-consistent `index.json`: entries in the COS mirror point `source` at zips inside the mirror, while the GitHub channel points at Releases. The app downloads the entry URL as-is and never rewrites it;
 - The registry marks plugins that ship with the installer with `builtin: true`. Packaging downloads each entry, verifies sha256, and places it under `out/plugins/`. Startup seeds it into `installed/`. Built-in ids accept their catalog updates and bundled recovery packages. The plugin manager can restore a missing or damaged built-in plugin offline while keeping its data;
-- The plugin manager offers an update when the catalog version is newer. Save your work and close the plugin's pages before starting the update.
+- The Plugins badge counts installed plugins with newer versions. Save your work and close the relevant plugin pages before updating individual plugins or choosing Update All. Updates run one at a time. A failure is reported without blocking other updates. Cancelling stops the remaining updates.
 
 The registry contract is in [`docs/plugin-registry.md`](./docs/plugin-registry.md).
 
