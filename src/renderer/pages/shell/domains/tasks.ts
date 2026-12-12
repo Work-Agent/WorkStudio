@@ -37,12 +37,9 @@ export function taskDateGroups(tasks: SessionMeta[]) {
     { label: '更早', tasks: [] as SessionMeta[] },
   ];
   for (const task of tasks) {
+    const latest = task.updatedAt ?? task.createdAt;
     const index =
-      task.createdAt >= today.getTime()
-        ? 0
-        : task.createdAt >= week.getTime()
-          ? 1
-          : 2;
+      latest >= today.getTime() ? 0 : latest >= week.getTime() ? 1 : 2;
     groups[index]!.tasks.push(task);
   }
   return groups.filter((group) => group.tasks.length > 0);

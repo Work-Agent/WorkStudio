@@ -5,7 +5,11 @@
  * 常量与夹取规则算出。interaction 只是 layout 的 preview 状态，不单独设 controller。
  */
 
-import { DEFAULT_LEFT_PX, DEFAULT_RIGHT_PX } from '../../../shared/layout.ts';
+import {
+  isSplitMode,
+  DEFAULT_LEFT_PX,
+  DEFAULT_RIGHT_PX,
+} from '../../../shared/layout.ts';
 import type { LayoutSnapshot } from '../../../shared/types.ts';
 
 export type NativeScene = Record<string, unknown>;
@@ -52,6 +56,9 @@ function uiOf(scene: NativeScene): UiState {
   };
   return {
     sidebarCollapsed: scene['sidebarCollapsed'] === true,
+    splitMode: isSplitMode(scene['splitMode'])
+      ? scene['splitMode']
+      : 'business',
     aiOpen: scene['aiOpen'] !== false,
     aiFloating: scene['aiFloating'] === true,
     paneWidths: {

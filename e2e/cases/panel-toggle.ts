@@ -73,11 +73,14 @@ export default defineCase({
         }),
       '助手没有收起',
     );
-    await ctx.clickTestId('assistant-open');
+    await ctx.clickTestId('layout-business');
     await ctx.expect.poll(
       () =>
         ctx.evaluate(
-          () => !document.querySelector('[data-testid="assistant-open"]'),
+          () =>
+            document
+              .querySelector('[data-testid="layout-business"]')
+              ?.getAttribute('aria-pressed') === 'true',
         ),
       '助手没有重新展开',
     );

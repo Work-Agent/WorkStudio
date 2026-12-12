@@ -23,7 +23,7 @@ import {
   Minimize2,
   PanelLeft,
   PictureInPicture2,
-  Send,
+  ArrowUp,
   Sparkles,
   Square,
   X,
@@ -38,6 +38,7 @@ import type {
   ResizeDirection,
   ThinkingLevel,
 } from '../../../shared/types.ts';
+import { TABBAR_HEIGHT } from '../../../shared/layout.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
@@ -954,7 +955,7 @@ function Assistant() {
 
   return (
     <div
-      className={`relative h-screen w-full flex flex-col bg-zinc-50 dark:bg-[#202124] text-zinc-900 dark:text-zinc-100 text-[12px] overflow-hidden ${
+      className={`relative h-screen w-full flex flex-col bg-white border-r border-zinc-200 dark:border-zinc-800 dark:bg-[#1b1e25] text-zinc-900 dark:text-zinc-100 text-[12px] overflow-hidden ${
         floating
           ? 'rounded-xl border border-zinc-300/80 dark:border-zinc-700/80'
           : ''
@@ -983,21 +984,21 @@ function Assistant() {
       }}
     >
       {!floating && <DockResizeHandle />}
-      {!floating && (
-        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-3 dark:border-zinc-800 dark:bg-[#1a1c1d]">
-          <Sparkles
-            className="size-4 text-[#4F6BED] dark:text-[#a9b7ff]"
-            aria-hidden
-          />
-          <h1 className="flex-1 text-[12px] font-semibold">助手</h1>
-        </header>
-      )}
       {/* 会话标签栏（单排；浮动态此排即标题栏：把手/空白处拖拽移动） */}
       <div
-        className="h-9 shrink-0 flex items-stretch border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#202124] select-none"
-        style={floating ? { cursor: 'move' } : undefined}
+        className="shrink-0 flex items-stretch border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#1b1e25] select-none"
+        style={{ height: TABBAR_HEIGHT, cursor: floating ? 'move' : undefined }}
         onPointerDown={floating ? startDrag : undefined}
       >
+        {!floating && (
+          <h1 className="flex shrink-0 items-center gap-1.5 pl-3 pr-2 font-semibold text-[13px]">
+            <Sparkles
+              className="size-4 text-[#4f6bed] dark:text-[#a9b7ff]"
+              aria-hidden
+            />
+            AI 助手
+          </h1>
+        )}
         {floating && (
           <div
             className="shrink-0 flex items-center pl-2 pr-1 text-zinc-400"
@@ -1106,7 +1107,7 @@ function Assistant() {
           }}
           disabled={!agent?.configured}
           className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829] disabled:opacity-40"
-          title={agent?.configured ? '新会话' : '配置模型后可用'}
+          title={agent?.configured ? '新建任务' : '配置模型后可用'}
         >
           <MessageCirclePlus className="w-3.5 h-3.5" />
         </button>
@@ -1119,11 +1120,34 @@ function Assistant() {
         className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3"
       >
         {showEmpty && !connectionState && agent?.configured && (
-          <div className="h-full flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-600 gap-2">
-            <span className="text-[13px]">描述一个任务开始工作</span>
-            <span className="text-[11px]">
-              例如：帮我整理 docs 目录下的季度报告
-            </span>
+          <div className="mx-auto flex max-w-md flex-col items-start gap-3 pt-5 text-[13px]">
+            <div className="flex items-center gap-2 font-semibold">
+              <Sparkles className="size-6 rounded-md bg-[#4f6bed]/10 p-1 text-[#4f6bed] dark:text-[#a9b7ff]" />
+              Titan 助手
+            </div>
+            <h2 className="text-base font-semibold">今天想先处理什么？</h2>
+            {[
+              '梳理今天需要我跟进的工作',
+              '汇总当前工作区最近修改的文档',
+              '根据项目资料整理本周进展和风险',
+            ].map((prompt) => (
+              <button
+                type="button"
+                key={prompt}
+                className="rounded-lg border border-zinc-200 px-3 py-2 text-left hover:bg-zinc-50 focus-visible:ring-2 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                onClick={() => {
+                  setText((previous) =>
+                    previous ? previous + '\n' + prompt : prompt,
+                  );
+                  textareaRef.current?.focus();
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              选择建议可填入输入框，确认后发送。
+            </p>
           </div>
         )}
         {showEmpty && !connectionState && !agent?.configured && (
@@ -1299,11 +1323,11 @@ function Assistant() {
 
       {/* 输入区：单卡片（textarea + 工具栏） */}
       <div
-        className={`shrink-0 px-2.5 pb-2.5 pt-1 flex flex-col ${
+        className={`shrink-0 px-3 pb-3 pt-1 flex flex-col ${
           inputExpanded ? 'h-1/2 min-h-[180px]' : ''
         }`}
       >
-        <div className="border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-[#232627] focus-within:border-zinc-400 dark:focus-within:border-zinc-500 flex flex-col flex-1 min-h-0">
+        <div className="border border-[#c6cfee] dark:border-zinc-700 rounded-xl bg-white dark:bg-[#232627] shadow-sm focus-within:border-[#4f6bed] dark:focus-within:border-zinc-500 flex flex-col flex-1 min-h-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -1344,25 +1368,29 @@ function Assistant() {
               {files.map((file) => (
                 <div
                   key={file.path}
-                  className="group relative flex h-14 w-14 items-center justify-center rounded border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-[#1c1e1f]"
+                  className="group flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-[#4f6bed]/10 px-2 py-1 text-[12px] text-[#405dde] dark:text-[#b5c4ff]"
                   title={file.name}
                 >
                   {file.icon ? (
                     <img
                       src={file.icon}
-                      alt={file.name}
-                      className="h-full w-full object-contain"
+                      alt=""
+                      width={16}
+                      height={16}
+                      className="size-4 shrink-0 object-contain"
                     />
                   ) : (
-                    <FileText className="w-5 h-5 text-zinc-400" />
+                    <FileText className="size-4 shrink-0" aria-hidden />
                   )}
+                  <span className="truncate">{file.name}</span>
                   <button
                     onClick={() =>
                       setFiles((current) =>
                         current.filter((item) => item.path !== file.path),
                       )
                     }
-                    className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-600 p-0.5 text-white opacity-80 transition-opacity hover:opacity-100"
+                    className="rounded p-1 hover:bg-[#4f6bed]/15 focus-visible:ring-2"
+                    aria-label={'移除附件 ' + file.name}
                     title="移除附件"
                   >
                     <X className="w-2.5 h-2.5" />
@@ -1596,7 +1624,7 @@ function Assistant() {
           </div>
 
           {/* 工具栏：思考档位（左）· 队列状态 · 模型 + 发送/停止（右） */}
-          <div className="flex items-center gap-1 px-2 pb-1 pt-1.5 border-t border-zinc-100 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+          <div className="flex items-center gap-1 max-[340px]:gap-0 px-2 pb-1.5 pt-1.5 border-t border-zinc-100 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
             <button
               onClick={() => {
                 setCommandTag(null);
@@ -1724,9 +1752,9 @@ function Assistant() {
             <span className="flex-1" />
 
             {/* 模型切换（视图内浮层，向上展开且不越界） */}
-            <div className="relative">
+            <div className="relative min-w-0 max-w-32">
               <button
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] max-w-32"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] max-w-full"
                 onClick={() => setMenu(menu === 'model' ? null : 'model')}
                 title="切换模型"
               >
@@ -1795,7 +1823,7 @@ function Assistant() {
               </button>
             ) : (
               <button
-                className="p-1 text-[#4F6BED] hover:text-[#3D56E0] disabled:opacity-40 transition-colors"
+                className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#4965e9] text-white hover:bg-[#3351de] disabled:opacity-50 transition-colors focus-visible:ring-2"
                 disabled={!canSend || !bridge}
                 onClick={() => {
                   textareaRef.current?.focus();
@@ -1803,7 +1831,7 @@ function Assistant() {
                 }}
                 title="发送（Enter）"
               >
-                <Send className="w-3.5 h-3.5" />
+                <ArrowUp className="size-4" aria-hidden />
               </button>
             )}
           </div>

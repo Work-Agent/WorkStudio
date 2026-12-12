@@ -12,7 +12,7 @@ export default defineCase({
   async run(ctx) {
     // 启动 / 上一个用例清理后，空标签会恢复欢迎页。
     await ctx.expect.poll(
-      async () => (await ctx.text('doc-tabs')).includes('欢迎'),
+      async () => (await ctx.text('doc-tabs')).includes('我的工作'),
       '空标签时没有欢迎页',
     );
     const welcomePage = await ctx.waitForPage(
@@ -23,14 +23,14 @@ export default defineCase({
       '欢迎页没有有效视口',
     );
     const before = await ctx.legacyBridge.peek<ViewInfo[]>('/views');
-    const welcome = before?.find((view) => view.title === '欢迎');
+    const welcome = before?.find((view) => view.title === '我的工作');
     if (!welcome) throw new Error('欢迎视图不存在');
 
     // 再次打开欢迎页必须复用同一个 tab。
     await ctx.legacyBridge.call('/settings/open', { pageId: 'welcome' });
     await ctx.expect.poll(async () => {
       const views = await ctx.legacyBridge.peek<ViewInfo[]>('/views');
-      return views?.filter((view) => view.title === '欢迎').length === 1;
+      return views?.filter((view) => view.title === '我的工作').length === 1;
     }, '欢迎页被重复打开');
 
     // 从欢迎页进入设置时直接展开「模型连接」。
@@ -56,7 +56,7 @@ export default defineCase({
       await ctx.legacyBridge.call(`/views/${view.id}/close`);
     }
     await ctx.expect.poll(
-      async () => (await ctx.text('doc-tabs')).includes('欢迎'),
+      async () => (await ctx.text('doc-tabs')).includes('我的工作'),
       '关闭全部标签后欢迎页没有恢复',
     );
   },

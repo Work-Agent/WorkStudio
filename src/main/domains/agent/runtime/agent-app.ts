@@ -122,6 +122,7 @@ export class AgentApp {
   onChanged: (() => void) | null = null;
   /** 连接状态更新不需要重建会话。 */
   onProviderStateChanged: (() => void) | null = null;
+  private simbalinkName?: string;
   private readonly pageLogins = new Map<string, PageLoginAttempt>();
   private readonly connectionStates = new Map<
     string,
@@ -187,6 +188,14 @@ export class AgentApp {
     // 旧版本发现的模型没有模态字段：补上图片输入，避免历史模型收不到图片。
     if (await app.ensureImageInput()) {
       await runtime.refresh({ allowNetwork: false }).catch(() => null);
+    }
+    const saved = await credentials.read('simbalink').catch(() => undefined);
+    if (
+      saved &&
+      'accountDisplayName' in saved &&
+      typeof saved.accountDisplayName === 'string'
+    ) {
+      app.simbalinkName = saved.accountDisplayName;
     }
     return app;
   }
@@ -554,7 +563,7 @@ export class AgentApp {
     });
     signal.throwIfAborted();
     attempt.waiting = false;
-    await this.applyCredential(providerId, credential);
+    await this.applyCredential(providerId, credential, credential.displayName);
   }
 
   getProviderCatalog(customProviderIds: string[]): ProviderInfoView[] {
@@ -567,7 +576,18 @@ export class AgentApp {
       const state = this.pageLogins.get(provider.id)?.waiting
         ? 'authorizing'
         : this.connectionStates.get(provider.id);
-      return state ? { ...provider, connectionState: state } : provider;
+      const showName =
+        provider.id === 'simbalink' &&
+        provider.configured &&
+        state !== 'expired' &&
+        state !== 'authorizing';
+      return {
+        ...provider,
+        ...(state ? { connectionState: state } : {}),
+        ...(showName && this.simbalinkName
+          ? { accountDisplayName: this.simbalinkName }
+          : {}),
+      };
     });
   }
 
@@ -639,6 +659,7 @@ export class AgentApp {
   async applyCredential(
     providerId: string,
     input: ProviderCredentialInput,
+    displayName?: string,
   ): Promise<void> {
     if (!this.modelRuntime.getProvider(providerId)) {
       throw new Error(`未知供应商：${providerId}`);
@@ -661,7 +682,12 @@ export class AgentApp {
             ...extra,
           }
         : { type: 'api_key', key: access };
-    await this.credentials.modify(providerId, async () => credential);
+    // 显示名只来自本次扫码回调，与凭证一起替换和删除。
+    const name = providerId === 'simbalink' ? displayName : undefined;
+    await this.credentials.modify(providerId, async () =>
+      name ? { ...credential, accountDisplayName: name } : credential,
+    );
+    if (providerId === 'simbalink') this.simbalinkName = name;
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
     await this.modelRuntime
@@ -680,6 +706,7 @@ export class AgentApp {
     this.invalidateOldRequests(providerId);
     this.connectionStates.delete(providerId);
     await this.modelRuntime.logout(providerId);
+    if (providerId === 'simbalink') this.simbalinkName = undefined;
     await this.modelRuntime.refresh({ providers: [providerId] });
     this.onChanged?.();
   }

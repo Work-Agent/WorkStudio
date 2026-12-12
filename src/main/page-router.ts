@@ -58,7 +58,7 @@ export class PageRouter {
   resolve(target: PageTarget): ResolvedPage {
     switch (target.type) {
       case 'welcome':
-        return page('welcome', workUrl('welcome'), '欢迎');
+        return page('welcome', workUrl('welcome'), '我的工作');
       case 'settings': {
         const card =
           target.pageId && target.pageId !== 'home' ? target.pageId : undefined;

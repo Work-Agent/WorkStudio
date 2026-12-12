@@ -1,6 +1,9 @@
 /**
  * 工作区导航：任务、业务入口与资料。
  */
+import { House, Pin } from 'lucide-react';
+import { command } from '../../../../shared/api/bridge.ts';
+import { useViews, useViewCommands } from '../../domains/views.ts';
 import type { SessionMeta } from '../../../../../shared/types.ts';
 import { useResourceReady } from '../../../../shared/api/bridge.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
@@ -40,6 +43,12 @@ export function Sidebar() {
     (group) => group.section === 'resources' && group.definitionId !== 'sites',
   );
   const openTask = useOpenTask();
+  const views = useViews();
+  const activate = useViewCommands();
+  const home = views.find((view) => view.url === 'work://studio/welcome');
+  const favoriteClass =
+    'flex w-full items-center gap-2 rounded-lg px-2.5 h-9 text-[13px] hover:bg-zinc-200/70 dark:hover:bg-zinc-800 aria-[current=page]:bg-[#4F6BED]/12 aria-[current=page]:text-[#405dde] dark:aria-[current=page]:text-[#a9b7ff] focus-visible:ring-2';
+
   const rename = (path: string, name: string): void => {
     if (!workspaceId) return;
     void renameTask(workspaceId, path, name).catch((error: unknown) => {
@@ -64,10 +73,10 @@ export function Sidebar() {
   return (
     <aside
       aria-label="工作区导航"
-      className="flex h-full w-full min-w-0 flex-col bg-zinc-50 dark:bg-[#1a1c1d]"
+      className="flex h-full w-full min-w-0 flex-col bg-[#f8f9fc] dark:bg-[#20232b]"
       data-testid="sidebar"
     >
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-1.5 py-1">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 py-2">
         {collapsed ? (
           <OpenViewsRail />
         ) : (
@@ -75,6 +84,7 @@ export function Sidebar() {
             {view === 'search' && (
               <SearchPanel
                 key={workspaceId}
+                resources={groups}
                 tasks={tasks}
                 activePath={activePath}
                 openTask={openTask}
@@ -83,6 +93,47 @@ export function Sidebar() {
               />
             )}
             <div hidden={view === 'search'}>
+              <section
+                aria-label="常用"
+                className="mb-2 border-b border-zinc-200 pb-3 dark:border-zinc-800"
+              >
+                <h2 className="px-2 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  常用
+                </h2>
+                <button
+                  className={favoriteClass}
+                  type="button"
+                  data-testid="workspace-home"
+                  aria-current={home?.active ? 'page' : undefined}
+                  onClick={() =>
+                    home
+                      ? activate('views.activate', { id: home.id })
+                      : void command('settings', 'pages', 'open', {
+                          pageId: 'welcome',
+                        }).catch((error: Error) =>
+                          notifyError(error.message, 'welcome'),
+                        )
+                  }
+                >
+                  <House className="size-4" />
+                  我的工作
+                </button>
+                {views
+                  .filter((v) => v.pinned && v !== home)
+                  .map((v) => (
+                    <button
+                      type="button"
+                      key={v.id}
+                      title={v.title}
+                      className={favoriteClass}
+                      aria-current={v.active ? 'page' : undefined}
+                      onClick={() => activate('views.activate', { id: v.id })}
+                    >
+                      <Pin className="size-4 shrink-0" />
+                      <span className="truncate">{v.title}</span>
+                    </button>
+                  ))}
+              </section>
               <RecentTasks
                 key={workspaceId}
                 tasks={tasks}

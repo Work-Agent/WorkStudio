@@ -38,10 +38,10 @@ export default defineCase({
     if (view.title !== 'Titan') {
       throw new Error(`默认窗口标题错误：${view.title}`);
     }
-    if (view.sidebarWidth.trim() !== '240px') {
+    if (view.sidebarWidth.trim() !== '225px') {
       throw new Error(`默认侧栏宽度错误：${view.sidebarWidth}`);
     }
-    if (view.resourceWidth.trim() !== '470px') {
+    if (view.resourceWidth.trim() !== '762px') {
       throw new Error(`默认资源宽度错误：${view.resourceWidth}`);
     }
     const urls = await ctx.windowUrls();
@@ -63,13 +63,13 @@ export default defineCase({
         record?.snapshot?.assistantVisible === true &&
         record.snapshot.window?.width === 1440 &&
         record.snapshot.window?.height === view.height &&
-        record.snapshot.globalNav?.width === 56 &&
-        record.snapshot.sidebar?.width === 240 &&
-        record.snapshot.assistantDock?.x === 296 &&
-        record.snapshot.assistantDock?.width === 674 &&
-        record.snapshot.resourcePane?.x === 970 &&
-        record.snapshot.resourceToolbar?.y === 40 &&
-        record.snapshot.resourceContent?.y === 116
+        record.snapshot.globalNav?.width === 61 &&
+        record.snapshot.sidebar?.width === 225 &&
+        record.snapshot.assistantDock?.x === 286 &&
+        record.snapshot.assistantDock?.width === 392 &&
+        record.snapshot.resourcePane?.x === 678 &&
+        record.snapshot.resourceToolbar?.y === 50 &&
+        record.snapshot.resourceContent?.y === 93
       );
     }, '默认布局快照不正确');
   },

@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'welcome',
-    label: '欢迎',
+    label: '我的工作',
     desc: '打开工作区 / 新建文件',
     icon: 'sparkles',
     internal: true,

@@ -9,6 +9,7 @@ import { useActiveWorkspaceId } from './windows.ts';
 
 export interface SceneState {
   sidebarCollapsed?: boolean;
+  splitMode?: import('../../../../shared/layout.ts').SplitMode;
   aiOpen?: boolean;
   aiFloating?: boolean;
   paneWidths?: { left: number; right: number };
@@ -21,6 +22,7 @@ interface LayoutRecord {
 
 const EMPTY: SceneState = {
   sidebarCollapsed: false,
+  splitMode: 'business',
   aiOpen: true,
   aiFloating: false,
   paneWidths: { left: DEFAULT_LEFT_PX, right: DEFAULT_RIGHT_PX },

@@ -333,7 +333,7 @@ export class SettingsModule implements DomainModule {
       {
         id: welcome ? 'welcome' : pageId ? `settings:${pageId}` : 'settings',
         type: 'page',
-        title: welcome ? '欢迎' : pageId === 'plugins' ? '插件' : '设置',
+        title: welcome ? '我的工作' : pageId === 'plugins' ? '插件' : '设置',
         url: welcome ? workUrl('welcome') : workUrl('settings', pageId),
       },
       {

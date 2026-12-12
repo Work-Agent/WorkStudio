@@ -1,8 +1,10 @@
 /** 窗口场景的持久化：只存用户操作结果，不存布局矩形。 */
+import { isSplitMode } from '../../shared/layout.ts';
 import { readJsonFile, writeJson } from './json.ts';
 
 export interface StoredScene {
   sidebarCollapsed?: boolean;
+  splitMode?: import('../../shared/layout.ts').SplitMode;
   aiOpen?: boolean;
   aiFloating?: boolean;
   paneWidths?: { left: number; right: number };
@@ -21,6 +23,7 @@ export function readScenes(file: string): StoredScenes {
       ...(typeof item.sidebarCollapsed === 'boolean'
         ? { sidebarCollapsed: item.sidebarCollapsed }
         : {}),
+      ...(isSplitMode(item.splitMode) ? { splitMode: item.splitMode } : {}),
       ...(typeof item.aiOpen === 'boolean' ? { aiOpen: item.aiOpen } : {}),
       ...(typeof item.aiFloating === 'boolean'
         ? { aiFloating: item.aiFloating }

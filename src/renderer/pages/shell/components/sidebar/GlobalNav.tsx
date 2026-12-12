@@ -3,6 +3,8 @@ import {
   CircleUserRound,
   Download,
   LayoutGrid,
+  Moon,
+  Sun,
   LoaderCircle,
   LogIn,
   Package,
@@ -21,7 +23,7 @@ import type { ViewEntry } from '../../../../../shared/types.ts';
 import { useViewCommands, useViews } from '../../domains/views.ts';
 
 const buttonClass =
-  'flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-md px-0.5 py-1 text-[11px] leading-4 text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] disabled:opacity-50';
+  'flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-md px-0.5 py-1 text-[11px] leading-4 text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] disabled:opacity-50';
 const navigationButtonClass = `${buttonClass} aria-[current=page]:bg-[#4F6BED]/12 aria-[current=page]:text-[#3652ca] dark:aria-[current=page]:text-[#a9b7ff]`;
 
 function isWorkbenchView(view: ViewEntry): boolean {
@@ -43,6 +45,12 @@ type AppUpdate = {
 
 export function GlobalNav() {
   const { account, ready } = useSimbalinkAccount();
+  const appearance = useResource<{ theme: 'light' | 'dark' } | null>(
+    'shell',
+    'appearance',
+    null,
+  );
+  const dark = appearance?.theme === 'dark';
   const [updating, setUpdating] = useState(false);
   const update = useResource<AppUpdate | null>('settings', 'updates', null);
   const updatePending =
@@ -139,7 +147,7 @@ export function GlobalNav() {
     <nav
       aria-label="全局导航"
       data-testid="global-nav"
-      className="shell-global-nav flex flex-col gap-1 border-r border-zinc-200 bg-zinc-100 px-1 py-1.5 dark:border-zinc-800 dark:bg-[#202124]"
+      className="shell-global-nav flex flex-col gap-2 border-r border-zinc-200 bg-[#f1f3f8] px-1.5 py-3 dark:border-zinc-800 dark:bg-[#202124]"
     >
       <button
         type="button"
@@ -148,7 +156,7 @@ export function GlobalNav() {
         aria-current={workbenchActive ? 'page' : undefined}
         onClick={openWorkbench}
       >
-        <LayoutGrid className="size-4" aria-hidden />
+        <LayoutGrid className="size-[18px]" aria-hidden />
         工作台
       </button>
       <button
@@ -158,7 +166,7 @@ export function GlobalNav() {
         aria-current={pluginsActive ? 'page' : undefined}
         onClick={() => openPage('plugins')}
       >
-        <Package className="size-4" aria-hidden />
+        <Package className="size-[18px]" aria-hidden />
         插件
       </button>
       <div className="mt-auto flex flex-col gap-1 border-t border-zinc-200 pt-1.5 dark:border-zinc-800">
@@ -179,7 +187,7 @@ export function GlobalNav() {
             ) : updating || downloading ? (
               <LoaderCircle className="size-4 motion-safe:animate-spin" />
             ) : (
-              <Download className="size-4" />
+              <Download className="size-[18px]" />
             )}
             {updatePending && !updateBusy && (
               <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-[#4F6BED] dark:bg-[#a9b7ff]" />
@@ -188,6 +196,25 @@ export function GlobalNav() {
           <span aria-live="polite" className="whitespace-nowrap">
             {updateLabel}
           </span>
+        </button>
+        <button
+          type="button"
+          data-testid="global-theme"
+          className={buttonClass}
+          title={dark ? '切换到浅色' : '切换到深色'}
+          disabled={!appearance}
+          onClick={() =>
+            void command('shell', 'appearance', 'set', {
+              source: dark ? 'light' : 'dark',
+            }).catch((error: Error) => notifyError(error.message, 'settings'))
+          }
+        >
+          {dark ? (
+            <Sun className="size-[18px]" aria-hidden />
+          ) : (
+            <Moon className="size-[18px]" aria-hidden />
+          )}
+          外观
         </button>
         <button
           type="button"
@@ -203,7 +230,7 @@ export function GlobalNav() {
           }
           onClick={() => openPage()}
         >
-          <Settings className="size-4" aria-hidden />
+          <Settings className="size-[18px]" aria-hidden />
           设置
         </button>
         <button
@@ -214,14 +241,27 @@ export function GlobalNav() {
           aria-current={accountActive ? 'page' : undefined}
           disabled={!ready}
           title={
-            signedIn ? account.authLabel || 'Simbalink 账号' : '登录 Simbalink'
+            signedIn
+              ? account.accountDisplayName ||
+                account.authLabel ||
+                'Simbalink 账号'
+              : '登录 Simbalink'
           }
           onClick={() => openPage('account')}
         >
           {signedIn ? (
-            <CircleUserRound className="size-4" aria-hidden />
+            account.accountDisplayName ? (
+              <span
+                aria-hidden
+                className="grid size-7 place-items-center rounded-full bg-[#dce5ff] font-semibold text-[#354fc5] text-[13px]"
+              >
+                {Array.from(account.accountDisplayName)[0]}
+              </span>
+            ) : (
+              <CircleUserRound className="size-[18px]" aria-hidden />
+            )
           ) : (
-            <LogIn className="size-4" aria-hidden />
+            <LogIn className="size-[18px]" aria-hidden />
           )}
           {accountLabel}
         </button>

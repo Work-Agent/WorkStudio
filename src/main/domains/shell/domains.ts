@@ -7,6 +7,7 @@
  * 这里不出现 Electron 对象，也不依赖 App。
  */
 
+import { isSplitMode } from '../../../shared/layout.ts';
 import type { AppearanceSettings } from '../../../shared/appearance.ts';
 import { resolveAppearance } from '../../../shared/appearance.ts';
 import type { ViewType } from '../../contract.ts';
@@ -671,6 +672,7 @@ export function defineViewsResources(
 
 export interface SceneState {
   sidebarCollapsed?: boolean;
+  splitMode?: import('../../../shared/layout.ts').SplitMode;
   aiOpen?: boolean;
   aiFloating?: boolean;
   paneWidths?: { left: number; right: number };
@@ -698,6 +700,7 @@ export function createLayoutState(): LayoutState {
 function defaultScene(): SceneState {
   return {
     sidebarCollapsed: DEFAULT_UI.sidebarCollapsed,
+    splitMode: 'business',
     aiOpen: DEFAULT_UI.aiOpen,
     aiFloating: DEFAULT_UI.aiFloating,
     paneWidths: { ...DEFAULT_UI.paneWidths },
@@ -712,6 +715,7 @@ function sceneOf(record: LayoutRecord): NativeScene {
 function sceneOfState(scene: SceneState): NativeScene {
   return {
     sidebarCollapsed: scene.sidebarCollapsed,
+    splitMode: scene.splitMode,
     aiOpen: scene.aiOpen,
     aiFloating: scene.aiFloating,
     paneWidths: scene.paneWidths,
@@ -809,6 +813,9 @@ export function defineLayoutResources(
           ...current.scene,
           ...(typeof patch.sidebarCollapsed === 'boolean'
             ? { sidebarCollapsed: patch.sidebarCollapsed }
+            : {}),
+          ...(isSplitMode(patch.splitMode)
+            ? { splitMode: patch.splitMode }
             : {}),
           ...(typeof patch.aiOpen === 'boolean'
             ? { aiOpen: patch.aiOpen }
@@ -925,6 +932,10 @@ export function defineLayoutResources(
           ...current.scene,
           ...(committed.sidebarCollapsed !== undefined
             ? { sidebarCollapsed: committed.sidebarCollapsed }
+            : {}),
+          ...(current.preview?.type === 'pane-resize' &&
+          current.preview.side === 'right'
+            ? { splitMode: 'manual' as const }
             : {}),
           ...(committed.paneWidths ? { paneWidths: committed.paneWidths } : {}),
           ...(committed.floating !== undefined

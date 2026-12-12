@@ -59,7 +59,7 @@
   -webkit-app-region: drag;
   padding-left: calc(0.5rem + var(--titlebar-inset-left, 0px));
   padding-right: calc(0.5rem + var(--titlebar-inset-right, 0px));
-  height: var(--titlebar-height, 2.5rem);
+  height: var(--titlebar-height, 3.125rem);
 }
 
 .titlebar button,
@@ -127,18 +127,18 @@
    主进程 layout 是唯一真相源；ShellLayout 把矩形写成 CSS 变量。
    几何变化只触发样式重算，不触发 React 组件树重渲染。 */
 :root {
-  --wb-titlebar-h: 40px;
-  --wb-workbench-y: 40px;
-  --wb-workbench-h: calc(100dvh - 40px);
-  --wb-global-nav-w: 56px;
-  --wb-sidebar-w: 240px;
+  --wb-titlebar-h: 50px;
+  --wb-workbench-y: 50px;
+  --wb-workbench-h: calc(100dvh - 50px);
+  --wb-global-nav-w: 61px;
+  --wb-sidebar-w: 225px;
   --wb-resource-x: calc(var(--wb-global-nav-w) + var(--wb-sidebar-w));
   --wb-resource-w: calc(100vw - var(--wb-resource-x));
   --wb-resource-toolbar-h: 0px;
-  --wb-tabbar-y: 40px;
-  --wb-tabbar-h: 36px;
-  --wb-content-y: 76px;
-  --wb-content-h: calc(100dvh - 76px);
+  --wb-tabbar-y: 50px;
+  --wb-tabbar-h: 43px;
+  --wb-content-y: 93px;
+  --wb-content-h: calc(100dvh - 93px);
   --wb-splitter-w: 6px;
 }
 

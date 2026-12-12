@@ -147,7 +147,7 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
       fixture.app,
       /^work:\/\/studio\/overlay$/,
     );
-    const recent = shell.getByRole('region', { name: '最近任务' });
+    const recent = shell.getByRole('region', { name: 'AI 任务' });
     const input = assistant.locator('textarea');
     const send = assistant.getByTitle('发送（Enter）');
     const group = assistant.getByRole('group', { name: '可选下一步' });
@@ -256,8 +256,8 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
       recent.getByRole('button', { name: sidebarName, exact: true }),
     ).toBeVisible();
 
-    await assistant.getByTitle('新会话', { exact: true }).click();
-    await expect(assistant.getByText('描述一个任务开始工作')).toBeVisible();
+    await assistant.getByTitle('新建任务', { exact: true }).click();
+    await expect(assistant.getByText('今天想先处理什么？')).toBeVisible();
     await input.fill('帮我核对另一份供应商验收单。');
     await send.click();
     await expect(assistant.getByText('正在核对新的验收材料。')).toBeVisible();

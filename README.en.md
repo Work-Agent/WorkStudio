@@ -149,18 +149,20 @@ The assistant is the primary workspace control. Files provide the evidence for r
 
 The workbench follows “material → processing → checking deliverables”:
 
-| Area                 | Responsibility                                                                                                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Global navigation    | Return to the workbench, manage plugins, check for and install updates, open settings, sign in or view the account                                                                                                      |
-| Title bar            | Switch workspaces, start a task, collapse the sidebar, and search. Search defaults to document contents and also supports file names and tasks                                                                          |
-| Workspace navigation | Resume tasks, browse search results, and expand DingTalk approvals, local documents and saved pages. More than five tasks are grouped by date. The AI reference context action adds materials to the assistant composer |
-| Central assistant    | Conversation tabs, execution state, tool steps and deliverables to inspect                                                                                                                                              |
-| Right-hand materials | Tabs show documents, websites, approvals, welcome and settings. Hover over a local document tab to see its path. Document actions are at the end of the tab bar                                                         |
+| Area                 | Responsibility                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Global navigation    | Return to the workbench, manage plugins, check for updates, switch themes, open settings, sign in or view the account                                              |
+| Title bar            | Switch workspaces and layouts, start a task and search. Content search is the default. Combined search matches file names, tasks, loaded mail and business entries |
+| Workspace navigation | Open My Work and pinned tabs, resume AI tasks and browse apps and materials. More than five tasks are grouped by last message date                                 |
+| Central assistant    | Conversation tabs, execution state, tool steps and deliverables to inspect                                                                                         |
+| Right-hand materials | Tabs show My Work, documents, websites, approvals and settings. Add local documents to the assistant composer for review before sending                            |
 
 Plugins fills the workspace beside the global navigation. Returning to the workbench restores the conversation, draft and open document.
 
 Drag the title bar to move the main window between displays. Web pages retain their address and navigation controls in the materials pane.
-Use the welcome page to switch workspaces, choose a directory, or sign in to Simbalink by scanning with DingTalk. Unavailable directories are identified and custom names survive switching.
+My Work shows daily work and approval shortcuts, unread mail, recently modified documents and assistant reply previews. Switch directories, configure models or sign in to Simbalink with DingTalk here. The greeting includes a name only when the signed-in account supplies one.
+
+Business mode gives materials more space by default. AI mode expands the assistant and focus mode hides it. Each workspace remembers the selected split and manual widths.
 Closing, rereading, bulk closing, switching workspaces and quitting protect drafts with save/discard/cancel. External changes and failed saves preserve drafts and allow saving a copy.
 
 ## 4. Overall architecture

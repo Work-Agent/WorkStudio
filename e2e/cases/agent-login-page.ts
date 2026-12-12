@@ -145,7 +145,7 @@ export default defineCase({
       const callback = new URL(redirectUri);
       callback.searchParams.set('state', state);
       callback.searchParams.set('access_token', 'e2e-page-token');
-      callback.searchParams.set('expires_in', '3600');
+      callback.searchParams.set('display_name', '林晓');
       const response = await fetch(callback, {
         signal: AbortSignal.timeout(5000),
       });
@@ -187,6 +187,9 @@ export default defineCase({
         '第二个窗口没有同步登录状态',
       );
 
+      for (const view of [welcome, otherWelcome]) {
+        await view.expect.text('[data-testid="home-greeting"]', '林晓');
+      }
       // 清理
       await account.evaluate(() => {
         const exit = [
@@ -203,6 +206,19 @@ export default defineCase({
       await otherWelcome.expect.visible(
         '[data-testid="welcome-login-simbalink"]',
       );
+
+      for (const view of [welcome, otherWelcome]) {
+        await ctx.expect.poll(
+          () =>
+            view.evaluate(() =>
+              /^(凌晨|上午|中午|下午|晚上)好$/.test(
+                document.querySelector('[data-testid="home-greeting"]')
+                  ?.textContent ?? '',
+              ),
+            ),
+          '注销后姓名未移除',
+        );
+      }
 
       // 没声明 loginUrl 的供应商不能走页面登录。
       const builtin = (await ctx.evaluate(() =>

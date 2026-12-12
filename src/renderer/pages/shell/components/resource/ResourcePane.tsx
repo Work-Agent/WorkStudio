@@ -6,7 +6,10 @@
  * 不做分栏——文档与网页内容由主进程的原生视图承载（`layout.resourceContent`）。
  */
 import { useEffect, useRef } from 'react';
-import { FileText, Sparkles } from 'lucide-react';
+import { FileText, Sparkles, House, Maximize2, Columns2 } from 'lucide-react';
+import { localDocumentRef } from '../../../../../shared/pages.ts';
+import { useActiveWorkspaceId } from '../../domains/windows.ts';
+import { notifyError } from '../../../../shared/domains/notices.ts';
 import { command } from '../../../../shared/api/bridge.ts';
 import { useViewCommands, useViewsReady } from '../../domains/views.ts';
 import { useLayout } from '../../domains/layout.ts';
@@ -37,6 +40,20 @@ export function ResourcePane() {
 
   const active = views.find((v) => v.active) ?? null;
 
+  const workspaceId = useActiveWorkspaceId();
+  const ref = active && localDocumentRef(active.url);
+  const cite = async () => {
+    if (!ref || !workspaceId) return;
+    try {
+      await command('agent', workspaceId + '/sessions', 'cite', { ref });
+      patch({ aiOpen: true });
+    } catch (error) {
+      notifyError(
+        error instanceof Error ? error.message : String(error),
+        'resources',
+      );
+    }
+  };
   const openAssistant = layout?.sidebar.width !== 0 &&
     scene.aiOpen === false && (
       <button
@@ -75,7 +92,8 @@ export function ResourcePane() {
               id: v.id,
               label: path?.split('/').at(-1) || v.title,
               ...(path ? { tooltip: path } : {}),
-              icon: typeIcon(v.type),
+              icon:
+                v.url === 'work://studio/welcome' ? House : typeIcon(v.type),
               dirty: v.dirty,
               missing: v.missing,
               conflict: v.conflict,
@@ -86,8 +104,33 @@ export function ResourcePane() {
           actions={
             !showAddress && (
               <>
-                <ResourceToolbar active={active} compact />
-                {openAssistant}
+                {ref && (
+                  <button
+                    type="button"
+                    onClick={() => void cite()}
+                    className="flex shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#405dde] hover:bg-blue-50 focus-visible:ring-2 dark:text-[#a9b7ff] dark:hover:bg-zinc-800"
+                    title="将当前文档加入助手输入框"
+                  >
+                    <Sparkles className="size-3.5" aria-hidden />
+                    AI 引用
+                  </button>
+                )}
+                {active?.url !== 'work://studio/welcome' && (
+                  <ResourceToolbar active={active} compact />
+                )}
+                <button
+                  type="button"
+                  className="flex w-8 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 focus-visible:ring-2 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                  title={scene.aiOpen ? '专注查看' : '还原布局'}
+                  aria-label={scene.aiOpen ? '专注查看' : '还原布局'}
+                  onClick={() => patch({ aiOpen: !scene.aiOpen })}
+                >
+                  {scene.aiOpen ? (
+                    <Maximize2 className="size-4" />
+                  ) : (
+                    <Columns2 className="size-4" />
+                  )}
+                </button>
               </>
             )
           }

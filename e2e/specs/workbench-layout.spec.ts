@@ -2,7 +2,6 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import {
   closeApp,
@@ -10,7 +9,7 @@ import {
   shellWindow,
   windowByUrl,
 } from '../support/fixtures.ts';
-import { openBrowser, openResource } from '../support/commands.ts';
+import { openBrowser } from '../support/commands.ts';
 
 test('助手居中，文档标签与网页地址栏使用相应的原生视图布局', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'titan-workbench-layout-'));
@@ -54,7 +53,15 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     await expect(query).toHaveAttribute('placeholder', '搜索文件正文');
     await expect(assistant.getByTestId('assistant-close')).toHaveCount(0);
 
-    await openResource(shell, pathToFileURL(file).href);
+    const home = await windowByUrl(fixture.app, /^work:\/\/studio\/welcome$/);
+    await expect(home.getByTestId('home-greeting')).toHaveText(
+      /^(凌晨|上午|中午|下午|晚上)好$/,
+    );
+    await expect(home.getByTestId('welcome-open-models')).toBeVisible();
+    await expect(
+      home.getByRole('button', { name: /设备 验收记录.txt/ }),
+    ).toBeVisible();
+    await home.getByRole('button', { name: /设备 验收记录.txt/ }).click();
     const tab = shell
       .getByTestId('doc-tabs')
       .getByText('设备 验收记录.txt', { exact: true });
@@ -87,8 +94,25 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     const center = await assistantBounds();
     const right = await resourceTabs.boundingBox();
     expect(right?.x).toBe(center!.x + center!.width);
-    expect(center?.width).toBeGreaterThanOrEqual(right!.width);
-    expect(right?.y).toBe(40);
+    expect(center?.width).toBeLessThan(right!.width);
+    const mode = (name: string) => shell.getByTestId('layout-' + name);
+    await expect(mode('business')).toHaveAttribute('aria-pressed', 'true');
+    await mode('assistant').click();
+    await expect
+      .poll(async () => (await assistantBounds())?.width)
+      .toBeGreaterThan(center!.width);
+    await mode('focus').click();
+    await expect
+      .poll(async () => (await resourceTabs.boundingBox())?.x)
+      .toBe(center!.x);
+    await mode('business').click();
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
+    await expect(tab).toBeVisible();
+    await shell.getByRole('button', { name: 'AI 引用' }).click();
+    await expect(
+      assistant.getByText('设备 验收记录.txt', { exact: true }),
+    ).toBeVisible();
+    expect(right?.y).toBe(50);
 
     await openBrowser(shell, url);
     await expect(shell.getByTestId('resource-url-bar')).toContainText(url);
@@ -97,12 +121,12 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     ).toBeVisible();
     await expect
       .poll(async () => (await resourceTabs.boundingBox())?.y)
-      .toBe(80);
+      .toBe(90);
     await tab.click();
     await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
     await expect
       .poll(async () => (await resourceTabs.boundingBox())?.y)
-      .toBe(40);
+      .toBe(50);
     await expect(shell.getByTestId('resource-tab-actions')).toBeVisible();
 
     const nativeView = async (url: string) =>
@@ -160,6 +184,22 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     });
     await expect(query).toBeFocused();
     await expect(shell.getByTestId('sidebar-grep')).toBeVisible();
+    await shell.getByTestId('search-mode-all').click();
+    await query.fill('验收记录');
+    await expect(
+      shell.getByTestId('sidebar-search').getByText('设备 验收记录.txt'),
+    ).toBeVisible();
+    await query.press('Escape');
+    await shell.getByTestId('workspace-home').click();
+    await expect(shell.getByTestId('workspace-home')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const dark = () =>
+      home.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    const initial = await dark();
+    await shell.getByTestId('global-theme').click();
+    await expect.poll(dark).toBe(!initial);
   } finally {
     await closeApp(fixture, true, true);
     server.close();

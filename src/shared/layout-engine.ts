@@ -24,8 +24,7 @@ import {
   LEFT_MIN_DRAG_PX,
   LEFT_MIN_RATIO,
   RESOURCE_TOOLBAR_HEIGHT,
-  RIGHT_MAX_RATIO,
-  RIGHT_MIN_RATIO,
+  DOCUMENT_MIN_W,
   TABBAR_HEIGHT,
   TITLEBAR_HEIGHT,
 } from './layout.ts';
@@ -63,16 +62,24 @@ function leftPaneWidth(
   );
 }
 
-function rightPaneWidth(
-  windowWidth: number,
+function rightPaneWidth(available: number, target: number): number {
+  const max = Math.max(0, available - ASSISTANT_MIN_W);
+  return Math.round(clamp(target, Math.min(max, DOCUMENT_MIN_W), max));
+}
+
+function dockWidth(
+  ui: UiState,
   available: number,
-  target: number,
+  preview?: InteractionPreview | null,
 ): number {
-  // 窄窗口下让助手至少保有和资料相同的宽度。
-  const max = Math.min(available / 2, windowWidth * RIGHT_MAX_RATIO);
-  return Math.round(
-    clamp(target, Math.min(max, windowWidth * RIGHT_MIN_RATIO), max),
-  );
+  const mode = ui.splitMode ?? 'business';
+  const target =
+    preview?.type === 'pane-resize' && preview.side === 'right'
+      ? (preview.paneWidths?.right ?? ui.paneWidths.right)
+      : mode === 'manual'
+        ? ui.paneWidths.right
+        : available * (mode === 'assistant' ? 0.46 : 0.66);
+  return rightPaneWidth(available, target);
 }
 
 export function computeLayout(input: LayoutInput): LayoutSnapshot {
@@ -90,7 +97,6 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
 
   const collapsed = preview?.sidebarCollapsed ?? ui.sidebarCollapsed;
   const leftTarget = preview?.paneWidths?.left ?? ui.paneWidths.left;
-  const rightTarget = preview?.paneWidths?.right ?? ui.paneWidths.right;
 
   const leftDragging =
     preview?.type === 'pane-resize' && preview.side === 'left';
@@ -119,7 +125,7 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
   const mainWidth = Math.max(0, w - mainX);
   const documentWidth =
     assistantVisible && !ui.aiFloating
-      ? rightPaneWidth(w, mainWidth, rightTarget)
+      ? dockWidth(ui, mainWidth, preview)
       : mainWidth;
   const assistantDock: Rect = {
     x: mainX,
@@ -252,8 +258,8 @@ export function previewPaneResize(
       GLOBAL_NAV_WIDTH -
       leftPaneWidth(windowWidth, ui.paneWidths.left, ui.sidebarCollapsed),
   );
-  const current = rightPaneWidth(windowWidth, available, ui.paneWidths.right);
-  const next = rightPaneWidth(windowWidth, available, current - dx);
+  const current = dockWidth(ui, available);
+  const next = rightPaneWidth(available, current - dx);
   return {
     type: 'pane-resize',
     side: 'right',

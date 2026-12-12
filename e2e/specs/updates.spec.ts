@@ -140,8 +140,9 @@ test('左栏一键更新保留当前页面并延后有未保存内容的安装',
     await markDirty(false);
     await updates.click();
     await expect.poll(probe).toEqual({ downloads: 2, opened: 2 });
-    await expect(workbench.getByTestId('resource-url-bar')).toContainText(
-      '欢迎',
+    await expect(workbench.getByTestId('workspace-home')).toHaveAttribute(
+      'aria-current',
+      'page',
     );
     expect(
       fixture.app

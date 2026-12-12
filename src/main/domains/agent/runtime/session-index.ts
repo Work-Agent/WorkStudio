@@ -188,6 +188,13 @@ export function readSessionMeta(path: string): SessionMeta {
       name = entry.name;
     if (entry.type === 'message') messageCount++;
   }
+  const latest = entries.findLast(
+    (entry) =>
+      entry.type === 'message' &&
+      typeof (entry.message as JsonlMessage | undefined)?.timestamp ===
+        'number',
+  );
+  const updatedAt = (latest?.message as JsonlMessage | undefined)?.timestamp;
   const preview = readSessionPreview(path);
   // 没有显式命名时，用用户首条消息兜底（与写入侧命名规则一致）。
   const firstUser = readFirstUserMessage(entries)
@@ -206,6 +213,7 @@ export function readSessionMeta(path: string): SessionMeta {
     path,
     name: name ?? fallback,
     createdAt,
+    ...(typeof updatedAt === 'number' ? { updatedAt } : {}),
     preview,
     ...(tokens.input || tokens.output ? { tokens } : {}),
     messageCount,

@@ -462,7 +462,12 @@ function AccountCard() {
           {signedIn && (
             <Row
               label="账号"
-              value={account?.authLabel || account?.name || 'Simbalink'}
+              value={
+                account?.accountDisplayName ||
+                account?.authLabel ||
+                account?.name ||
+                'Simbalink'
+              }
             />
           )}
           <div className="mt-2 flex flex-wrap gap-2">

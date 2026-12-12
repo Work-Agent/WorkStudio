@@ -95,7 +95,7 @@ test('左栏按任务数自动分组，任务搜索和自定义标签可继续�
       });
     }, friday.getTime());
     await shell.reload();
-    const recent = shell.getByRole('region', { name: '任务', exact: true });
+    const recent = shell.getByRole('region', { name: 'AI 任务', exact: true });
     await expect(recent.getByTestId('workspace-task')).toHaveCount(2);
     const earlierGroup = recent.getByRole('button', {
       name: '更早 1',

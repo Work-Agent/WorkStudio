@@ -132,6 +132,7 @@ export class ShellModule implements DomainModule {
             showResourceToolbar: Boolean(
               active &&
               !fullWidthResource &&
+              url !== 'work://studio/welcome' &&
               (active.type === 'web' || !localDocumentRef(url)),
             ),
           };

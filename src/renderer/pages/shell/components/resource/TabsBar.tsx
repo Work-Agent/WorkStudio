@@ -163,11 +163,11 @@ export function TabsBar({
   }, [items, onClose, bulkClose, onTogglePin]);
 
   return (
-    <div className="h-9 shrink-0 flex items-stretch bg-zinc-100 dark:bg-[#1A1C1D] border-b border-zinc-200 dark:border-zinc-800 select-none">
+    <div className="h-full shrink-0 flex items-stretch bg-zinc-100 dark:bg-[#1A1C1D] border-b border-zinc-200 dark:border-zinc-800 select-none">
       <button
         onClick={() => scrollByAmount(-1)}
         disabled={!canLeft}
-        className="w-8 shrink-0 flex items-center justify-center border-r border-zinc-200 dark:border-zinc-800/60 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-[#252829] disabled:opacity-30 disabled:cursor-default transition-colors"
+        className="w-8 shrink-0 flex items-center justify-center border-r border-zinc-200 dark:border-zinc-800/60 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-[#252829] disabled:hidden transition-colors"
         title="向左滚动"
       >
         <ChevronLeft className="w-4 h-4" />
@@ -223,7 +223,7 @@ export function TabsBar({
               )}
               {Icon && (
                 <span className="absolute left-1.5 top-1/2 -translate-y-1/2 shrink-0">
-                  <Icon className="w-3 h-3 text-zinc-400 dark:text-zinc-500" />
+                  <Icon className="mr-1 size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
                 </span>
               )}
               <span className="text-[12px] whitespace-nowrap truncate min-w-0 flex-1 text-center flex items-center justify-center gap-1">
@@ -283,7 +283,7 @@ export function TabsBar({
       <button
         onClick={() => scrollByAmount(1)}
         disabled={!canRight}
-        className="w-8 shrink-0 flex items-center justify-center border-l border-zinc-200 dark:border-zinc-800/60 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-[#252829] disabled:opacity-30 disabled:cursor-default transition-colors"
+        className="w-8 shrink-0 flex items-center justify-center border-l border-zinc-200 dark:border-zinc-800/60 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-[#252829] disabled:hidden transition-colors"
         title="向右滚动"
       >
         <ChevronRight className="w-4 h-4" />

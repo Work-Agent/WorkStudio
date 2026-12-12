@@ -3,7 +3,7 @@ import { create } from 'zustand';
 export type SidebarView = 'main' | 'search';
 
 /** 搜索面板内部的检索范围。 */
-export type SearchMode = 'files' | 'content' | 'tasks';
+export type SearchMode = 'all' | 'files' | 'content' | 'tasks';
 
 interface SidebarState {
   view: SidebarView;

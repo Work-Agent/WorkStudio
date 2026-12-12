@@ -16,6 +16,7 @@ import { PRODUCT_NAME } from '../../../../shared/product.ts';
 
 export interface PageLoginCredential {
   accessToken: string;
+  displayName?: string;
   refreshToken?: string;
   expiresIn?: number;
 }
@@ -161,11 +162,13 @@ function credentialOf(url: URL): PageLoginCredential | null {
   };
   const accessToken = pick('access_token', 'accessToken', 'token', 'key');
   if (!accessToken) return null;
+  const displayName = pick('display_name');
   const refreshToken = pick('refresh_token', 'refreshToken');
   const expiresRaw = pick('expires_in', 'expiresIn', 'expires');
   const expiresIn = expiresRaw ? Number(expiresRaw) : undefined;
   return {
     accessToken,
+    ...(displayName && displayName.length <= 100 ? { displayName } : {}),
     ...(refreshToken ? { refreshToken } : {}),
     ...(expiresIn !== undefined && Number.isFinite(expiresIn)
       ? { expiresIn }

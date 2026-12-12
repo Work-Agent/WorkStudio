@@ -1,0 +1,254 @@
+.titan-home {
+  height: 100dvh;
+  overflow: auto;
+  background: var(--biz-surface);
+  color: var(--biz-text);
+  font-size: 14px;
+  --muted: #647084;
+  --blue: #405dde;
+  --pale: #f2f5ff;
+  --line: #e2e5ed;
+  --green: #14835e;
+  --orange: #aa6517;
+}
+.home-inner {
+  max-width: 1100px;
+  margin: auto;
+  padding-bottom: 32px;
+}
+.titan-home .hero {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 150px;
+  padding: 22px 5%;
+  background: linear-gradient(105deg, var(--biz-surface) 10%, var(--pale));
+}
+.titan-home .mountains {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 82%;
+  height: 100%;
+  z-index: -1;
+  mask-image: linear-gradient(90deg, transparent, #000 62%);
+}
+.mountains image {
+  filter: brightness(0) saturate(100%) invert(38%) sepia(48%) saturate(3600%)
+    hue-rotate(215deg);
+}
+.titan-home h1 {
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.5px;
+  margin: 0 0 9px;
+  overflow-wrap: anywhere;
+  max-width: 78%;
+}
+.titan-home section,
+.titan-home .login {
+  margin: 23px 5% 0;
+}
+.titan-home h2 {
+  margin: 0 0 9px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+  font-size: 16px;
+}
+.titan-home button,
+.titan-home summary {
+  cursor: pointer;
+}
+.titan-home button:focus-visible,
+.titan-home summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.titan-home button:hover {
+  background: var(--biz-surface-input);
+  color: var(--blue);
+}
+.titan-home .home-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 9px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.titan-home .home-row:last-child {
+  border-bottom: 0;
+}
+.home-row span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.home-row span,
+.home-row small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.titan-home small,
+.home-row time,
+.titan-home h2 button,
+.titan-home summary,
+.titan-home p {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.titan-home p {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.home-row small {
+  margin-top: 3px;
+}
+.home-row > svg,
+.home-row time {
+  flex: none;
+  color: var(--muted);
+}
+.home-row i {
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 11%, var(--biz-surface));
+  border-radius: 9px;
+  width: 35px;
+  height: 35px;
+  flex: none;
+}
+.home-row .teal {
+  color: var(--green);
+}
+.home-row .purple {
+  color: #9471e2;
+}
+.home-row .orange,
+.home-row em {
+  color: var(--orange);
+}
+.home-row em {
+  font-size: 12px;
+  font-style: normal;
+  white-space: nowrap;
+}
+.home-docs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+}
+.home-docs .home-row,
+.titan-home .login {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  font-size: 13px;
+}
+.home-docs .home-row:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.titan-home .login {
+  width: 90%;
+  background: var(--pale);
+  color: var(--blue);
+}
+.titan-home h2 button,
+.home-tools,
+.home-tools button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.home-tools {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.home-tools button {
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+}
+.titan-home details {
+  margin-top: 15px;
+}
+@media (max-width: 565px) {
+  .home-docs {
+    grid-template-columns: 1fr;
+  }
+  .titan-home .hero {
+    min-height: 120px;
+  }
+  .mountains {
+    opacity: 0.5;
+  }
+  .titan-home h1 {
+    font-size: 22px;
+  }
+  .titan-home .home-row {
+    gap: 8px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 740px) {
+  .titan-home .hero {
+    min-height: 96px;
+    padding-block: 12px;
+  }
+  .titan-home h1 {
+    margin-bottom: 4px;
+  }
+  .titan-home section,
+  .titan-home .login {
+    margin-top: 14px;
+  }
+  .titan-home h2 {
+    margin-bottom: 5px;
+  }
+  .titan-home .home-row {
+    min-height: 52px;
+    padding-block: 6px;
+  }
+  .home-row small {
+    margin-top: 1px;
+  }
+  .home-docs {
+    gap: 8px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .titan-home {
+    --muted: #a0a9ba;
+    --blue: #9badff;
+    --pale: #242b42;
+    --line: #353a47;
+    --green: #5dd49e;
+    --orange: #f7c576;
+  }
+  .mountains {
+    opacity: 0.65;
+  }
+  .mountains image {
+    filter: invert(0.91);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .titan-home button {
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+}

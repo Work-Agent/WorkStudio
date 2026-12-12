@@ -30,24 +30,29 @@ export default defineCase({
     const assistant = await ctx.waitForPage(
       /^(work:\/\/studio\/assistant|.*pages\/assistant\/index\.html)/,
     );
-    /** 文档 chip 只有图标：文件名在悬停提示里，图片走 alt 前缀。 */
+    /** 文档引用显示文件名和插件图标，图片附件走 alt 前缀。 */
     const chipOf = (name: string): Promise<boolean> =>
       assistant.evaluate(
         (target) =>
           [...document.querySelectorAll('[title]')].some(
-            (node) => node.getAttribute('title') === target,
+            (node) =>
+              node.getAttribute('title') === target &&
+              node.textContent?.trim() === target,
           ),
         name,
       );
     const iconShown = (name: string): Promise<boolean> =>
       assistant.evaluate(
-        (target) =>
-          [...document.querySelectorAll('img')].some(
+        (arg) => {
+          const { target, icon } = arg as { target: string; icon: string };
+          return [...document.querySelectorAll('img')].some(
             (node) =>
-              node.getAttribute('alt') === target &&
-              (node.getAttribute('src') ?? '').startsWith('data:image/'),
-          ),
-        name,
+              node.closest('[title]')?.getAttribute('title') === target &&
+              node.getAttribute('src') === icon &&
+              node.naturalWidth > 0,
+          );
+        },
+        { target: name, icon: ICON_URL },
       );
     const imageCount = (): Promise<number> =>
       assistant.evaluate(

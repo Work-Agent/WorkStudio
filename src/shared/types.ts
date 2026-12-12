@@ -103,6 +103,7 @@ export interface ProviderInfoView {
   /** 配置来源：stored / runtime / environment / models_json_key… */
   authSource?: string;
   authLabel?: string;
+  accountDisplayName?: string;
   /** 该供应商支持的认证路线（可配置的）。 */
   authTypes: ProviderAuthType[];
   /** 授权页地址（打开新标签用它；缺省由 baseUrl 推导）。 */
@@ -184,6 +185,9 @@ export type SessionMeta = {
   path: string;
   name: string;
   createdAt: number;
+  updatedAt?: number;
+  /** 最近一次助手文字回复，没有回复时留空。 */
+  reply?: string;
   /** 用户在本工作区为此任务设置的标签。 */
   tags?: string[];
   /** 最后一条助手消息的文本预览（截断）。 */
@@ -222,9 +226,11 @@ export interface UiState {
   __version__: number;
   /** 主题模式。 */
   theme: 'light' | 'dark';
-  /** 右侧 AI 对话面板是否显示。 */
+  /** 停靠时的分栏选择，收起助手不重置。 */
+  splitMode?: import('./layout.ts').SplitMode;
+  /** 助手是否显示。 */
   aiOpen: boolean;
-  /** AI 面板浮动形态：false = 停靠右栏；true = 独立浮层（可拖拽/缩放，仍可收起）。 */
+  /** AI 面板浮动形态：false = 停靠中栏；true = 独立浮层（可拖拽/缩放，仍可收起）。 */
   aiFloating: boolean;
   /** 左栏形态。 */
   sidebarView:

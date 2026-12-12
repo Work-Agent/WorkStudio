@@ -15,10 +15,12 @@ export async function listSessions(
         path: info.path,
         name: info.name ?? meta.name,
         createdAt: info.created.getTime(),
+        updatedAt: meta.updatedAt ?? info.created.getTime(),
+        ...(meta.preview ? { reply: meta.preview } : {}),
         preview: meta.preview || info.firstMessage,
         ...(meta.tokens ? { tokens: meta.tokens } : {}),
         messageCount: info.messageCount,
       };
     })
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }

@@ -349,8 +349,8 @@ export class ShellHost {
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       ...(isMac
         ? {
-            // 40px 标题栏：12px 原生按钮垂直居中；20px 与系统窗口边距一致。
-            trafficLightPosition: { x: 20, y: 14 },
+            // 12px 原生按钮垂直居中；20px 与系统窗口边距一致。
+            trafficLightPosition: { x: 20, y: (TITLEBAR_HEIGHT - 12) / 2 },
           }
         : {
             titleBarOverlay: {
@@ -396,7 +396,7 @@ export class ShellHost {
       {
         id: 'welcome',
         type: 'page',
-        title: '欢迎',
+        title: '我的工作',
         url: this.options.welcomeUrl,
       },
       true,

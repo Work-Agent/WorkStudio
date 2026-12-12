@@ -1,5 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { PanelLeftClose, PanelLeftOpen, Search, SquarePen } from 'lucide-react';
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Plus,
+  Columns2,
+  PanelRight,
+  Maximize2,
+} from 'lucide-react';
 import { FOCUS_WORKSPACE_SEARCH } from '../../../../../shared/channels.ts';
 import { electronAPI } from '../../../../shared/api/runtime.ts';
 import { PRODUCT_NAME } from '../../../../../shared/product.ts';
@@ -9,7 +17,16 @@ import { useSidebarStore, type SearchMode } from '../../domains/sidebar.ts';
 import { useOpenTask } from '../../domains/tasks.ts';
 import { WorkspaceSelect } from './WorkspaceSelect.tsx';
 
+const logoUrl = new URL('../../../../../../build/icon.svg', import.meta.url)
+  .href;
+const layouts = [
+  ['assistant', 'AI 工作模式', PanelRight],
+  ['business', '业务工作模式', Columns2],
+  ['focus', '专注模式', Maximize2],
+] as const;
+
 const modes: { id: SearchMode; label: string; placeholder: string }[] = [
+  { id: 'all', label: '综合', placeholder: '搜索文件、邮件和任务' },
   { id: 'content', label: '内容', placeholder: '搜索文件正文' },
   { id: 'files', label: '文件名', placeholder: '搜索文件名' },
   { id: 'tasks', label: '任务', placeholder: '搜索任务标题' },
@@ -22,6 +39,12 @@ export function TitleBar() {
   const { scene, patch } = useScene();
   const workspaceVisible = useLayout()?.sidebar.width !== 0;
   const openTask = useOpenTask();
+  const layoutMode = !scene.aiOpen
+    ? 'focus'
+    : scene.aiFloating
+      ? null
+      : scene.splitMode;
+
   const {
     view,
     searchMode,
@@ -52,20 +75,27 @@ export function TitleBar() {
   };
 
   const brand = (
-    <span className="ml-2 shrink-0 text-[12px] font-semibold text-zinc-600 dark:text-zinc-400">
+    <span className="ml-1 flex items-center gap-1 shrink-0 text-[17px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+      <img
+        src={logoUrl}
+        alt=""
+        width={30}
+        height={30}
+        className="dark:invert"
+      />
       {PRODUCT_NAME}
     </span>
   );
 
   return (
     <div
-      className={`titlebar items-center gap-2 border-b border-zinc-200 bg-zinc-100 select-none dark:border-zinc-800 dark:bg-[#1a1c1d] ${workspaceVisible ? 'grid grid-cols-[minmax(0,1fr)_minmax(13rem,26rem)_minmax(0,1fr)]' : 'flex'}`}
+      className={`titlebar items-center gap-2 border-b border-zinc-200 bg-[#f6f7fa] select-none dark:border-zinc-800 dark:bg-[#1a1c1d] ${workspaceVisible ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,34vw)_minmax(0,1fr)]' : 'flex'}`}
     >
       {workspaceVisible ? (
         <>
           <div className="flex min-w-0 items-center gap-1">
             {brand}
-            <div className="flex max-w-44 min-w-0 items-center">
+            <div className="flex max-w-40 min-w-0 items-center">
               <WorkspaceSelect />
             </div>
             <button
@@ -147,22 +177,53 @@ export function TitleBar() {
             </div>
             <kbd
               aria-hidden
-              className="hidden shrink-0 rounded border border-zinc-200 px-1 text-[10px] whitespace-nowrap text-zinc-500 lg:inline dark:border-zinc-700 dark:text-zinc-400"
+              className="hidden shrink-0 rounded border border-zinc-200 px-1 text-[10px] whitespace-nowrap text-zinc-500 xl:inline dark:border-zinc-700 dark:text-zinc-400"
             >
               {electronAPI.platform === 'darwin' ? '⌘ K' : 'Ctrl K'}
             </kbd>
           </form>
-          <button
-            type="button"
-            data-testid="workspace-new-task"
-            aria-label="新建任务"
-            title="新建任务"
-            onClick={() => openTask()}
-            className={`${iconButton} justify-self-end gap-1.5 bg-[#4F6BED]/10 px-2 text-[12px] font-semibold whitespace-nowrap text-[#3652ca] hover:bg-[#4F6BED]/20 dark:text-[#a9b7ff]`}
-          >
-            <SquarePen className="size-3.5" aria-hidden />
-            <span className="hidden sm:inline">新建任务</span>
-          </button>
+          <div className="flex items-center justify-self-end gap-2">
+            <div
+              role="group"
+              aria-label="工作台布局"
+              className="flex gap-0.5 rounded-lg bg-zinc-200/60 p-0.5 dark:bg-zinc-800"
+            >
+              {layouts.map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={layoutMode === id}
+                  data-testid={'layout-' + id}
+                  className={
+                    iconButton +
+                    ' w-8 aria-pressed:bg-white aria-pressed:text-[#405dde] aria-pressed:shadow-sm dark:aria-pressed:bg-zinc-700 dark:aria-pressed:text-[#a9b7ff]'
+                  }
+                  onClick={() =>
+                    patch(
+                      id === 'focus'
+                        ? { aiOpen: false }
+                        : { aiOpen: true, aiFloating: false, splitMode: id },
+                    )
+                  }
+                >
+                  <Icon className="size-4" aria-hidden />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              data-testid="workspace-new-task"
+              aria-label="新建任务"
+              title="新建任务"
+              onClick={() => openTask()}
+              className="flex h-8 items-center gap-1.5 rounded-lg bg-[#4965e9] px-3 text-[13px] font-medium whitespace-nowrap text-white hover:bg-[#3351de] focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              <span className="hidden lg:inline">新建任务</span>
+            </button>
+          </div>
         </>
       ) : (
         brand

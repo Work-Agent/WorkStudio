@@ -281,7 +281,9 @@ function GroupBlock({
           {group.label}
         </span>
         <span className="ml-1 shrink-0 text-[11px] text-zinc-400 dark:text-zinc-500">
-          {group.countLabel}
+          {group.definitionId === 'email' && group.count
+            ? '最近 ' + group.countLabel
+            : group.countLabel}
         </span>
         {group.updatedAt > 0 && (
           <span className="ml-1.5 shrink-0 text-[11px] text-zinc-400 dark:text-zinc-500">
@@ -458,6 +460,11 @@ export function ResourceTree({
   );
   return (
     <>
+      {groups.some((group) => group.definitionId !== 'docs') && (
+        <h2 className="px-2 py-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+          业务应用
+        </h2>
+      )}
       <div role="tree" aria-label="业务入口" className="space-y-0.5">
         {groups
           .filter((group) => group.definitionId !== 'docs')
@@ -469,7 +476,7 @@ export function ResourceTree({
             className="size-4 text-zinc-500 dark:text-zinc-400"
             aria-hidden
           />
-          <span className="flex-1">资料</span>
+          <span className="flex-1">工作资料</span>
           <ChevronRight
             className="size-3.5 text-zinc-500 group-open/materials:rotate-90 dark:text-zinc-400"
             aria-hidden

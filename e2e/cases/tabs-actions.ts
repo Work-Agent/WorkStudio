@@ -96,7 +96,7 @@ export default defineCase({
       );
     });
     await ctx.expect.poll(
-      async () => (await ctx.text('doc-tabs')).includes('欢迎'),
+      async () => (await ctx.text('doc-tabs')).includes('我的工作'),
       '全部关闭后欢迎页没有恢复',
     );
   },

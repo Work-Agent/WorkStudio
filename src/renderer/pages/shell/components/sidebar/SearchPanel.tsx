@@ -6,15 +6,106 @@ import { useSidebarStore } from '../../domains/sidebar.ts';
 import { FindList } from './FindList.tsx';
 import { GrepList } from './GrepList.tsx';
 import { taskDateGroups } from '../../domains/tasks.ts';
+import type {
+  ResourceGroup,
+  ResourceNode,
+} from '../../../../../shared/resources.ts';
+import { openResourceNode } from '../../../../shared/domains/resources.ts';
+import { notifyError } from '../../../../shared/domains/notices.ts';
 import { TaskList } from './TaskList.tsx';
 
+function CombinedResults({
+  resources,
+  tasks,
+  query,
+  openTask,
+}: {
+  resources: ResourceGroup[];
+  tasks: SessionMeta[];
+  query: string;
+  openTask: (path: string) => void;
+}) {
+  if (!query)
+    return (
+      <p className="px-2 py-3 text-xs text-zinc-500 dark:text-zinc-400">
+        搜索工作区中的文件名、任务、已加载邮件和业务入口
+      </p>
+    );
+  const results = tasks
+    .filter((task) =>
+      [task.name, task.reply, ...(task.tags ?? [])].some((s) =>
+        s?.toLowerCase().includes(query),
+      ),
+    )
+    .slice(0, 10)
+    .map((task) => ({
+      id: task.path,
+      title: task.name,
+      label: 'AI 任务',
+      open: () => openTask(task.path),
+    }));
+  for (const group of resources) {
+    if (group.section !== 'resources' || group.state !== 'ready') continue;
+    const start = results.length;
+    function visit(nodes: ResourceNode[]) {
+      for (const item of nodes) {
+        if (results.length - start >= 15) return;
+        if (item.state?.disabled) continue;
+        if (item.type === 'dir') {
+          if (item.children) visit(item.children);
+          continue;
+        }
+        if (
+          ![item.title, item.subtitle].some((t) =>
+            t?.toLowerCase().includes(query),
+          )
+        )
+          continue;
+        results.push({
+          id: group.id + item.key,
+          title: item.title,
+          label: group.label,
+          open: () =>
+            void openResourceNode(item).catch((error: Error) =>
+              notifyError(error.message, 'resources'),
+            ),
+        });
+      }
+    }
+    visit(group.roots);
+  }
+  return results.length ? (
+    <>
+      {results.map((row) => (
+        <button
+          type="button"
+          key={row.id}
+          title={row.title}
+          data-workspace-search-result
+          className="block w-full truncate rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-zinc-200 focus-visible:ring-2 dark:hover:bg-zinc-800"
+          onClick={row.open}
+        >
+          {row.title}
+          <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+            {row.label}
+          </span>
+        </button>
+      ))}
+    </>
+  ) : (
+    <p className="p-2 text-xs text-zinc-500">没有匹配的结果</p>
+  );
+}
+
 export function SearchPanel({
+  resources,
   tasks,
   activePath,
   openTask,
   renameTask,
   editTags,
 }: {
+  resources: ResourceGroup[];
   tasks: SessionMeta[];
   activePath: string | null;
   openTask: (path: string) => void;
@@ -68,6 +159,14 @@ export function SearchPanel({
         </button>
       </div>
       <div className="min-h-0 flex-1">
+        {mode === 'all' && (
+          <CombinedResults
+            resources={resources}
+            tasks={tasks}
+            query={query}
+            openTask={openTask}
+          />
+        )}
         {mode === 'files' && <FindList />}
         {mode === 'content' && <GrepList />}
         {mode === 'tasks' && (
