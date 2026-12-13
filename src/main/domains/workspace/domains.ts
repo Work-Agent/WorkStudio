@@ -147,7 +147,7 @@ export class WorkspaceScope {
     const registry = this.registry;
     if (!registry) throw new CallFailure('failed', '注册表未接入');
     if (!workspaceId) throw new CallFailure('failed', '没有当前工作区');
-    const ref = canonicalRef(inputRef);
+    const ref = this.canonical(inputRef);
     const name = refResourceName(workspaceId, ref);
     if (this.opened.has(name)) return;
     this.opened.set(name, { workspaceId, ref, snapshot: null });
@@ -170,7 +170,7 @@ export class WorkspaceScope {
   }
 
   async refreshRef(workspaceId: string, inputRef: string): Promise<unknown> {
-    const ref = canonicalRef(inputRef);
+    const ref = this.canonical(inputRef);
     const name = refResourceName(workspaceId, ref);
     const opened = this.opened.get(name);
     if (!opened) return null;
@@ -188,7 +188,7 @@ export class WorkspaceScope {
   }
 
   closeRef(workspaceId: string, inputRef: string): void {
-    const ref = canonicalRef(inputRef);
+    const ref = this.canonical(inputRef);
     const name = refResourceName(workspaceId, ref);
     this.opened.delete(name);
     const domain = this.registry?.define('workspace');
@@ -198,6 +198,11 @@ export class WorkspaceScope {
       (opened) => opened.ref === ref,
     );
     if (!stillOpen && domain?.resourceOf(ref)) domain.remove(ref);
+  }
+
+  /** 本地 ref → 绝对 `file://`：有传输层时能解析工作区相对路径，否则只归一 file URL。 */
+  private canonical(ref: string): string {
+    return this.transport?.canonical(ref) ?? canonicalRef(ref);
   }
 
   private publish(): void {

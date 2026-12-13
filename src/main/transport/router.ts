@@ -127,7 +127,8 @@ export class TransportRouter {
    * 结构是聚合视图：认领同一 ref 的适配器并发执行，结果按 ref 合并去重。
    * 单个来源失败不拖垮整层，全部失败才把错误抛出来。
    */
-  async ls(ref: string, options?: ListOptions): Promise<Entry[]> {
+  async ls(inputRef: string, options?: ListOptions): Promise<Entry[]> {
+    const ref = this.canonical(inputRef);
     const claimants = this.claimants(ref);
     if (claimants.length === 0) {
       return bound(await this.workspace.ls(ref, options));
@@ -140,7 +141,8 @@ export class TransportRouter {
     return bound(mergeEntries(lists));
   }
 
-  async find(ref: string, query: string): Promise<Entry[]> {
+  async find(inputRef: string, query: string): Promise<Entry[]> {
+    const ref = this.canonical(inputRef);
     const claimants = this.claimants(ref);
     if (claimants.length === 0) {
       return bound(await this.workspace.find(ref, query));
@@ -153,7 +155,8 @@ export class TransportRouter {
     return bound(mergeEntries(lists));
   }
 
-  async read(ref: string, options?: ReadOptions): Promise<Item[]> {
+  async read(inputRef: string, options?: ReadOptions): Promise<Item[]> {
+    const ref = this.canonical(inputRef);
     const projection = (
       options as (ReadOptions & { searchIndex?: true | 'text' }) | undefined
     )?.searchIndex;
@@ -166,7 +169,8 @@ export class TransportRouter {
     return bound(await target.adapter.read(ref, options));
   }
 
-  async grep(ref: string, query: string): Promise<Item[]> {
+  async grep(inputRef: string, query: string): Promise<Item[]> {
+    const ref = this.canonical(inputRef);
     const target = this.resolve(ref);
     if (!target) {
       throw new CallFailure('not_found', `没有可检索的域：${ref}`);
@@ -174,18 +178,25 @@ export class TransportRouter {
     return bound(await target.adapter.grep(ref, query));
   }
 
-  listForContentIndex(ref: string, after: string): Promise<Entry[]> {
-    return this.workspace.listForContentIndex(ref, after);
+  listForContentIndex(inputRef: string, after: string): Promise<Entry[]> {
+    return this.workspace.listForContentIndex(this.canonical(inputRef), after);
+  }
+
+  /** 本地 ref 归一：`file://` / 工作区相对路径 / 绝对路径 → 绝对 `file://`；其余协议原样。 */
+  canonical(ref: string): string {
+    return this.workspace.canonical(ref);
   }
 
   /** 解析打开目标；adapter 不知道窗口，只返回 ref / locator。 */
   async open(ref: string, locator?: string): Promise<OpenTarget> {
-    const target = this.resolve(ref);
+    // 打开前先归一：页面地址、标签身份与插件拿到的 ref 用同一份写法。
+    const canonical = this.canonical(ref);
+    const target = this.resolve(canonical);
     if (target?.adapter.open) {
-      const opened = await target.adapter.open(ref, locator);
+      const opened = await target.adapter.open(canonical, locator);
       if (opened) return opened;
     }
-    return locator ? { ref, locator } : { ref };
+    return locator ? { ref: canonical, locator } : { ref: canonical };
   }
 
   /** 结构操作：重命名 / 删除，只对本地文件有效。 */

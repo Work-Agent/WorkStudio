@@ -72,6 +72,24 @@ export class WorkspaceFiles implements ResourceAdapter {
     return pathToFileURL(resolve(path)).toString();
   }
 
+  /**
+   * 本地 ref 归一：`file://`、工作区相对路径、绝对路径 → 绝对 `file://`。
+   * 其它协议（`sites://`、`work://`、`plugin:` 等）原样返回，由认领它的域解释。
+   *
+   * 页面地址与命令参数都从这里过：同一份文件只有一种写法，标签身份、
+   * 订阅 key 与插件拿到的 ref 才不会各写各的。
+   */
+  canonical(ref: string): string {
+    if (!isLocalRef(ref)) return ref;
+    try {
+      return this.refOf(this.absoluteOf(ref));
+    } catch {
+      // 形如本地路径但解析不了（畸形 file://）：保留原样，让实际使用它的
+      // 域/插件给出具体错误，归一本身不接管校验。
+      return ref;
+    }
+  }
+
   async ls(ref: string, options: ListOptions = {}): Promise<Entry[]> {
     const path = this.pathOf(ref, 'read');
     const info = await stat(path).catch(() => null);
@@ -369,6 +387,19 @@ function isWithin(root: string, path: string): boolean {
 
 function decodeText(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes);
+}
+
+/**
+ * 本地引用：没有协议前缀的路径，或 `file://`、Windows 盘符路径。
+ * `sites://`、`work://`、`web:` 这类交给各自的域，不在这里改写。
+ */
+function isLocalRef(ref: string): boolean {
+  if (!ref) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(ref);
+  if (!scheme) return true;
+  if (scheme[1]!.toLowerCase() === 'file') return true;
+  // `D:\x` / `D:/x` 也会被上一个正则当成协议，按盘符路径放行。
+  return /^[a-z]:[\\/]/i.test(ref);
 }
 
 function globToRegExp(pattern: string): RegExp {

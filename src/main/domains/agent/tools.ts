@@ -304,6 +304,7 @@ export class ToolSurface implements ResourceAccess {
     sessionId?: string,
     toolCallId?: string,
   ): Promise<CommandOutcome> {
+    input = this.canonicalInput(input);
     let result = await this.registry.dispatchCommand(
       address,
       action,
@@ -329,6 +330,17 @@ export class ToolSurface implements ResourceAccess {
       ...outcome,
       stdout: `${outcome.stdout}\n${this.unknownHint(address, workspaceId)}`,
     };
+  }
+
+  /**
+   * 命令输入的 ref 归一：`file://` / 工作区相对路径 / 绝对路径都落到绝对
+   * `file://`。插件只认一种写法，助手用哪种写法都不该改变结果。
+   */
+  private canonicalInput(input: CommandInput): CommandInput {
+    const ref = input.ref;
+    if (typeof ref !== 'string' || !ref) return input;
+    const canonical = this.transport.canonical(ref);
+    return canonical === ref ? input : { ...input, ref: canonical };
   }
 
   /** 工具来源的命令上下文；重试前会用最新的技能集合重建。 */
