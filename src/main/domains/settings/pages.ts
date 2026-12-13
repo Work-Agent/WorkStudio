@@ -67,7 +67,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'skills',
     label: '技能',
-    desc: '已加载清单 · 装载诊断',
+    desc: '已加载清单',
     icon: 'book',
   },
   {

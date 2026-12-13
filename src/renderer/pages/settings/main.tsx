@@ -66,8 +66,6 @@ interface SkillView {
   pluginId?: string;
   scope: string;
   enabled?: boolean;
-  /** 插件技能是否带「提问建议」；missing 时该域禁止提问。 */
-  askGuide?: 'ok' | 'missing' | 'none';
 }
 
 interface ModelConfig {
@@ -1558,7 +1556,6 @@ function SkillsCard() {
       description: string;
       pluginId?: string;
       path?: string;
-      askGuide?: 'ok' | 'missing' | 'none';
     }>;
     disabled?: string[];
   }>('agent', 'skills', { catalog: [], disabled: [] });
@@ -1570,38 +1567,14 @@ function SkillsCard() {
     ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
     scope: '应用',
     enabled: !disabled.has(skill.name),
-    ...(skill.askGuide ? { askGuide: skill.askGuide } : {}),
   }));
-  const [diagnostics, setDiagnostics] = useState<
-    Array<{ type: string; message: string; path?: string }>
-  >([]);
   return (
     <Panel>
       <div className="mb-2 flex justify-end gap-2">
-        <Button
-          onClick={() =>
-            void run<Array<{ type: string; message: string; path?: string }>>(
-              'agent',
-              'skills',
-              'diagnostics',
-            ).then(setDiagnostics)
-          }
-        >
-          诊断
-        </Button>
         <Button onClick={() => void run('agent', 'skills', 'reload')}>
           重新装载
         </Button>
       </div>
-      {diagnostics.length > 0 && (
-        <Section title="装载诊断">
-          {diagnostics.map((item, index) => (
-            <div key={index} className="text-[11px] text-amber-600">
-              {item.type}: {item.message}
-            </div>
-          ))}
-        </Section>
-      )}
       <div className="space-y-1">
         {skills.map((skill) => (
           <div
@@ -1612,14 +1585,6 @@ function SkillsCard() {
               {skill.name}
               {skill.enabled === false && (
                 <span className="text-[10px] text-zinc-400">已停用</span>
-              )}
-              {skill.askGuide === 'missing' && (
-                <span
-                  className="text-[10px] text-amber-600"
-                  title="SKILL.md 缺少「提问建议」节：该域禁止提问"
-                >
-                  缺提问建议
-                </span>
               )}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
