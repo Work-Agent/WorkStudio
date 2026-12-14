@@ -252,3 +252,55 @@
       color 0.15s;
   }
 }
+
+.home-ding:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+.titan-home .home-ding .home-row {
+  border: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.home-ding button {
+  display: flex;
+  align-items: center;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--blue);
+}
+.home-ding .ding-open {
+  flex: 1 0 auto;
+  text-align: left;
+  color: inherit;
+  font-size: 14px;
+  padding-left: 0;
+  gap: 12px;
+}
+.home-ding .ding-related {
+  color: var(--muted);
+  gap: 3px;
+  padding-right: 0;
+}
+.home-ding .ding-late {
+  color: var(--orange);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.ding-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -3px 4px 13px clamp(4px, 10%, 51px);
+}
+.ding-groups button {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  background: var(--pale);
+  color: inherit;
+}
+.ding-groups b {
+  color: var(--blue);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

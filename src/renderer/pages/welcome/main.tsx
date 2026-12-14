@@ -34,6 +34,7 @@ import {
 import { useOpenTask } from '../shell/domains/tasks.ts';
 import { formatTime } from '../shell/components/sidebar/time.ts';
 import '../../shared/styles/index.css';
+import { DingTodos, todosRef } from './DingTodos.tsx';
 import './home.css';
 
 const logoUrl = new URL('../../../../build/icon.svg', import.meta.url).href;
@@ -186,7 +187,13 @@ function Welcome() {
   const related = ding?.roots.find(
     (n) => n.meta?.ref === 'dingtalk-oa://related',
   );
-  const inbox = [daily, related, ...emails].filter(
+  const todos = ding?.roots.find(
+    (n) =>
+      n.meta?.ref === todosRef &&
+      n.meta.todoSummary === true &&
+      !n.state?.disabled,
+  );
+  const inbox = [daily, todos ?? related, ...emails].filter(
     (n): n is ResourceNode => !!n && !n.state?.disabled,
   );
   const authorizing = account?.connectionState === 'authorizing';
@@ -228,6 +235,27 @@ function Welcome() {
         <section>
           <h2>今日工作</h2>
           {inbox.map((node) => {
+            if (node === todos)
+              return (
+                <DingTodos
+                  key={workspaceId + node.key}
+                  open={(ref, title) =>
+                    run(
+                      openResourceNode({
+                        key: ref,
+                        type: 'item',
+                        title,
+                        meta: { ref },
+                      }),
+                    )
+                  }
+                  related={
+                    related && !related.state?.disabled
+                      ? () => run(openResourceNode(related))
+                      : undefined
+                  }
+                />
+              );
             const Icon =
               node === daily
                 ? CalendarCheck
