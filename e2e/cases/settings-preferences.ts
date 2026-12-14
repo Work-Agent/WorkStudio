@@ -8,7 +8,6 @@ export default defineCase({
     await ctx.legacyBridge.call('/settings/open', { pageId: 'preferences' });
     await ctx.evaluate(async () => {
       await window.workStudio.command('settings', 'preferences', 'set', {
-        locale: 'zh-CN',
         proxyMode: 'manual',
         proxyUrl: 'http://127.0.0.1:7890',
       });
@@ -17,11 +16,9 @@ export default defineCase({
       const value = (await ctx.evaluate(() =>
         window.workStudio.subscribe('settings', 'preferences'),
       )) as {
-        locale?: string;
         proxy?: { type?: string; url?: string };
       };
       return (
-        value.locale === 'zh-CN' &&
         value.proxy?.type === 'manual' &&
         value.proxy.url === 'http://127.0.0.1:7890'
       );

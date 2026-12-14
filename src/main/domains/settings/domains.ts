@@ -69,7 +69,6 @@ export function definePagesResource(
 // ─── preferences ─────────────────────────────────────────────
 
 export interface PreferencesState {
-  locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
@@ -78,7 +77,6 @@ export interface PreferencesState {
 }
 
 export interface PreferenceValues {
-  locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
@@ -88,7 +86,6 @@ export interface PreferenceValues {
 
 export function createPreferencesState(): PreferencesState {
   return {
-    locale: null,
     proxy: { type: 'system' },
     updateSource: 'cos',
     updateMode: 'auto',
@@ -105,7 +102,6 @@ export function definePreferencesResource(
 ): void {
   const resource = registry.define('settings').resource('preferences');
   const snapshot = (): PreferenceValues => ({
-    locale: state.locale,
     proxy: state.proxy,
     updateSource: state.updateSource,
     updateMode: state.updateMode,
@@ -116,7 +112,6 @@ export function definePreferencesResource(
   resource.command('set', {
     summary: '更新全局偏好',
     args: {
-      locale: { type: 'string' },
       proxyMode: { enum: ['direct', 'system', 'manual'] },
       proxyUrl: { type: 'string' },
       updateSource: { type: 'string' },
@@ -127,7 +122,6 @@ export function definePreferencesResource(
       showActivity: { type: 'boolean' },
     },
     run: (input) => {
-      if (typeof input.locale === 'string') state.locale = input.locale;
       if (input.proxyMode === 'direct' || input.proxyMode === 'system') {
         state.proxy = { type: input.proxyMode };
       }
@@ -161,7 +155,6 @@ export function definePreferencesResource(
       const values = snapshot();
       persist?.(values);
       resource.patch({
-        locale: values.locale,
         proxy: values.proxy,
         updateSource: values.updateSource,
         updateMode: values.updateMode,

@@ -182,7 +182,6 @@ export class SettingsModule implements DomainModule {
 
     const preferences = readUserPreferences(this.options.layout);
     clearLegacyGithubToken(this.options.layout);
-    this.preferences.locale = preferences.locale;
     this.preferences.proxy = preferences.proxy;
     this.preferences.updateSource = preferences.updateSource;
     this.preferences.updateMode = preferences.updateMode;
@@ -283,7 +282,6 @@ export class SettingsModule implements DomainModule {
     this.offUpdates?.();
     this.offUpdates = null;
     this.settings.pages.clear();
-    this.preferences.locale = null;
     this.preferences.proxy = { type: 'direct' };
     this.preferences.updateSource = 'cos';
     this.preferences.updateMode = 'auto';

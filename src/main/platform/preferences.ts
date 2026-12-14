@@ -65,7 +65,6 @@ export const DEFAULT_WEB_SEARCH: WebSearchPreferences = {
 };
 
 export interface UserPreferences {
-  locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
@@ -193,7 +192,6 @@ export function parseResolvedProxy(result: string): string | null {
 export function readUserPreferences(layout: StorageLayout): UserPreferences {
   const raw = readNamespace(layout.userSettingsFile, SETTINGS_NAMESPACE);
   return {
-    locale: typeof raw['locale'] === 'string' ? raw['locale'] : null,
     proxy: parseProxySetting(raw['proxy']),
     updateSource: raw['updateSource'] === 'github' ? 'github' : 'cos',
     updateMode: raw['updateMode'] === 'manual' ? 'manual' : 'auto',

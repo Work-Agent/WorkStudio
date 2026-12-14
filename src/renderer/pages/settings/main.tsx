@@ -164,7 +164,6 @@ const DEFAULT_WEB_SEARCH: WebSearchView = {
 
 interface PreferencesView {
   theme: 'light' | 'dark';
-  locale: string | null;
   proxy: ProxySetting;
   updateSource: UpdateSource;
   updateMode: UpdateMode;
@@ -1689,20 +1688,17 @@ function ResourcesCard() {
 function PreferencesCard() {
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
-    locale: null,
     proxy: { type: 'system' },
     updateSource: 'cos',
     updateMode: 'auto',
     showActivity: false,
   });
-  const [locale, setLocale] = useState('');
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
   const [systemProxy, setSystemProxy] = useState<string | null>();
   const [search, setSearch] = useState<WebSearchView>(DEFAULT_WEB_SEARCH);
   const [domains, setDomains] = useState('');
   useEffect(() => {
-    setLocale(preferences.locale ?? '');
     setProxyType(preferences.proxy.type);
     setProxyUrl(
       preferences.proxy.type === 'manual' ? preferences.proxy.url : '',
@@ -1742,9 +1738,6 @@ function PreferencesCard() {
     });
   };
   const manual = proxyType === 'manual';
-  const saveLocale = (): void => {
-    void run('settings', 'preferences', 'set', { locale: locale.trim() });
-  };
   const saveProxy = (type: ProxySetting['type'], url = proxyUrl): void => {
     const trimmed = url.trim();
     if (type === 'manual' && !trimmed) return;
@@ -1764,19 +1757,6 @@ function PreferencesCard() {
   return (
     <Panel>
       <Section title="应用默认">
-        <div className="mt-2 flex items-center gap-2 text-[12px]">
-          语言
-          <input
-            value={locale}
-            onChange={(event) => setLocale(event.target.value)}
-            onBlur={saveLocale}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') saveLocale();
-            }}
-            placeholder="跟随系统"
-            className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-1 dark:border-[#303436] dark:bg-[#1c1e1f]"
-          />
-        </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
           代理
           <Button
@@ -2113,7 +2093,6 @@ function UpdatesCard() {
   });
   const preferences = useResource<PreferencesView>('settings', 'preferences', {
     theme: 'dark',
-    locale: null,
     proxy: { type: 'system' },
     updateSource: 'cos',
     updateMode: 'auto',
