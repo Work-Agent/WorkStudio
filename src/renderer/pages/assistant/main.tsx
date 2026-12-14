@@ -659,6 +659,48 @@ function Assistant() {
     setImages((current) => [...current, ...accepted].slice(0, MAX_IMAGES));
   };
 
+  /** 把一条消息交给会话：乐观气泡先行，发送失败时撤掉气泡并提示。 */
+  const dispatch = async (
+    full: string,
+    attachments: ImageAttachment[],
+    mode: 'prompt' | 'steer' | 'followUp',
+  ): Promise<boolean> => {
+    const api = bridge;
+    if (!api) return false;
+    const queued = streaming || Boolean(agent?.isStreaming);
+    pushOptimistic(full, queued, attachments);
+    const payload = {
+      text: full,
+      ...(attachments.length > 0 ? { images: attachments } : {}),
+    };
+    // 后台未就绪时 bridge.cmd 会直接 reject，按发送失败处理，别让气泡卡住。
+    let result: CommandResponse<unknown>;
+    try {
+      result = queued
+        ? await api.cmd(
+            mode === 'followUp' ? 'session.followUp' : 'session.steer',
+            payload,
+          )
+        : await api.cmd('session.prompt', {
+            ...payload,
+            newSession: !activePath,
+            activeSkills: selectedSkills,
+          });
+    } catch (error) {
+      result = {
+        ok: false,
+        error: {
+          code: 'failed',
+          message: error instanceof Error ? error.message : '消息发送失败',
+        },
+      };
+    }
+    if (result.ok) return true;
+    clearNewTask();
+    notifyError(result.error.message || '消息发送失败', 'agent');
+    return false;
+  };
+
   const submit = async (
     mode: 'prompt' | 'steer' | 'followUp' = 'prompt',
   ): Promise<void> => {
@@ -703,42 +745,12 @@ function Assistant() {
     setCommandTag(null);
     setImages([]);
     setFiles([]);
-    const queued = streaming || Boolean(agent?.isStreaming);
-    pushOptimistic(full, queued, attachments);
-    const payload = {
-      text: full,
-      ...(attachments.length > 0 ? { images: attachments } : {}),
-    };
-    // 后台未就绪时 bridge.cmd 会直接 reject，按发送失败处理，别让气泡卡住。
-    let result: CommandResponse<unknown>;
-    try {
-      result = queued
-        ? await api.cmd(
-            mode === 'followUp' ? 'session.followUp' : 'session.steer',
-            payload,
-          )
-        : await api.cmd('session.prompt', {
-            ...payload,
-            newSession: !activePath,
-            activeSkills: selectedSkills,
-          });
-    } catch (error) {
-      result = {
-        ok: false,
-        error: {
-          code: 'failed',
-          message: error instanceof Error ? error.message : '消息发送失败',
-        },
-      };
-    }
-    if (result.ok) return;
-    // 发送失败：撤掉乐观气泡并把内容交还输入框，避免消息卡在“发送中”。
+    if (await dispatch(full, attachments, mode)) return;
+    // 发送失败：把内容交还输入框，避免消息卡在“发送中”。
     // 用函数式更新，避免覆盖失败前用户新输入的内容。
-    clearNewTask();
     setText((current) => current || value);
     setImages((current) => (current.length > 0 ? current : attachments));
     setFiles((current) => (current.length > 0 ? current : files));
-    notifyError(result.error.message || '消息发送失败', 'agent');
   };
 
   const applyCompletion = (name: string): void => {
@@ -768,6 +780,15 @@ function Assistant() {
     input.focus();
     input.setSelectionRange(filled.length, filled.length);
     input.scrollTop = input.scrollHeight;
+  };
+
+  const canSendSuggestion = Boolean(agent?.configured) && !loginRequired;
+  /** 建议选项点击即发：只发这条建议，输入框里的草稿与待发附件原样保留。 */
+  const sendSuggestion = async (prompt: string): Promise<void> => {
+    if (!canSendSuggestion) return;
+    // 建议是「下一步」：上一轮还在跑时排队等它结束，不打断。
+    // 失败（含运行中点「停止生成」把排队消息丢掉）只撤气泡并提示，内容不进输入框。
+    await dispatch(prompt, [], 'followUp');
   };
 
   /** 待答卡应答：结果写回会话，等着的工具随之返回。 */
@@ -1140,18 +1161,13 @@ function Assistant() {
                 type="button"
                 key={prompt}
                 className="rounded-lg border border-zinc-200 px-3 py-2 text-left hover:bg-zinc-50 focus-visible:ring-2 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                onClick={() => {
-                  setText((previous) =>
-                    previous ? previous + '\n' + prompt : prompt,
-                  );
-                  textareaRef.current?.focus();
-                }}
+                onClick={() => void sendSuggestion(prompt)}
               >
                 {prompt}
               </button>
             ))}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              选择建议可填入输入框，确认后发送。
+              点击建议会直接发送。
             </p>
           </div>
         )}
@@ -1168,7 +1184,7 @@ function Assistant() {
             savedPages={savedPages.get(i)}
             onOpenSavedPage={openSavedPage}
             showNextSteps={Boolean(message.entryId) || !streaming}
-            onSelectNextStep={canFillNextStep ? fillNextStep : undefined}
+            onSelectNextStep={canSendSuggestion ? sendSuggestion : undefined}
             onFork={(entryId) => {
               if (
                 window.confirm('从这条消息创建分支？当前会话会切换为分支会话。')

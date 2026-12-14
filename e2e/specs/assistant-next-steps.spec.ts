@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { closeApp, launchApp, windowByUrl } from '../support/fixtures.ts';
 
-test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿', async () => {
+test('助手首轮自动命名，保留手动标题，Tab 填入与点击即发', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ws-assistant-next-steps-'));
   const provider = 'next-steps-fixture';
   const model = 'next-steps-model';
@@ -157,7 +157,6 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
     const preview = assistant.getByTestId('assistant-next-step-preview');
     const temporaryTab = assistant.getByTitle('新任务', { exact: true });
     const automaticTab = assistant.getByTitle(automaticTitle, { exact: true });
-    const first = group.getByRole('button', { name: options[0]!.label });
     const second = group.getByRole('button', { name: options[1]!.label });
     await input.fill('整理验收资料。');
     await send.click();
@@ -217,22 +216,14 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
     await expect(input).toBeFocused();
     await expect(preview).toHaveCount(0);
     expect(requests).toHaveLength(1);
-    await first.click();
-    await expect(input).toHaveValue(options[0]!.prompt);
-    await expect(input).toBeFocused();
-    await second.press('Enter');
-    await expect(input).toHaveValue(options[1]!.prompt);
-    await input.fill('只处理昨天的材料。');
-    await first.click();
-    const draft = '只处理昨天的材料。\n\n' + options[0]!.prompt;
-    await expect(input).toHaveValue(draft);
-    expect(requests).toHaveLength(1);
 
-    await send.click();
+    // 点击建议直接发送：只发这条建议，Tab 填入的草稿原样留在输入框。
+    await second.click();
     await expect(assistant.getByText('收到补充要求。')).toBeVisible();
     await expect(progress).toHaveCount(0);
     expect(requests).toHaveLength(2);
-    expect(requests[1]?.draft).toBe(draft);
+    expect(requests[1]?.draft).toBe(options[1]!.prompt);
+    await expect(input).toHaveValue(options[0]!.prompt);
     await expect(group).toHaveCount(1);
     await expect(preview).toHaveCount(0);
     await expect(assistant.locator('body')).not.toContainText('invalid-json');
@@ -284,6 +275,17 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
     await expect(manualTab).toBeVisible();
     await expect(assistant.locator('body')).not.toContainText('应保留手动名称');
     expect(requests).toHaveLength(4);
+
+    // 空状态示例同样点击即发。
+    const example = '梳理今天需要我跟进的工作';
+    await assistant
+      .getByRole('button', { name: '新建会话', exact: true })
+      .click();
+    await expect(assistant.getByText('今天想先处理什么？')).toBeVisible();
+    await assistant.getByRole('button', { name: example, exact: true }).click();
+    await expect(assistant.getByText('正在核对新的验收材料。')).toBeVisible();
+    expect(requests).toHaveLength(5);
+    expect(requests[4]?.draft).toBe(example);
   } finally {
     finishReply.resolve();
     finishManualReply.resolve();
