@@ -7,6 +7,7 @@
  * 这里不出现 Electron 对象，也不依赖 App。
  */
 
+import { isAbsolute } from 'node:path';
 import { isSplitMode } from '../../../shared/layout.ts';
 import type { AppearanceSettings } from '../../../shared/appearance.ts';
 import { resolveAppearance } from '../../../shared/appearance.ts';
@@ -1070,10 +1071,20 @@ export function defineNativeResource(
   resource.snapshot(() => ({ available: Boolean(host) }));
   resource.command('saveFile', {
     summary: '弹出保存对话框',
-    args: { name: { type: 'string' } },
+    args: {
+      name: { type: 'string' },
+      // 可选默认目录：只影响对话框打开位置，不改变令牌与写入语义。
+      directory: { type: 'string' },
+    },
     run: async (input, ctx) => {
+      const directory =
+        typeof input.directory === 'string' ? input.directory.trim() : '';
+      if (directory && !isAbsolute(directory)) {
+        throw new CallFailure('invalid', '默认目录必须是绝对路径');
+      }
       const target = await host?.showSaveDialog(
         typeof input.name === 'string' ? input.name : '',
+        directory || undefined,
       );
       if (!target) return { cancelled: true };
       // 插件来源只拿到一次性 token，绝对路径不出主进程。

@@ -21,6 +21,7 @@ import type { BrowserWindowConstructorOptions, WebContents } from 'electron';
 import type { Origins } from '../../ipc/origins.ts';
 import type { ViewType } from '../../contract.ts';
 import { CallFailure } from '../../contract.ts';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { LayoutSnapshot } from '../../../shared/types.ts';
@@ -463,10 +464,21 @@ export class ShellHost {
   }
 
   /** 保存对话框：只返回用户选定的目标路径，是否真的写入由调用方决定。 */
-  async showSaveDialog(defaultName?: string): Promise<string | null> {
+  async showSaveDialog(
+    defaultName?: string,
+    directory?: string,
+  ): Promise<string | null> {
+    // 传入默认目录时只取 basename，名称里的路径分隔符不能把位置带出
+    // 目录；"." 与 ".." 不能作为文件名，直接丢弃。未传目录时保持原行为。
+    let defaultPath = defaultName ?? '';
+    if (directory) {
+      const name = basename(defaultName ?? '');
+      const safeName = name === '.' || name === '..' ? '' : name;
+      defaultPath = safeName ? join(directory, safeName) : directory;
+    }
     const options = {
       title: '保存文件',
-      ...(defaultName ? { defaultPath: defaultName } : {}),
+      ...(defaultPath ? { defaultPath } : {}),
     };
     const window = BrowserWindow.getFocusedWindow() ?? this.workbench;
     const result = window
