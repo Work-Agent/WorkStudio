@@ -134,6 +134,7 @@
   --wb-sidebar-w: 225px;
   --wb-resource-x: calc(var(--wb-global-nav-w) + var(--wb-sidebar-w));
   --wb-resource-w: calc(100vw - var(--wb-resource-x));
+  --wb-resource-toolbar-y: 93px;
   --wb-resource-toolbar-h: 0px;
   --wb-tabbar-y: 50px;
   --wb-tabbar-h: 43px;
@@ -174,7 +175,7 @@
 .shell-resource-toolbar {
   position: absolute;
   left: var(--wb-resource-x);
-  top: var(--wb-workbench-y);
+  top: var(--wb-resource-toolbar-y);
   width: var(--wb-resource-w);
   height: var(--wb-resource-toolbar-h);
   z-index: 10;

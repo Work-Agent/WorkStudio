@@ -29,8 +29,13 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     JSON.stringify({ workspaceId: id }),
   );
 
-  const server = createServer((_request, response) => {
+  let finishSlowPage: (() => void) | undefined;
+  const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'text/html');
+    if (request.url === '/slow') {
+      finishSlowPage = () => response.end('<h1>Slow</h1>');
+      return;
+    }
     response.end('<title>浏览验收资料</title><h1>浏览验收资料</h1>');
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -119,9 +124,13 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     await expect(
       shell.getByRole('button', { name: '后退', exact: true }),
     ).toBeVisible();
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
     await expect
-      .poll(async () => (await resourceTabs.boundingBox())?.y)
-      .toBe(90);
+      .poll(
+        async () =>
+          (await shell.locator('.shell-resource-toolbar').boundingBox())?.y,
+      )
+      .toBe(right!.y + right!.height);
     await tab.click();
     await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
     await expect
@@ -143,6 +152,25 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
           ? { bounds: view.getBounds(), visible: view.getVisible() }
           : null;
       }, url);
+    // 较早打开的网页迟到，已切回的文档必须保持可见。
+    const slowUrl = url + 'slow';
+    await openBrowser(shell, slowUrl);
+    await expect(shell.getByText('正在打开…', { exact: true })).toBeVisible();
+    await expect.poll(() => Boolean(finishSlowPage)).toBe(true);
+    await tab.click();
+    await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
+    finishSlowPage?.();
+    await expect
+      .poll(async () => (await nativeView(slowUrl))?.visible)
+      .toBe(false);
+    const documentPage = await windowByUrl(
+      fixture.app,
+      /^plugin:\/\/text-editor\/content/,
+    );
+    await expect
+      .poll(async () => (await nativeView(documentPage.url()))?.visible)
+      .toBe(true);
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
     const assistantUrl = assistant.url();
     const currentAssistant = await nativeView(assistantUrl);
     await shell.getByTestId('global-plugins').click();
@@ -175,6 +203,32 @@ test('助手居中，文档标签与网页地址栏使用相应的原生视图�
     await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
     await expect(tab).toBeVisible();
 
+    await shell.getByTestId('global-plugins').click();
+    await manager.locator('[data-plugin-id="text-editor"]').first().click();
+    await windowByUrl(fixture.app, /^plugin:\/\/text-editor\/settings/);
+    await expect(shell.getByTestId('sidebar')).toBeVisible();
+    await expect.poll(() => nativeView(assistantUrl)).toEqual(currentAssistant);
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
+    await expect(shell.getByTestId('global-workbench')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    // 配置页和打开的文件属于同一个插件，通过分组返回原文档。
+    await shell
+      .getByTestId('doc-tabs')
+      .locator('[data-plugin-group="text-editor"]')
+      .click();
+    const overlay = await windowByUrl(
+      fixture.app,
+      /^work:\/\/studio\/overlay$/,
+    );
+    await overlay
+      .getByTestId('view-group-menu')
+      .getByText('设备 验收记录.txt', { exact: true })
+      .click();
+    await expect(tab).toBeVisible();
+    await expect.poll(() => resourceTabs.boundingBox()).toEqual(right);
+    await expect(shell.getByTestId('resource-url-bar')).toHaveCount(0);
     await fixture.app.evaluate(({ Menu }) => {
       const item = Menu.getApplicationMenu()
         ?.items.find((item) => item.label === '视图')

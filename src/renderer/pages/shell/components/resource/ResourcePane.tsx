@@ -6,7 +6,7 @@
  * 不做分栏——文档与网页内容由主进程的原生视图承载（`layout.resourceContent`）。
  */
 import { useEffect, useRef } from 'react';
-import { FileText, Sparkles, House, Maximize2, Columns2 } from 'lucide-react';
+import { FileText, Sparkles, Maximize2, Columns2 } from 'lucide-react';
 import { localDocumentRef } from '../../../../../shared/pages.ts';
 import { useActiveWorkspaceId } from '../../domains/windows.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
@@ -14,12 +14,13 @@ import { command } from '../../../../shared/api/bridge.ts';
 import { useViewCommands, useViewsReady } from '../../domains/views.ts';
 import { useLayout } from '../../domains/layout.ts';
 import { useScene } from '../../domains/scene.ts';
-import { documentPath, ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
-import { typeIcon } from './typeIcon.ts';
+import { ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
+import { useViewGroups } from './viewGroups.tsx';
 import { TabsBar } from './TabsBar.tsx';
 
 export function ResourcePane() {
   const { views, ready } = useViewsReady();
+  const groups = useViewGroups(views, 'tabs');
   const runViewCommand = useViewCommands();
   const { scene, patch } = useScene();
   const layout = useLayout();
@@ -71,14 +72,6 @@ export function ResourcePane() {
 
   return (
     <>
-      {showAddress && (
-        <div className="shell-resource-toolbar flex items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-2 dark:border-zinc-800 dark:bg-[#1a1c1d]">
-          <div className="min-w-0 flex-1">
-            <ResourceToolbar active={active} />
-          </div>
-          {openAssistant}
-        </div>
-      )}
       {/* ── 统一标签栏 ── */}
       <div className="shell-tabbar">
         <TabsBar
@@ -86,21 +79,7 @@ export function ResourcePane() {
           onAdd={() =>
             void command('settings', 'pages', 'open', { pageId: 'welcome' })
           }
-          items={views.map((v) => {
-            const path = documentPath(v);
-            return {
-              id: v.id,
-              label: path?.split('/').at(-1) || v.title,
-              ...(path ? { tooltip: path } : {}),
-              icon:
-                v.url === 'work://studio/welcome' ? House : typeIcon(v.type),
-              dirty: v.dirty,
-              missing: v.missing,
-              conflict: v.conflict,
-              pinned: v.pinned,
-              error: v.state === 'error',
-            };
-          })}
+          items={groups}
           actions={
             !showAddress && (
               <>
@@ -118,23 +97,25 @@ export function ResourcePane() {
                 {active?.url !== 'work://studio/welcome' && (
                   <ResourceToolbar active={active} compact />
                 )}
-                <button
-                  type="button"
-                  className="flex w-8 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 focus-visible:ring-2 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                  title={scene.aiOpen ? '专注查看' : '还原布局'}
-                  aria-label={scene.aiOpen ? '专注查看' : '还原布局'}
-                  onClick={() => patch({ aiOpen: !scene.aiOpen })}
-                >
-                  {scene.aiOpen ? (
-                    <Maximize2 className="size-4" />
-                  ) : (
-                    <Columns2 className="size-4" />
-                  )}
-                </button>
+                {layout?.sidebar.width !== 0 && (
+                  <button
+                    type="button"
+                    className="flex w-8 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 focus-visible:ring-2 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                    title={scene.aiOpen ? '专注查看' : '还原布局'}
+                    aria-label={scene.aiOpen ? '专注查看' : '还原布局'}
+                    onClick={() => patch({ aiOpen: !scene.aiOpen })}
+                  >
+                    {scene.aiOpen ? (
+                      <Maximize2 className="size-4" />
+                    ) : (
+                      <Columns2 className="size-4" />
+                    )}
+                  </button>
+                )}
               </>
             )
           }
-          active={active?.id ?? ''}
+          active={groups.find((g) => g.active)?.id ?? ''}
           onSelect={(id) => runViewCommand('views.activate', { id })}
           onClose={(id) => runViewCommand('views.close', { id })}
           onTogglePin={(id) => runViewCommand('views.togglePin', { id })}
@@ -151,8 +132,24 @@ export function ResourcePane() {
         />
       </div>
 
+      {showAddress && (
+        <div className="shell-resource-toolbar flex items-center gap-2 border-b border-zinc-200 bg-zinc-100 px-2 dark:border-zinc-800 dark:bg-[#1a1c1d]">
+          <div className="min-w-0 flex-1">
+            <ResourceToolbar active={active} />
+          </div>
+          {openAssistant}
+        </div>
+      )}
       {/* ── 内容区：仅空态占位；视图内容全部由 WebContentsView 覆盖 ── */}
       <div className="shell-resource-content overflow-hidden">
+        {active?.state === 'loading' && (
+          <div
+            role="status"
+            className="flex h-full items-center justify-center text-xs text-zinc-500 dark:text-zinc-400"
+          >
+            正在打开…
+          </div>
+        )}
         {views.length === 0 && (
           <div className="pointer-events-none h-full flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-600 text-[12px] gap-2 px-6 text-center">
             <FileText className="w-6 h-6 opacity-50" />

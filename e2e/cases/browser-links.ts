@@ -58,9 +58,42 @@ export default defineCase({
       await home.evaluate(() => document.getElementById('blank')?.click());
       const popup = await ctx.waitForPage(/\/popup/);
       await popup.expect.text('#page', 'POPUP');
+      const activeWeb = async (url: string) =>
+        ctx.evaluate(async (target) => {
+          const ws = window.workStudio.workspaceId;
+          const views = (await window.workStudio.subscribe(
+            'shell',
+            `${ws}/views`,
+          )) as Array<{ id: string; active: boolean; url: string }>;
+          const browser = (await window.workStudio.subscribe(
+            'browser',
+            `${ws}/tabs`,
+          )) as { activeId: string };
+          const active = views.filter((view) => view.active);
+          return (
+            active.length === 1 &&
+            active[0]?.url === target &&
+            active[0]?.id === browser.activeId
+          );
+        }, url);
+      await ctx.expect.poll(
+        () => activeWeb(`${origin}/popup`),
+        '新网页与标签栏没有同步激活',
+      );
       await ctx.expect.poll(
         async () => (await home.evaluate(() => location.pathname)) === '/same',
         '新窗口不应替换原标签',
+      );
+      const tabs =
+        await ctx.legacyBridge.peek<Array<{ id: string; active: boolean }>>(
+          '/views',
+        );
+      const popupId = tabs?.find((tab) => tab.active)?.id;
+      if (!popupId) throw new Error('找不到新标签');
+      await ctx.legacyBridge.call(`/views/${popupId}/close`);
+      await ctx.expect.poll(
+        () => activeWeb(`${origin}/same`),
+        '关闭新网页后没有回到来源标签',
       );
     } finally {
       server.close();

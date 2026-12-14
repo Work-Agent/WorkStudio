@@ -3,6 +3,7 @@
  */
 import {
   BookOpen,
+  ClipboardList,
   Code2,
   Cpu,
   Download,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 
 const ICONS: Record<string, LucideIcon> = {
+  'clipboard-list': ClipboardList,
   globe: Globe,
   'file-text': FileText,
   code: Code2,

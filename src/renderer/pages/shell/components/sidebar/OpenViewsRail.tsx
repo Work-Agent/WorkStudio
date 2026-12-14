@@ -1,52 +1,39 @@
-/**
- * 收起侧栏的文件 rail：只展示已经打开的文件 / 视图。
- *
- * 完整资源森林只在展开状态渲染；收起后回到“打开项”图标列。
- * 订阅走 `useViews`（与标签栏同一处地址定义），不在此处另拼资源地址。
- */
-import { Globe, Settings, Sparkles } from 'lucide-react';
-import type { ViewEntry } from '../../../../../shared/types.ts';
 import { useViewCommands, useViews } from '../../domains/views.ts';
-import { typeIcon } from '../resource/typeIcon.ts';
-
-const BUTTON =
-  'flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100';
-
-function iconOf(view: ViewEntry) {
-  if (view.url.startsWith('work://studio/settings')) return Settings;
-  if (view.url.startsWith('work://studio/welcome')) return Sparkles;
-  if (view.type === 'browser') return Globe;
-  return typeIcon(view.type);
-}
+import { useViewGroups } from '../resource/viewGroups.tsx';
 
 export function OpenViewsRail() {
-  const views = useViews();
+  const groups = useViewGroups(useViews(), 'rail');
   const runViewCommand = useViewCommands();
-
   return (
     <div
       data-testid="open-view-rail"
       className="flex flex-col items-center gap-1 pt-1"
     >
-      {views.map((view) => {
-        const Icon = iconOf(view);
-        return (
-          <button
-            key={view.id}
-            type="button"
-            data-testid="open-view-rail-item"
-            title={view.title}
-            onClick={() => runViewCommand('views.activate', { id: view.id })}
-            className={`${BUTTON} ${
-              view.active
-                ? 'border-[#4F6BED]/40 bg-[#4F6BED]/10 text-[#4F6BED] dark:text-[#8ea3f5]'
-                : ''
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-          </button>
-        );
-      })}
+      {groups.map(({ id, group, tooltip, icon, active }) => (
+        <button
+          key={id}
+          type="button"
+          data-testid="open-view-rail-item"
+          data-plugin-group={group?.pluginId}
+          title={tooltip}
+          aria-label={tooltip}
+          aria-current={active ? 'page' : undefined}
+          aria-haspopup={group ? 'dialog' : undefined}
+          onClick={(e) =>
+            group
+              ? group.show(e.currentTarget)
+              : runViewCommand('views.activate', { id })
+          }
+          className={`relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] ${active ? 'bg-[#4F6BED]/10 text-[#405dde] dark:text-[#a9b7ff]' : 'text-zinc-500 dark:text-zinc-400'}`}
+        >
+          <span className="size-4">{icon}</span>
+          {group && (
+            <span className="absolute -right-1.5 -top-1 min-w-4 rounded-full bg-[#4f6bed] px-1 text-[10px] font-semibold leading-4 text-white ring-2 ring-[#f8f9fc] dark:ring-zinc-900">
+              {group.count}
+            </span>
+          )}
+        </button>
+      ))}
     </div>
   );
 }

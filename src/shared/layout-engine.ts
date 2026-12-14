@@ -139,18 +139,18 @@ export function computeLayout(input: LayoutInput): LayoutSnapshot {
     width: documentWidth,
     height: workbench.height,
   };
+  const tabbar: Rect = {
+    ...resourcePane,
+    height: TABBAR_HEIGHT,
+  };
   const resourceToolbar: Rect = {
     ...resourcePane,
+    y: tabbar.y + tabbar.height,
     height: input.showResourceToolbar ? RESOURCE_TOOLBAR_HEIGHT : 0,
-  };
-  const tabbar: Rect = {
-    ...resourceToolbar,
-    y: resourceToolbar.y + resourceToolbar.height,
-    height: TABBAR_HEIGHT,
   };
   const resourceContent: Rect = {
     ...resourcePane,
-    y: tabbar.y + tabbar.height,
+    y: resourceToolbar.y + resourceToolbar.height,
     height: Math.max(
       0,
       resourcePane.height - resourceToolbar.height - tabbar.height,

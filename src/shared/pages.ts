@@ -78,10 +78,37 @@ export function localDocumentRef(url: string): string | undefined {
   return ref.startsWith('file://') ? ref : undefined;
 }
 
-/** 独立插件页与其配置标签共用插件管理区。 */
+/** 只有插件管理中心独占工作区。插件自己的页面与其他标签共用工作台。 */
 export function isPluginManagementPage(url: string): boolean {
-  return (
-    url === workUrl('settings', 'plugins') ||
-    parsePluginUrl(url)?.kind === 'settings'
-  );
+  return url === workUrl('settings', 'plugins');
 }
+
+/** 同一插件的入口与内容归在首个标签的位置。网页和系统页各自独立。 */
+export function groupViews<T extends { url?: string; type: string }>(
+  views: Iterable<T>,
+): T[][] {
+  const groups: T[][] = [];
+  const plugins = new Map<string, T[]>();
+  for (const view of views) {
+    const id =
+      view.type !== 'web' &&
+      view.type !== 'browser' &&
+      view.url?.startsWith('plugin://')
+        ? parsePluginUrl(view.url)?.id
+        : undefined;
+    if (!id) {
+      groups.push([view]);
+      continue;
+    }
+    const group = plugins.get(id);
+    if (group) group.push(view);
+    else {
+      const first = [view];
+      plugins.set(id, first);
+      groups.push(first);
+    }
+  }
+  return groups;
+}
+
+export type ViewMenuAnchor = { pluginId: string; x: number; y: number };

@@ -208,6 +208,15 @@ export default defineCase({
       }
 
       // ③ 登录完成：把采集用的标签带到登录后的页面，再点继续。
+      const beforeLogin = await ctx.legacyBridge.peek<TabInfo[]>('/views');
+      if (
+        beforeLogin?.some(
+          (item) => item.active && item.url === `${origin}/login`,
+        )
+      ) {
+        throw new Error('采集等待登录时抢占了当前标签');
+      }
+      await ctx.clickTestId('snapshots-crawl-login');
       const tab = (await ctx.evaluate(async () => {
         const snapshot = (await window.workStudio.subscribe(
           'browser',
@@ -215,7 +224,7 @@ export default defineCase({
         )) as { tabs?: TabInfo[] } | null;
         return (snapshot?.tabs ?? []).find((item) => item.active) ?? null;
       })) as TabInfo | null;
-      if (!tab) throw new Error('没有激活的网页标签');
+      if (tab?.url !== `${origin}/login`) throw new Error('没有激活采集登录页');
       await run('browser', 'navigate', { id: tab.id, url: `${origin}/home` });
       const home = await ctx.waitForPage(/\/home/, { text: '工作台' });
       await home.expect.text('h1', '工作台');

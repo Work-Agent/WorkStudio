@@ -36,16 +36,15 @@ export function defineTabsResources(
       args: {
         url: { type: 'string', required: true },
         title: { type: 'string' },
+        background: { type: 'boolean' },
       },
-      run: async (input) => {
-        const tab = await browser.openIn(
+      run: (input) =>
+        browser.openIn(
           windowId,
           String(input.url),
           typeof input.title === 'string' ? input.title : undefined,
-        );
-        resource.publish();
-        return tab;
-      },
+          { background: input.background === true },
+        ),
     });
     resource.command('navigate', {
       summary: '导航到新地址',
@@ -329,7 +328,7 @@ export function defineWebResource(
     run: (input, ctx) => {
       if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
       if (!save) throw new CallFailure('failed', '工作区写入未接入');
-      if (crawl && crawl.status !== 'done' && crawl.status !== 'stopped') {
+      if (crawl?.status === 'running' || crawl?.status === 'paused') {
         throw new CallFailure('failed', '已有采集任务在运行');
       }
       const writer = writerOf(ctx);
@@ -359,6 +358,7 @@ export function defineWebResource(
             resource.publish();
           },
           {
+            workspaceId: writer,
             report: (progress) => {
               crawl = progress;
               resource.publish();

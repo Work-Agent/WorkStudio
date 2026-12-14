@@ -10,10 +10,10 @@ interface ViewInfo {
   active: boolean;
 }
 
-/** 关掉当前标签后应该接右邻（没有右邻接左邻），不是回欢迎页。 */
+/** 访问顺序与排列顺序不同时，关闭只发布一次最终选择。 */
 export default defineCase({
   id: 'tabs.identity',
-  title: '同一资源只有一个标签，关闭后接相邻标签',
+  title: '同一资源只有一个标签，关闭后只回到最近访问的标签',
   tags: ['dev', 'ci', 'mutating'],
   async run(ctx) {
     const workspace = (await ctx.evaluate(() =>
@@ -70,34 +70,57 @@ export default defineCase({
         );
       }
 
-      // 右边没有标签时，关掉当前页应回到左边的设置页，而不是欢迎页。
+      // 文档右边依次是外观和账号。最近访问的是账号，与文档不相邻。
       await ctx.legacyBridge.call('/settings/open', { pageId: 'appearance' });
+      await ctx.legacyBridge.call('/settings/open', { pageId: 'account' });
       const list = (await views()) ?? [];
-      const settings = list.find((view) =>
-        String(view.url).includes('settings'),
+      const settings = list.find(
+        (view) => view.url === 'work://studio/settings/account',
       );
       const tab = list.find((view) => String(view.url).includes('text-editor'));
       if (!settings || !tab) throw new Error('标签不完整');
-      await ctx.evaluate(async (id) => {
-        await window.workStudio.command(
+      const transitions = await ctx.evaluate(async (id) => {
+        const resource = `${window.workStudio.workspaceId}/views`;
+        const select = await window.workStudio.command(
           'shell',
-          `${String(window.workStudio.workspaceId)}/views`,
+          resource,
           'activate',
           { id },
         );
+        if (!select.ok) throw new Error(select.error.message);
+        const updates: string[][] = [];
+        const off = window.workStudio.onUpdate((event) => {
+          if (
+            event.domain !== 'shell' ||
+            event.resource !== resource ||
+            event.type !== 'snapshot'
+          )
+            return;
+          updates.push(
+            (event.data as ViewInfo[])
+              .filter((view) => view.active)
+              .map((view) => view.id),
+          );
+        });
+        try {
+          const closed = await window.workStudio.command(
+            'shell',
+            resource,
+            'close',
+            { id },
+          );
+          if (!closed.ok) throw new Error(closed.error.message);
+          await window.workStudio.subscribe('shell', resource);
+          return updates;
+        } finally {
+          off();
+        }
       }, tab.id);
-      await ctx.evaluate(async (id) => {
-        await window.workStudio.command(
-          'shell',
-          `${String(window.workStudio.workspaceId)}/views`,
-          'close',
-          { id },
+      if (JSON.stringify(transitions) !== JSON.stringify([[settings.id]])) {
+        throw new Error(
+          `关闭时活动标签变化异常 ${JSON.stringify(transitions)}`,
         );
-      }, tab.id);
-      await ctx.expect.poll(async () => {
-        const current = (await views())?.find((view) => view.active);
-        return Boolean(current && String(current.url).includes('settings'));
-      }, '关闭标签后没有接到相邻标签');
+      }
     } finally {
       rmSync(file, { force: true });
     }

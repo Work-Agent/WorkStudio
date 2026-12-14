@@ -85,12 +85,7 @@ export function registerSystemModules(
       const result = await registry.dispatchCommand(
         { domain: 'shell', resource: `${windowId}/views` },
         'open',
-        {
-          id: input.id,
-          type: 'web',
-          title: input.title,
-          url: input.url,
-        },
+        input,
         {
           origin: { type: 'service', id: 'browser' },
           changed: (ref, type) => registry.changed(ref, type),
@@ -98,7 +93,6 @@ export function registerSystemModules(
         },
       );
       if (!result.ok) throw new Error(result.error.message);
-      return result.data as { id: string; title: string; url?: string };
     },
   );
   // 检索配置跟着用户偏好走：换搜索引擎/改上限不用改代码（settings.json 的 webSearch）。

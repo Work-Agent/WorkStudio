@@ -5,6 +5,7 @@
  * 工具面只在有网页视图时使用这里的自动化能力。
  */
 
+import type { ViewRecord } from '../shell/domains.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import type { WebCache } from '../../transport/web-cache.ts';
 import type { DomainModule } from '../../registry/module.ts';
@@ -62,7 +63,6 @@ export class BrowserModule implements DomainModule {
   private offWorkspace: (() => void) | null = null;
   private offWindows: (() => void) | null = null;
   private offSettled: (() => void) | null = null;
-  private offNavigated: (() => void) | null = null;
   private offPreferences: (() => void) | null = null;
   private appliedProxy: string | null = null;
 
@@ -98,16 +98,6 @@ export class BrowserModule implements DomainModule {
     this.offSettled = this.capability.onPageSettled((windowId, viewId) => {
       void this.autoCapture(windowId, viewId).catch(() => undefined);
     });
-    // 页面自己跳走了（302 / SSO / 页内路由）：标签快照里的地址跟着变。
-    this.offNavigated = this.capability.onPageNavigated(
-      (windowId, viewId, url) => {
-        this.capability.trackPage(windowId, viewId, url);
-        this.registry
-          ?.define('browser')
-          .resourceOf(tabsResourceName(windowId))
-          ?.publish();
-      },
-    );
     const registry = this.registry;
     if (registry) {
       if (this.layout) {
@@ -115,13 +105,23 @@ export class BrowserModule implements DomainModule {
       }
       // 标签 / 自动化 / 采集按窗口资源化，跟随窗口生命周期。
       this.offWindows = registry.onUpdate((update) => {
-        if (
-          update.domain !== 'shell' ||
-          update.resource !== 'windows' ||
-          update.type !== 'snapshot'
-        ) {
+        if (update.domain !== 'shell' || update.type !== 'snapshot') return;
+        const windowId = /^([^/]+)\/views$/.exec(update.resource)?.[1];
+        if (windowId) {
+          const tabs = (update.data as ViewRecord[]).flatMap(
+            ({ id, type, url, title, active }) =>
+              type === 'web' && id.startsWith('browser-') && url
+                ? [{ id, url, title, active }]
+                : [],
+          );
+          this.capability.syncTabs(windowId, tabs);
+          registry
+            .define('browser')
+            .resourceOf(tabsResourceName(windowId))
+            ?.publish();
           return;
         }
+        if (update.resource !== 'windows') return;
         this.syncWindows(
           (update.data as { windows?: Array<{ id: string }> }).windows ?? [],
         );
@@ -158,8 +158,6 @@ export class BrowserModule implements DomainModule {
   stop(): void {
     this.offSettled?.();
     this.offSettled = null;
-    this.offNavigated?.();
-    this.offNavigated = null;
     this.offWorkspace?.();
     this.offWorkspace = null;
     this.offWindows?.();

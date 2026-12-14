@@ -13,7 +13,11 @@ import { resolveAppearance } from '../../../shared/appearance.ts';
 import type { ViewType } from '../../contract.ts';
 import { CallFailure } from '../../contract.ts';
 import { createLog } from '../../log.ts';
-import { parsePluginUrl } from '../../../shared/pages.ts';
+import {
+  groupViews,
+  parsePluginUrl,
+  type ViewMenuAnchor,
+} from '../../../shared/pages.ts';
 import type { Protocols } from '../../protocols.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
 import { logBus } from '../../log.ts';
@@ -179,6 +183,7 @@ export function activeWindowId(
 const MAX_VIEW_TITLE_LENGTH = 120;
 
 export interface ViewRecord {
+  loading?: boolean;
   id: string;
   type: ViewType;
   title: string;
@@ -220,30 +225,6 @@ export function defineViewsResources(
     return records;
   };
 
-  /**
-   * 每个窗口的「上一个活动视图」栈（末尾最新）。
-   *
-   * 临时标签（供应商登录页）会抢走 active，关掉时必须回到用户原来的位置，
-   * 否则所有记录都变成 inactive，窗口看着就像自己跳回欢迎页。
-   */
-  const recentActive = new Map<string, string[]>();
-  const pushRecent = (windowId: string, id: string): void => {
-    const stack = (recentActive.get(windowId) ?? []).filter(
-      (item) => item !== id,
-    );
-    stack.push(id);
-    recentActive.set(windowId, stack.slice(-20));
-  };
-  const takeRecent = (windowId: string, closed: string): string | null => {
-    const stack = (recentActive.get(windowId) ?? []).filter(
-      (item) => item !== closed,
-    );
-    recentActive.set(windowId, stack);
-    const records = recordsOf(windowId);
-    return [...stack].reverse().find((id) => records.has(id)) ?? null;
-  };
-  /** 当前 active 的视图 id：关闭事件到达时记录可能已被删掉，只能靠这里判断。 */
-  const activeIds = new Map<string, string>();
   const closedOffs = new Map<string, () => void>();
 
   /**
@@ -257,25 +238,6 @@ export function defineViewsResources(
       .define('shell')
       .resourceOf(viewResourceName(windowId, viewId))
       ?.publish();
-  };
-
-  /**
-   * 激活且只激活一个：记录、原生视图与订阅者一起切。
-   * 关闭与打开都走这里，避免出现「没有 active」或「两个 active」。
-   */
-  const activate = (windowId: string, id: string): void => {
-    if (!recordsOf(windowId).has(id)) return;
-    const previous = [...recordsOf(windowId).values()].find(
-      (record) => record.active && record.id !== id,
-    )?.id;
-    if (previous) pushRecent(windowId, previous);
-    activeIds.set(windowId, id);
-    host?.activateView(windowId, id);
-    for (const [viewId, record] of recordsOf(windowId)) {
-      recordsOf(windowId).set(viewId, { ...record, active: viewId === id });
-      publishViewResource(windowId, viewId);
-    }
-    onActiveViewChanged?.(windowId);
   };
 
   const ensureViewResource = (windowId: string, viewId: string): void => {
@@ -302,6 +264,7 @@ export function defineViewsResources(
         const next = { ...record, dirty };
         recordsOf(windowId).set(viewId, next);
         resource.patch({ dirty: next.dirty });
+        domain.resourceOf(viewsResourceName(windowId))?.publish();
         return next;
       },
     });
@@ -339,22 +302,33 @@ export function defineViewsResources(
     const records = recordsOf(windowId);
     const list = domain.resource(name);
     list.snapshot(() => [...records.values()]);
-    // 视图自己消失（登录回调页自关、页面自己 window.close）：全是 inactive 时
-    // 回到用户上一个位置。手动关标签走 `close` 命令，那里的相邻标签语义优先。
-    closedOffs.get(windowId)?.();
-    closedOffs.set(
-      windowId,
-      host?.onViewClosed((closedWindowId: string, closedId: string) => {
-        if (closedWindowId !== windowId) return;
-        const wasActive = activeIds.get(windowId) === closedId;
-        if (wasActive) activeIds.delete(windowId);
-        const next = takeRecent(windowId, closedId);
-        if (wasActive && next) {
-          activate(windowId, next);
-          list.publish();
+    // 组内页面保持相邻，关闭组内最早打开的一页也不会改变其余标签的位置。
+    const applyOrder = (groups: ViewRecord[][]) => {
+      records.clear();
+      for (const group of groups)
+        for (const view of group) records.set(view.id, view);
+    };
+    // 每个窗口独立维护访问顺序，末尾是最近访问的标签。
+    const recent = new Set<string>();
+    const activate = (id: string): void => {
+      const target = records.get(id);
+      if (!target) return;
+      if (!target.active) {
+        recent.delete(id);
+        recent.add(id);
+        for (const [key, record] of records) {
+          const active = key === id;
+          if (record.active === active) continue;
+          records.set(key, { ...record, active });
+          publishViewResource(windowId, key);
         }
-      }) ?? (() => undefined),
-    );
+      }
+      // 连点当前页也代表一次新的选择，迟到的打开请求不能覆盖它。
+      if (host)
+        host.activateView(windowId, id, () => onActiveViewChanged?.(windowId));
+      else onActiveViewChanged?.(windowId);
+    };
+
     /** 关标签即释放它打开的资源：`closeRef` 才会被走到。 */
     const releaseRef = (
       url: string | undefined,
@@ -374,15 +348,47 @@ export function defineViewsResources(
       );
     };
 
-    const ensureWelcome = (): void => {
-      if (records.size > 0 || !host) return;
-      const record = host.openWelcome(windowId);
-      if (!record) return;
-      records.set(record.id, record);
-      ensureViewResource(windowId, record.id);
-      publishViewResource(windowId, record.id);
-      onActiveViewChanged?.(windowId);
+    // 手动、批量、页面自关共用一次收尾。先摘掉记录，原生关闭通知不会重复选页。
+    const closeViews = (ids: string[]): void => {
+      const order = [...records.keys()];
+      const current = order.find((id) => records.get(id)?.active);
+      for (const id of ids) {
+        const record = records.get(id);
+        if (!record) continue;
+        records.delete(id);
+        recent.delete(id);
+        domain.remove(viewResourceName(windowId, id));
+        host?.closeView(windowId, id);
+        releaseRef(record.url, windowId);
+      }
+      if (!records.size) {
+        const welcome = host?.openWelcome(windowId);
+        if (welcome) {
+          records.set(welcome.id, welcome);
+          ensureViewResource(windowId, welcome.id);
+          activate(welcome.id);
+        }
+      } else if (!current || !records.has(current)) {
+        const index = current ? order.indexOf(current) : -1;
+        const next =
+          [...recent].at(-1) ??
+          order.slice(index + 1).find((id) => records.has(id)) ??
+          order
+            .slice(0, index)
+            .reverse()
+            .find((id) => records.has(id));
+        if (next) activate(next);
+      }
+      list.publish();
     };
+    if (host) {
+      closedOffs.set(
+        windowId,
+        host.onViewClosed((closedWindow, id) => {
+          if (closedWindow === windowId && records.has(id)) closeViews([id]);
+        }),
+      );
+    }
 
     list.command('open', {
       summary: '打开内容视图',
@@ -397,10 +403,12 @@ export function defineViewsResources(
          * 新参数由插件的事件通道同步。缺省沿用导航行为。
          */
         activateOnly: { type: 'boolean' },
+        background: { type: 'boolean' },
       },
       run: (input) => {
         const id = String(input.id);
         const existing = records.get(id);
+        const foreground = input.background !== true || records.size === 0;
         if (existing) {
           // 同一 contentPath 再次打开时，用新 URL（如 locator）导航已有页面，
           // 并跟上列表标题（重命名 / 列表项名称变化）。
@@ -421,12 +429,19 @@ export function defineViewsResources(
             });
             publishViewResource(windowId, id);
           }
-          activate(windowId, id);
+          if (foreground) activate(id);
           list.publish();
           return records.get(id) ?? existing;
         }
         const openInput: ViewOpenInput = {
           id,
+          onLoading: (loading) => {
+            const record = records.get(id);
+            if (!record || Boolean(record.loading) === loading) return;
+            records.set(id, { ...record, loading });
+            publishViewResource(windowId, id);
+            list.publish();
+          },
           type: input.type as ViewType,
           title: typeof input.title === 'string' ? input.title : id,
           ...(typeof input.url === 'string' ? { url: input.url } : {}),
@@ -438,16 +453,19 @@ export function defineViewsResources(
               type: openInput.type,
               title: openInput.title,
               ...(openInput.url ? { url: openInput.url } : {}),
-              active: true,
+              active: false,
               dirty: false,
               pinned: false,
             };
         records.set(record.id, record);
+        if (record.url?.startsWith('plugin://'))
+          applyOrder(groupViews(records.values()));
         // 先登记快照与命令，再切激活：activate 只发布已有资源，不会建空资源。
         ensureViewResource(windowId, record.id);
-        activate(windowId, record.id);
+        if (foreground) activate(record.id);
+        else publishViewResource(windowId, record.id);
         list.publish();
-        return record;
+        return records.get(id);
       },
     });
     list.command('address', {
@@ -517,7 +535,7 @@ export function defineViewsResources(
         if (!records.has(target)) {
           throw new CallFailure('not_found', `视图不存在：${target}`);
         }
-        activate(windowId, target);
+        activate(target);
         list.publish();
         return [...records.values()];
       },
@@ -527,20 +545,7 @@ export function defineViewsResources(
       args: { id: { type: 'string', required: true } },
       run: (input) => {
         const id = String(input.id);
-        const closed = records.get(id);
-        const order = [...records.keys()];
-        const index = order.indexOf(id);
-        host?.closeView(windowId, id);
-        records.delete(id);
-        registry.define('shell').remove(viewResourceName(windowId, id));
-        releaseRef(closed?.url, windowId);
-        // 关掉的是当前页时接右邻，其次左邻；只剩空窗口才回欢迎页。
-        if (closed?.active) {
-          const nextId = order[index + 1] ?? order[index - 1];
-          if (nextId && records.has(nextId)) activate(windowId, nextId);
-        }
-        ensureWelcome();
-        list.publish();
+        if (records.has(id)) closeViews([id]);
         return null;
       },
     });
@@ -566,18 +571,7 @@ export function defineViewsResources(
       run: (input) => {
         const keep = String(input.id);
         if (!records.has(keep)) return [...records.values()];
-        for (const id of records.keys()) {
-          if (id === keep) continue;
-          host?.closeView(windowId, id);
-          records.delete(id);
-          registry.define('shell').remove(viewResourceName(windowId, id));
-        }
-        for (const [id, record] of records) {
-          records.set(id, { ...record, active: id === keep });
-          publishViewResource(windowId, id);
-        }
-        host?.activateView(windowId, keep);
-        list.publish();
+        closeViews([...records.keys()].filter((id) => id !== keep));
         return [...records.values()];
       },
     });
@@ -595,13 +589,7 @@ export function defineViewsResources(
       summary: '关闭全部视图',
       args: {},
       run: () => {
-        for (const id of records.keys()) {
-          host?.closeView(windowId, id);
-          records.delete(id);
-          registry.define('shell').remove(viewResourceName(windowId, id));
-        }
-        ensureWelcome();
-        list.publish();
+        closeViews([...records.keys()]);
         return [...records.values()];
       },
     });
@@ -614,15 +602,19 @@ export function defineViewsResources(
       run: (input) => {
         const fromId = String(input.fromId);
         const toId = String(input.toId);
-        const entries = [...records.entries()];
-        const fromIndex = entries.findIndex(([id]) => id === fromId);
-        const toIndex = entries.findIndex(([id]) => id === toId);
-        if (fromIndex < 0 || toIndex < 0) return [...records.values()];
-        const [entry] = entries.splice(fromIndex, 1);
-        if (!entry) return [...records.values()];
-        entries.splice(toIndex, 0, entry);
-        records.clear();
-        for (const [id, record] of entries) records.set(id, record);
+        const groups = groupViews(records.values());
+        const fromIndex = groups.findIndex((group) =>
+          group.some((v) => v.id === fromId),
+        );
+        const toIndex = groups.findIndex((group) =>
+          group.some((v) => v.id === toId),
+        );
+        if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex)
+          return [...records.values()];
+        const [group] = groups.splice(fromIndex, 1);
+        if (!group) return [...records.values()];
+        groups.splice(toIndex, 0, group);
+        applyOrder(groups);
         list.publish();
         return [...records.values()];
       },
@@ -661,20 +653,12 @@ export function defineViewsResources(
     });
 
     function closeSide(id: string, side: 'left' | 'right'): ViewRecord[] {
-      const ids = [...records.keys()];
-      const index = ids.indexOf(id);
+      const groups = groupViews(records.values());
+      const index = groups.findIndex((group) => group.some((v) => v.id === id));
       if (index < 0) return [...records.values()];
-      const remove =
-        side === 'left' ? ids.slice(0, index) : ids.slice(index + 1);
-      const lostActive = remove.some((viewId) => records.get(viewId)?.active);
-      for (const viewId of remove) {
-        host?.closeView(windowId, viewId);
-        records.delete(viewId);
-        registry.define('shell').remove(viewResourceName(windowId, viewId));
-      }
-      if (lostActive && records.has(id)) activate(windowId, id);
-      ensureWelcome();
-      list.publish();
+      const closing =
+        side === 'left' ? groups.slice(0, index) : groups.slice(index + 1);
+      closeViews(closing.flat().map((view) => view.id));
       return [...records.values()];
     }
   };
@@ -687,8 +671,6 @@ export function defineViewsResources(
     remove: (windowId: string) => {
       closedOffs.get(windowId)?.();
       closedOffs.delete(windowId);
-      recentActive.delete(windowId);
-      activeIds.delete(windowId);
       const records = state.records.get(windowId);
       if (records) {
         for (const viewId of records.keys()) {
@@ -1428,7 +1410,11 @@ export function dialogsResourceName(windowId: string): string {
 export function defineDialogsResources(
   registry: DomainRegistry,
   states: DialogStates,
-  onVisibility?: (windowId: string, visible: boolean) => void,
+  onVisibility?: (
+    windowId: string,
+    visible: boolean,
+    focusMenu?: boolean,
+  ) => void,
 ): { ensure: (windowId: string) => void; remove: (windowId: string) => void } {
   const define = (windowId: string): void => {
     const domain = registry.define('shell');
@@ -1436,12 +1422,49 @@ export function defineDialogsResources(
     if (domain.resourceOf(name)) return;
     const state = dialogStateOf(states, windowId);
     const resource = domain.resource(name);
+    // 插件分组与对话框共用原生浮层。对话框优先，结束后不恢复过期菜单。
+    const menu = domain.resource(`${windowId}/viewMenu`);
+    let anchor: ViewMenuAnchor | null = null;
+    const hasDialog = () =>
+      [...state.records.values()].some((item) => item.status === 'open');
+    const setMenu = (next: ViewMenuAnchor | null) => {
+      anchor = next;
+      menu.publish();
+      onVisibility?.(windowId, !!anchor || hasDialog(), !!anchor);
+    };
+    menu.snapshot(() => ({ anchor }));
+    menu.command('show', {
+      summary: '显示插件已打开页面',
+      args: {
+        pluginId: { type: 'string', required: true },
+        x: { type: 'number', required: true },
+        y: { type: 'number', required: true },
+      },
+      run: (input) => {
+        if (!hasDialog())
+          setMenu({
+            pluginId: String(input.pluginId),
+            x: Number(input.x),
+            y: Number(input.y),
+          });
+        return null;
+      },
+    });
+    menu.command('dismiss', {
+      summary: '收起页面列表',
+      args: {},
+      run: () => {
+        if (anchor) setMenu(null);
+        return null;
+      },
+    });
     const publish = (): void => {
+      if (anchor) {
+        anchor = null;
+        menu.publish();
+      }
       resource.publish();
-      onVisibility?.(
-        windowId,
-        [...state.records.values()].some((item) => item.status === 'open'),
-      );
+      onVisibility?.(windowId, hasDialog());
     };
     resource.snapshot(() => [...state.records.values()]);
     resource.command('open', {
@@ -1555,6 +1578,7 @@ export function defineDialogsResources(
     remove: (windowId: string) => {
       states.byWindow.delete(windowId);
       registry.define('shell').remove(dialogsResourceName(windowId));
+      registry.define('shell').remove(`${windowId}/viewMenu`);
     },
   };
 }

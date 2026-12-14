@@ -47,8 +47,19 @@ export default defineCase({
     });
     const page = await ctx.waitForPage(/text-editor\/settings/);
     await page.expect.text('body', '纯文本编辑器');
+    await ctx.expect.attribute('global-workbench', 'aria-current', 'page');
+    await ctx.clickTestId('global-plugins');
     await ctx.expect.attribute('global-plugins', 'aria-current', 'page');
     await ctx.clickTestId('global-workbench');
-    await ctx.expect.attribute('global-workbench', 'aria-current', 'page');
+    await ctx.expect.poll(async () => {
+      const views =
+        await ctx.legacyBridge.peek<Array<{ active: boolean; url: string }>>(
+          '/views',
+        );
+      return (
+        views?.find((view) => view.active)?.url ===
+        'plugin://text-editor/settings'
+      );
+    }, '返回工作台后没有恢复插件配置页');
   },
 });

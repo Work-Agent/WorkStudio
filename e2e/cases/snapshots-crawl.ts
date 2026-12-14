@@ -120,7 +120,17 @@ export default defineCase({
 
     try {
       // 上限 8，实际只应收 7 页：/r 的 302 落回已采过的 /q，不再记一遍。
+      await ctx.legacyBridge.call('/settings/open', { pageId: 'appearance' });
+      const activeUrl = async () =>
+        (
+          await ctx.legacyBridge.peek<Array<{ active: boolean; url: string }>>(
+            '/views',
+          )
+        )?.find((item) => item.active)?.url;
       await startCrawl(8);
+      if ((await activeUrl()) !== 'work://studio/settings/appearance')
+        throw new Error('采集启动时抢占了当前标签');
+      await ctx.legacyBridge.call('/settings/open', { pageId: 'account' });
       await ctx.expect.poll(
         async () => {
           const state = await crawlState();
@@ -144,6 +154,8 @@ export default defineCase({
         { timeoutMs: 40_000 },
       );
 
+      if ((await activeUrl()) !== 'work://studio/settings/account')
+        throw new Error('采集导航抢占了用户选择的标签');
       // 种子页 + sitemap 页 + 页内链接页；/d 只有渲染后才有，
       // /q 只有第一个 query 变体（?id=1），其余同路径变体不算新页面。
       await ctx.expect.poll(async () => {

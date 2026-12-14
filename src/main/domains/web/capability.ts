@@ -293,6 +293,8 @@ export class WebCapability {
     const tab = await this.browser.openIn(
       workspaceId,
       searchUrl('image', query, site),
+      undefined,
+      { background: true },
     );
     this.reportSettle(
       await this.waitFor(workspaceId, tab.id, PROBE_IMAGES),
@@ -313,6 +315,8 @@ export class WebCapability {
     const tab = await this.browser.openIn(
       workspaceId,
       searchUrl('web', query, site),
+      undefined,
+      { background: true },
     );
     this.reportSettle(
       await this.waitFor(workspaceId, tab.id, PROBE_ARTICLES),
@@ -442,7 +446,12 @@ export class WebCapability {
     limit?: number;
     minSide?: number;
   }): Promise<ImageCandidate[]> {
-    const tab = await this.browser.openIn(input.workspaceId, input.url);
+    const tab = await this.browser.openIn(
+      input.workspaceId,
+      input.url,
+      undefined,
+      { background: true },
+    );
     await this.waitFor(input.workspaceId, tab.id, PROBE_PAGE_IMAGES);
     const images = await this.browser.extractImagesIn(
       input.workspaceId,

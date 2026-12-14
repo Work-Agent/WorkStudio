@@ -4,7 +4,7 @@
  * 与 workspace 资源森林完全分开：已安装 / 可安装、安装卸载、任务进度都在这里。
  */
 import { useEffect, useRef, useState } from 'react';
-import { Package, Plus, type LucideIcon } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type {
   PluginRegistryEntry,
   PluginRegistrySnapshot,
@@ -12,7 +12,7 @@ import type {
 import { isPluginManagementPage } from '../../../shared/pages.ts';
 import { command, useResource, workStudio } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
-import { rendererIcon } from '../shell/components/titlebar/icons.ts';
+import { PluginIcon } from '../../shared/PluginIcon.tsx';
 import { useViews } from '../shell/domains/views.ts';
 
 const INITIAL: PluginRegistrySnapshot = {
@@ -35,63 +35,6 @@ const BUTTON =
 
 const PRIMARY =
   'cursor-pointer whitespace-nowrap rounded-md border border-[#4F6BED] bg-[#4F6BED] px-1.5 py-0.5 text-[11px] text-white transition-colors hover:bg-[#3D56E0] disabled:cursor-not-allowed disabled:opacity-40';
-
-const IMAGE_URL = /^(?:data:image\/|https?:\/\/|plugin:\/\/)/i;
-const IMAGE_PATH = /^[A-Za-z0-9._/-]+\.(?:svg|png|webp|gif|jpe?g)$/i;
-const MAX_ICON_URL = 256_000;
-
-type ResolvedIcon =
-  | { kind: 'img'; src: string }
-  | { kind: 'lucide'; Icon: LucideIcon }
-  | { kind: 'default' };
-
-/**
- * icon 解析顺序：
- * 1. data:image / https / plugin:// → 直接当图片；
- * 2. 内置 lucide 名字 → 原图标；
- * 3. 已安装插件 + 相对图片路径 → plugin://<id>/<path>；
- * 4. 空 / 未知 / 非法 → 宿主默认 Package。
- */
-function resolvePluginIcon(entry: PluginRegistryEntry): ResolvedIcon {
-  const raw = entry.icon?.trim();
-  if (!raw) return { kind: 'default' };
-  if (IMAGE_URL.test(raw)) {
-    if (raw.length > MAX_ICON_URL) return { kind: 'default' };
-    return { kind: 'img', src: raw };
-  }
-  const Icon = rendererIcon(raw);
-  if (Icon) return { kind: 'lucide', Icon };
-  if (
-    entry.state !== 'available' &&
-    !raw.startsWith('/') &&
-    !raw.includes('..') &&
-    IMAGE_PATH.test(raw)
-  ) {
-    return {
-      kind: 'img',
-      src: `plugin://${entry.id}/${raw.replace(/^\.?\//, '')}`,
-    };
-  }
-  return { kind: 'default' };
-}
-
-function PluginIcon({ entry }: { entry: PluginRegistryEntry }) {
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
-  const resolved = resolvePluginIcon(entry);
-  if (resolved.kind === 'img' && brokenSrc !== resolved.src) {
-    return (
-      <img
-        src={resolved.src}
-        alt=""
-        draggable={false}
-        className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
-        onError={() => setBrokenSrc(resolved.src)}
-      />
-    );
-  }
-  const Icon = resolved.kind === 'lucide' ? resolved.Icon : Package;
-  return <Icon className="h-3.5 w-3.5" />;
-}
 
 function ago(value: number | null): string {
   if (!value) return '尚未加载';
@@ -129,7 +72,9 @@ export function PluginRegistryView() {
     (view) => view.active && isPluginManagementPage(view.url),
   );
 
+  const pendingOpen = useRef<string | null>(null);
   useEffect(() => {
+    if (!active) pendingOpen.current = null;
     if (active) {
       void command('plugin', 'registry', 'refresh').catch(() => undefined);
     }
@@ -187,7 +132,11 @@ export function PluginRegistryView() {
       ) {
         return;
       }
+      pendingOpen.current = entry.id;
       await install(entry);
+      // 安装期间离开了管理中心，就保留用户新选的标签。
+      if (pendingOpen.current !== entry.id) return;
+      pendingOpen.current = null;
       await run('open', { id: entry.id });
     });
 

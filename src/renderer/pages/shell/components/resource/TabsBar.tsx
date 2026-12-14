@@ -4,8 +4,15 @@
  * 纯视图（不触达宿主）：滚动 / 激活标 / 脏点 / 错误标 / 固定 Pin / 拖拽排序 /
  * 右键菜单（关闭族 + 固定/取消固定）。集合语义在主进程，本组件只回调。
  */
-import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { ChevronLeft, ChevronRight, Pin, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Pin,
+  Plus,
+  X,
+} from 'lucide-react';
 import type { PopupMenuItem } from '../../../../../shared/types.ts';
 import { parsePopupAction } from '../../../../../shared/popup-action.ts';
 import { popupMenu } from '../../../../shared/api/runtime.ts';
@@ -15,9 +22,12 @@ export interface TabsBarItem {
   id: string;
   label: string;
   tooltip?: string;
-  icon?: ComponentType<{ className?: string }>;
-  /** 徽章（如待办数；>0 显示）。 */
-  badge?: number;
+  icon?: ReactNode;
+  group?: {
+    pluginId: string;
+    count: number;
+    show: (element: HTMLElement) => void;
+  };
   /** 脏点（未保存时显示；冲突时变红）。 */
   dirty?: boolean;
   /** 文件已删除或重命名（名称删除线 + 红色）。 */
@@ -61,7 +71,7 @@ export function TabsBar({
   bulkClose?: TabsBarBulkClose;
   /** 固定/取消固定（提供时右键菜单出现对应项）。 */
   onTogglePin?: (id: string) => void;
-  /** 拖拽排序（仅同组内换位；集合侧保证）。 */
+  /** 按可见标签拖拽排序，分组整体移动。 */
   onMove?: (fromId: string, toId: string) => void;
   /** error 状态点击重试。 */
   onRetry?: (id: string) => void;
@@ -179,13 +189,23 @@ export function TabsBar({
         data-testid={testId}
       >
         {items.map((item) => {
-          const Icon = item.icon;
+          const group = item.group;
           const isActive = item.id === active;
           const isDragging = dragId === item.id;
           return (
             <div
               key={item.id}
               data-tab={item.id}
+              data-plugin-group={group?.pluginId}
+              role={group ? 'button' : undefined}
+              aria-haspopup={group ? 'dialog' : undefined}
+              tabIndex={group ? 0 : undefined}
+              onKeyDown={(e) => {
+                if (group && ['Enter', ' ', 'ArrowDown'].includes(e.key)) {
+                  e.preventDefault();
+                  group.show(e.currentTarget);
+                }
+              }}
               draggable={!!onMove}
               onDragStart={(e) => {
                 setDragId(item.id);
@@ -202,17 +222,20 @@ export function TabsBar({
                 if (fromId && fromId !== item.id) onMove?.(fromId, item.id);
                 setDragId(null);
               }}
-              onClick={() => onSelect(item.id)}
+              onClick={(e) =>
+                group ? group.show(e.currentTarget) : onSelect(item.id)
+              }
               onContextMenu={(e) => {
                 if (!onClose && !bulkClose && !onTogglePin) return;
                 e.preventDefault();
-                openMenu(item.id);
+                if (group) group.show(e.currentTarget);
+                else openMenu(item.id);
               }}
               title={
                 (item.tooltip ?? displayPath(item.label)) +
                 (item.missing ? '（文件已被删除或重命名）' : '')
               }
-              className={`group relative flex items-center justify-center gap-1.5 px-5 shrink-0 cursor-pointer border-r border-zinc-200 dark:border-zinc-800/60 transition-colors min-w-0 max-w-32 ${
+              className={`group relative flex items-center justify-center gap-1.5 ${group ? 'pl-6 pr-2 max-w-48' : 'px-5 max-w-32'} shrink-0 cursor-pointer border-r border-zinc-200 dark:border-zinc-800/60 transition-colors min-w-0 ${
                 isActive
                   ? 'bg-zinc-50 dark:bg-[#1E2021] text-zinc-900 dark:text-zinc-100'
                   : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-[#252829] hover:text-zinc-700 dark:hover:text-zinc-200'
@@ -221,11 +244,11 @@ export function TabsBar({
               {isActive && (
                 <span className="absolute inset-x-0 top-0 h-0.5 bg-[#4F6BED] rounded-b" />
               )}
-              {Icon && (
-                <span className="absolute left-1.5 top-1/2 -translate-y-1/2 shrink-0">
-                  <Icon className="mr-1 size-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
-                </span>
-              )}
+              <span
+                className={`absolute left-1.5 top-1/2 -translate-y-1/2 size-3.5 ${isActive && group ? 'text-[#4f6bed] dark:text-[#a9b7ff]' : 'text-zinc-500 dark:text-zinc-400'}`}
+              >
+                {item.icon}
+              </span>
               <span className="text-[12px] whitespace-nowrap truncate min-w-0 flex-1 text-center flex items-center justify-center gap-1">
                 {item.pinned && (
                   <Pin className="w-3 h-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
@@ -257,13 +280,16 @@ export function TabsBar({
                 >
                   {displayPath(item.label)}
                 </span>
-                {(item.badge ?? 0) > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-medium bg-[#4F6BED] text-white rounded-full shrink-0">
-                    {item.badge}
-                  </span>
+                {group && (
+                  <>
+                    <span className="rounded bg-[#4f6bed]/10 px-1 text-[11px] font-medium text-[#405dde] dark:text-[#a9b7ff]">
+                      {group.count}
+                    </span>
+                    <ChevronDown className="size-3.5 shrink-0" />
+                  </>
                 )}
               </span>
-              {onClose && (
+              {!group && onClose && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();

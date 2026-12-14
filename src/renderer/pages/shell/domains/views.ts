@@ -4,6 +4,7 @@ import { command, useResourceReady } from '../../../shared/api/bridge.ts';
 import { useWindowWorkspaceId } from '../../../shared/domains/workspaces.ts';
 
 interface ViewSnapshot {
+  loading?: boolean;
   id: string;
   type: string;
   title: string;
@@ -21,7 +22,7 @@ function viewEntry(view: ViewSnapshot): ViewEntry {
     extensionId: view.id,
     title: view.title,
     url: view.url ?? '',
-    state: 'ready',
+    state: view.loading ? 'loading' : 'ready',
     active: view.active,
     pinned: view.pinned,
     dirty: view.dirty,

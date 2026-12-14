@@ -5,6 +5,7 @@
  * 目录与任务状态分别归 PluginCatalogService / PluginService。
  */
 
+import { pluginViewId } from '../../page-router.ts';
 import type { PluginLifecycle } from '../../plugin/lifecycle.ts';
 import type { PluginService } from '../../plugin/service.ts';
 import type {
@@ -484,7 +485,8 @@ async function openPluginHome(
     { domain: 'shell', resource: `${windowId}/views` },
     'open',
     {
-      id: `plugin:${id}:${surface}`,
+      id: pluginViewId(id, surface),
+      activateOnly: true,
       type: 'page',
       title: surface === 'settings' ? `${label} 设置` : label,
       url: `plugin://${id}/${surface}`,

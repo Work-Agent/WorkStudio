@@ -66,6 +66,7 @@ export interface ExtractImagesOptions {
 export type CrawlStatus = 'running' | 'paused' | 'done' | 'stopped' | 'error';
 
 export interface CrawlProgress {
+  loginTab?: { workspaceId: string; id: string };
   /** 采集的种子地址（不是当前页）：队列走完后还能据此继续采。 */
   url: string;
   domain: string;
@@ -84,6 +85,7 @@ export type CrawlPageHandler = (
 ) => Promise<void> | void;
 
 export interface CrawlOptions {
+  workspaceId?: string;
   report?: (progress: CrawlProgress) => void;
   /** 快照库里已经收录的页面：开始采集时就并进「已见」集合，不再排队。 */
   collected?: Iterable<string>;
@@ -167,21 +169,16 @@ function originOf(value: string): string | null {
   }
 }
 
-export interface BrowserViewHandle {
-  id: string;
-  title: string;
-  url?: string;
-}
-
 export type BrowserOpenView = (
   windowId: string,
   input: {
     id: string;
     type: 'web';
+    background: boolean;
     title: string;
     url: string;
   },
-) => Promise<BrowserViewHandle>;
+) => Promise<void>;
 
 interface WindowTabs {
   readonly tabs: Map<string, BrowserTab>;
@@ -195,8 +192,8 @@ export class BrowserCapability {
   private seq = 0;
 
   constructor(
-    private readonly host?: ShellHost,
-    private readonly openView?: BrowserOpenView,
+    private readonly host: ShellHost | undefined,
+    private readonly openView: BrowserOpenView,
   ) {}
 
   /** 采集会话在跑：页面快照由它自己写，自动补采不参与。 */
@@ -234,30 +231,26 @@ export class BrowserCapability {
     return this.host?.onWebPageSettled(listener) ?? (() => undefined);
   }
 
-  /** 网页主文档换地址（302 / SSO / 页内路由）：标签跟着走。 */
-  onPageNavigated(
-    listener: (windowId: string, viewId: string, url: string) => void,
-  ): () => void {
-    return this.host?.onWebNavigated(listener) ?? (() => undefined);
-  }
-
-  /**
-   * 页面自己跳走了：标签的地址与地址栏保持同步。
-   *
-   * 同一标签会留下旧地址的别名（`byUrl`），再次打开旧地址时复用这个标签
-   * 并导航回去，而不是再开一个同站点的标签。
-   */
-  trackPage(windowId: string, id: string, url: string): void {
-    const state = this.windows.get(windowId);
-    if (!state) return;
-    const tab = state.tabs.get(id);
-    if (!tab) return;
-    if (tab.url === url) return;
-    state.tabs.set(id, { ...tab, url });
-    state.byUrl.set(url, id);
+  /** 壳层的标签快照决定网页显隐和生命周期。重定向之前的 URL 也可复用原标签。 */
+  syncTabs(windowId: string, views: BrowserTab[]): void {
+    const state = this.tabsOf(windowId);
+    state.tabs.clear();
+    state.activeId = null;
+    for (const tab of views) {
+      state.tabs.set(tab.id, tab);
+      state.byUrl.set(tab.url, tab.id);
+      if (tab.active) state.activeId = tab.id;
+    }
+    for (const [url, id] of state.byUrl) {
+      if (!state.tabs.has(id)) state.byUrl.delete(url);
+    }
+    const crawl = this.crawlSession;
+    if (crawl?.windowId === windowId && !state.tabs.has(crawl.tabId))
+      this.stopCrawl();
   }
 
   forgetWindow(windowId: string): void {
+    if (this.crawlSession?.windowId === windowId) this.stopCrawl();
     this.windows.delete(windowId);
   }
 
@@ -288,47 +281,28 @@ export class BrowserCapability {
     windowId: string,
     url: string,
     title?: string,
+    options: { background?: boolean; separate?: boolean } = {},
   ): Promise<BrowserTab> {
     const state = this.tabsOf(windowId);
-    const existingId = state.byUrl.get(url);
-    const existing = existingId ? state.tabs.get(existingId) : null;
-    if (existing) {
-      await this.openView?.(windowId, {
-        id: existing.id,
-        type: 'web',
-        title: existing.title,
-        url,
-      });
-      this.host?.activateView(windowId, existing.id);
-      for (const [key, item] of state.tabs) {
-        state.tabs.set(key, { ...item, active: key === existing.id });
-      }
-      state.activeId = existing.id;
-      return existing;
-    }
-    if (!this.host && !this.openView) notImplemented('browser/open');
-    const id = `browser-${++this.seq}`;
+    const existingId = options.separate ? undefined : state.byUrl.get(url);
+    const existing = existingId ? state.tabs.get(existingId) : undefined;
+    const background = options.background === true;
+    // 后台搜索可以读取相同网页，但不能让用户正在看的页面回退到重定向前。
+    if (background && existing?.url === url) return existing;
+    const reuse =
+      !background && existing && existing.id !== this.crawlSession?.tabId;
+    const id = reuse ? existing.id : `browser-${++this.seq}`;
     const input = {
       id,
       type: 'web' as const,
-      title: title ?? url,
+      title: title ?? (reuse ? existing.title : url),
       url,
+      background,
     };
-    const view = this.openView
-      ? await this.openView(windowId, input)
-      : this.host!.openView(windowId, input);
-    const tab: BrowserTab = {
-      id,
-      url,
-      title: title ?? view.title,
-      active: true,
-    };
-    state.byUrl.set(url, id);
-    for (const [key, item] of state.tabs) {
-      state.tabs.set(key, { ...item, active: false });
-    }
-    state.tabs.set(id, tab);
-    state.activeId = id;
+    await this.openView(windowId, input);
+    // open 命令同步发布壳层快照，异步返回时用户可能已经切换或关闭标签。
+    const tab = state.tabs.get(id);
+    if (!tab) throw new Error('网页标签已关闭');
     return tab;
   }
 
@@ -497,7 +471,13 @@ export class BrowserCapability {
     onPage: CrawlPageHandler,
     options: CrawlOptions = {},
   ): Promise<number> {
-    return this.crawlIn(this.activeWindow(), seed, max, onPage, options);
+    return this.crawlIn(
+      options.workspaceId ?? this.activeWindow(),
+      seed,
+      max,
+      onPage,
+      options,
+    );
   }
 
   async crawlIn(
@@ -513,7 +493,10 @@ export class BrowserCapability {
     if (!normalized) throw new Error(`不是可采集的网址：${seed}`);
     const limit = Math.max(1, Math.min(max, 200));
     // 先把种子页打开：用户在采集过程中可能要登录，页面必须一直开着。
-    const tab = await this.openIn(windowId, normalized);
+    const tab = await this.openIn(windowId, normalized, undefined, {
+      background: true,
+      separate: true,
+    });
     const report = options.report ?? (() => undefined);
     // 已收录的页面先进「已见」集合：入队时同一个 set 就顺带挡掉了重复采集。
     const seen = new Set<string>();
@@ -556,10 +539,14 @@ export class BrowserCapability {
           }) as Promise<Response>,
         { budgetMs: 12_000 },
       );
+      if (session.stopped) return session.done;
       for (const url of seeds) this.enqueue(session, url, false);
       this.emitCrawl(session, 'running');
       await this.runCrawl(session);
       return session.done;
+    } catch (error) {
+      if (session.stopped) return session.done;
+      throw error;
     } finally {
       this.crawlSession = null;
     }
@@ -621,21 +608,17 @@ export class BrowserCapability {
       }
       const url = next;
       session.lastUrl = url;
-      if (this.openView) {
-        await this.openView(session.windowId, {
-          id: session.tabId,
-          type: 'web',
-          title: url,
-          url,
-        });
-      } else {
-        this.host!.navigateView(session.windowId, session.tabId, url);
-      }
+      // 只导航已有采集页。用户切走后不抢焦点，关闭后不重新创建。
+      const tab = this.tabsOf(session.windowId).tabs.get(session.tabId);
+      if (!tab) return;
+      if (tab.url !== url)
+        await this.navigateIn(session.windowId, session.tabId, url);
       const loaded = await this.host!.waitForLoad(
         session.windowId,
         session.tabId,
         url,
       );
+      if (session.stopped) return;
       if (!loaded.ok) {
         // 打不开就跳过：一次失败不该拖住整站，但原因要说出来。
         this.skipPage(session, url, loaded.error ?? '打开失败');
@@ -645,6 +628,7 @@ export class BrowserCapability {
       session.lastUrl = loaded.url;
       // 采集逐页进行，等页面内容真正落定再判定：SPA 的登录表单常在首屏之后才渲染。
       await this.host!.waitForRender(session.windowId, session.tabId);
+      if (session.stopped) return;
       const entry = await this.enterPage(session);
       // 登录页不采集：没有账号密码就抓不到内容，存下来只是噪声。
       // 停下来等人，登录完成后点「继续采集」从队列往下走。
@@ -828,6 +812,7 @@ export class BrowserCapability {
         await host.waitForRender(session.windowId, session.tabId);
         const after = await this.currentUrl(session);
         if (!after || after === before) continue;
+        if (session.stopped) return found;
         const entry = await this.enterPage(session);
         if (entry.type === 'login') return found;
         if (entry.type !== 'page') continue;
@@ -926,7 +911,11 @@ export class BrowserCapability {
     message?: string,
     reason?: CrawlProgress['reason'],
   ): void {
+    if (session.stopped && status !== 'stopped') return;
     session.report({
+      ...(reason === 'login'
+        ? { loginTab: { workspaceId: session.windowId, id: session.tabId } }
+        : {}),
       url: session.seed,
       domain: new URL(session.origin).hostname,
       done: session.done,

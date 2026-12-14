@@ -22,6 +22,7 @@ function applyGeometry(layout: LayoutSnapshot | null): void {
   );
   style.setProperty('--wb-resource-x', `${layout.resourcePane.x}px`);
   style.setProperty('--wb-resource-w', `${layout.resourcePane.width}px`);
+  style.setProperty('--wb-resource-toolbar-y', `${layout.resourceToolbar.y}px`);
   style.setProperty(
     '--wb-resource-toolbar-h',
     `${layout.resourceToolbar.height}px`,

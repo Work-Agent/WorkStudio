@@ -59,11 +59,13 @@ export interface ShellHostOptions {
   assistantUrl?: string;
   overlayUrl?: string;
   welcomeUrl?: string;
+  openWebLink?: (windowId: string, url: string, background: boolean) => void;
   captureUrl?: string;
   window?: ShellWindowOptions;
 }
 
 export interface ViewOpenInput {
+  onLoading?: (loading: boolean) => void;
   id?: string;
   type: ViewType;
   title: string;
@@ -71,6 +73,7 @@ export interface ViewOpenInput {
 }
 
 interface WindowEntry {
+  pendingOpen?: symbol;
   record: WindowRecord;
   content: View;
   shell: WebContentsView;
@@ -83,7 +86,7 @@ interface ViewEntry {
   parent: View;
   windowId: string;
   senderId: string;
-  /** 网页要等首个文档就绪再显示：Chromium 初始白底会盖住主题底色。 */
+  /** 内容视图在首个文档就绪后显示。 */
   ready: boolean;
   /** 网页最近一次主文档加载；重定向前后的地址都记在这里。 */
   load: WebLoad | null;
@@ -323,11 +326,12 @@ export class ShellHost {
     ] as const;
     for (const { type, title, url } of systemViews) {
       if (url)
-        this.mountView(
-          entry,
-          { id: `${type}:${workspaceId}`, type, title, url },
-          false,
-        );
+        this.mountView(entry, {
+          id: `${type}:${workspaceId}`,
+          type,
+          title,
+          url,
+        });
     }
     return record;
   }
@@ -386,21 +390,21 @@ export class ShellHost {
     if (!this.options.welcomeUrl) return null;
     const windowEntry = this.windows.get(windowId);
     if (!windowEntry) return null;
-    const existing = this.viewOf(windowId, 'welcome');
-    if (existing) {
-      this.activateView(windowId, 'welcome');
-      return existing.record;
-    }
-    return this.mountView(
-      windowEntry,
-      {
-        id: 'welcome',
-        type: 'page',
-        title: '我的工作',
-        url: this.options.welcomeUrl,
-      },
-      true,
-    );
+    return this.mountView(windowEntry, {
+      id: 'welcome',
+      type: 'page',
+      title: '我的工作',
+      url: this.options.welcomeUrl,
+    });
+  }
+
+  /** 只允许窗口最近一次打开请求在异步解析结束时切换前台。 */
+  beginViewOpen(windowId: string): () => boolean {
+    const entry = this.windows.get(windowId);
+    if (!entry) throw new Error(`没有可用的工作区窗口：${windowId}`);
+    const token = Symbol();
+    entry.pendingOpen = token;
+    return () => this.windows.get(windowId)?.pendingOpen === token;
   }
 
   focusWindow(id: string): void {
@@ -513,10 +517,11 @@ export class ShellHost {
     return this.activeWorkspaceId;
   }
 
+  /** 创建时不切换前台，由标签集合统一决定是否激活。 */
   openView(windowId: string, input: ViewOpenInput): ViewRecord {
     const windowEntry = this.windows.get(windowId);
     if (!windowEntry) throw new Error(`没有可用的工作区窗口：${windowId}`);
-    return this.mountView(windowEntry, input, true);
+    return this.mountView(windowEntry, input);
   }
 
   lockPluginViews(pluginId: string, label: string): () => void {
@@ -558,15 +563,11 @@ export class ShellHost {
   private mountView(
     windowEntry: WindowEntry,
     input: ViewOpenInput,
-    activate: boolean,
   ): ViewRecord {
     if (input.url) this.assertPluginPageAvailable(input.url);
     const windowId = windowEntry.record.id;
     const existing = input.id ? this.viewOf(windowId, input.id) : undefined;
-    if (existing) {
-      if (activate) this.activateView(windowId, existing.record.id);
-      return existing.record;
-    }
+    if (existing) return existing.record;
     const id = input.id ?? `view-${++this.seq}`;
     const dev = Boolean(process.env['ELECTRON_RENDERER_URL']);
     const view = new WebContentsView({
@@ -591,21 +592,12 @@ export class ShellHost {
       type: input.type,
       title: input.title,
       ...(input.url ? { url: input.url } : {}),
-      active: activate,
+      active: false,
       dirty: false,
       pinned: false,
     };
-    if (activate) {
-      for (const entry of this.views.values()) {
-        if (entry.windowId !== windowId) continue;
-        if (entry.record.type !== 'page' && entry.record.type !== 'web') {
-          continue;
-        }
-        // 宿主自己的 active 标记要和壳层记录同步，否则等待加载时会露出旧页面。
-        entry.record.active = false;
-        entry.view.setVisible(false);
-      }
-    }
+    const content = input.type === 'page' || input.type === 'web';
+    const loading = content && Boolean(input.url);
     if (input.type === 'overlay' || input.type === 'capture') {
       // 对话框 / 捕获层是覆盖在壳层之上的透明层，不能用自己的底色盖住页面。
       view.setBackgroundColor('#00000000');
@@ -617,7 +609,10 @@ export class ShellHost {
       // WebContentsView 默认白底；深色模式下新页面首帧会先露出白色。
       view.setBackgroundColor(this.backgroundColor());
     }
-    windowEntry.content.addChildView(view);
+    // 首次装载时放在不透明壳层后面。直接隐藏会让 Chromium 按 0×0 排版，
+    // 后台采集无法定位菜单，文档第一次显示时也会重新排版。
+    if (loading) windowEntry.content.addChildView(view, 0);
+    else windowEntry.content.addChildView(view);
     const senderId = String(view.webContents.id);
     const entry: ViewEntry = {
       record,
@@ -625,11 +620,15 @@ export class ShellHost {
       parent: windowEntry.content,
       windowId,
       senderId,
-      ready: input.type !== 'web',
+      ready: !loading,
       load: null,
     };
     this.views.set(ShellHost.viewKey(windowId, id), entry);
-    this.resizeWindow(windowEntry.record.id);
+    if (content && this.workbench) {
+      view.setBounds(
+        this.boundsOf(entry, this.layouts.get(windowId), this.workbench),
+      );
+    } else this.resizeWindow(windowId);
     // 插件页身份只从 URL 推导；页面自身与页面来源都改不了它。
     const pluginUrl = input.url ? parsePluginUrl(input.url) : null;
     const pluginId = pluginUrl?.id;
@@ -717,11 +716,9 @@ export class ShellHost {
         ? {
             onWindowOpen: (url: string): boolean => {
               if (!/^https?:/i.test(url)) return true;
-              this.openView(windowEntry.record.id, {
-                type: 'web',
-                title: url,
-                url,
-              });
+              if (this.viewOf(windowId, id) === entry) {
+                this.options.openWebLink?.(windowId, url, !entry.record.active);
+              }
               return true;
             },
           }
@@ -735,18 +732,24 @@ export class ShellHost {
       this.views.delete(key);
       for (const listener of this.viewClosedListeners) listener(windowId, id);
     });
-    if (input.type === 'web') {
-      // 外部网页的第一个文档是浏览器默认白底：先隐藏，dom-ready 后再显示。
-      view.webContents.on('did-start-loading', () => {
-        if (!entry.ready) return;
-        entry.ready = false;
-        this.resizeWindow(windowId);
-      });
-      view.webContents.on('dom-ready', () => {
-        if (entry.ready) return;
+    if (!entry.ready) {
+      // 只为慢页面显示加载提示，快速打开时避免指示器闪烁。
+      const timer = setTimeout(() => {
+        if (this.viewOf(windowId, id) === entry) input.onLoading?.(true);
+      }, 200);
+      // 首个文档就绪只解除显示限制，不能把迟到的后台页重新切到前台。
+      const ready = (): void => {
+        if (entry.ready || this.viewOf(windowId, id) !== entry) return;
+        clearTimeout(timer);
         entry.ready = true;
-        this.resizeWindow(windowId);
-      });
+        input.onLoading?.(false);
+        if (entry.record.active) {
+          entry.parent.addChildView(view);
+          this.resizeWindow(windowId);
+        } else view.setVisible(false);
+      };
+      view.webContents.once('dom-ready', ready);
+      view.webContents.once('did-stop-loading', ready);
     }
     if (input.url) this.loadIn(entry, input.url);
     return record;
@@ -859,28 +862,38 @@ export class ShellHost {
     windowId: string,
     type: 'assistant' | 'overlay',
     visible: boolean,
+    focusMenu = false,
   ): void {
     for (const entry of this.views.values()) {
       if (entry.windowId !== windowId || entry.record.type !== type) continue;
-      if (!entry.view.webContents.isDestroyed()) entry.view.setVisible(visible);
+      if (entry.view.webContents.isDestroyed()) continue;
+      const focused = entry.view.webContents.isFocused();
+      entry.view.setVisible(visible);
       this.raiseSystemViews(windowId);
+      if (type === 'overlay' && this.activeWorkspaceId === windowId) {
+        if (visible && focusMenu) entry.view.webContents.focus();
+        else if (!visible && focused)
+          this.windows.get(windowId)?.shell.webContents.focus();
+      }
     }
   }
 
-  activateView(windowId: string, id: string): void {
+  activateView(windowId: string, id: string, refreshLayout?: () => void): void {
     const entry = this.viewOf(windowId, id);
-    if (!entry) return;
-    for (const [key, other] of this.views) {
+    const window = this.windows.get(windowId);
+    if (!entry || !window) return;
+    delete window.pendingOpen;
+    if (entry.record.active) return;
+    for (const other of this.views.values()) {
       if (other.windowId !== windowId) continue;
-      if (other.record.type !== 'page' && other.record.type !== 'web') {
-        continue;
-      }
-      const active = key === ShellHost.viewKey(windowId, id);
-      other.record.active = active;
-      other.view.setVisible(active && other.ready);
+      if (other.record.type !== 'page' && other.record.type !== 'web') continue;
+      other.record.active = other === entry;
     }
-    entry.parent.addChildView(entry.view);
-    this.resizeWindow(windowId);
+    if (entry.ready) entry.parent.addChildView(entry.view);
+    // 布局变化时 applyLayout 已执行显隐与定位，避免先按旧布局显示一帧。
+    const layout = this.layouts.get(windowId);
+    refreshLayout?.();
+    if (layout === this.layouts.get(windowId)) this.resizeWindow(windowId);
     if (this.activeWorkspaceId === windowId) entry.view.webContents.focus();
   }
 
@@ -1211,20 +1224,17 @@ export class ShellHost {
           (content && !isPluginManagementPage(url ?? '')))
       ) {
         // 保留工作台视图的尺寸，避免后台 PDF 因适宽重排而改变阅读位置。
-        entry.view.setVisible(false);
+        if (entry.ready) entry.view.setVisible(false);
         continue;
       }
       entry.view.setBounds(this.boundsOf(entry, layout, window));
       if (content) {
-        entry.view.setVisible(
-          entry.record.active && (type === 'web' || entry.ready),
-        );
+        if (entry.ready) entry.view.setVisible(entry.record.active);
       } else if (type === 'assistant') {
         entry.view.setVisible(layout.assistantVisible);
       }
     }
-    // 页面激活会把 WebContentsView 移到最上层；浮动助手、对话框与捕获层
-    // 必须重新抬回，否则浮在资源面板上的助手会被页面整块盖住。
+    // 新页面追加在容器末尾，浮动助手、对话框与捕获层应始终在内容之上。
     this.raiseSystemViews(windowId);
   }
 

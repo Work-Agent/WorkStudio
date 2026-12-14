@@ -9,6 +9,7 @@ interface LayoutRecord {
     sidebar?: { width: number };
     assistantDock?: { x: number; width: number };
     resourcePane?: { x: number; width: number };
+    tabbar?: { y: number; height: number };
     resourceToolbar?: { y: number; height: number };
     resourceContent?: { y: number };
     assistantVisible?: boolean;
@@ -68,7 +69,10 @@ export default defineCase({
         record.snapshot.assistantDock?.x === 286 &&
         record.snapshot.assistantDock?.width === 392 &&
         record.snapshot.resourcePane?.x === 678 &&
-        record.snapshot.resourceToolbar?.y === 50 &&
+        record.snapshot.tabbar?.y === 50 &&
+        record.snapshot.tabbar.height === 43 &&
+        record.snapshot.resourceToolbar?.y === 93 &&
+        record.snapshot.resourceToolbar.height === 0 &&
         record.snapshot.resourceContent?.y === 93
       );
     }, '默认布局快照不正确');

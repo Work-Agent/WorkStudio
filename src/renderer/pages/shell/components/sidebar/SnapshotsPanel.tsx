@@ -125,6 +125,7 @@ export function SnapshotsPanel() {
   const groups = useMemo(() => groupSnapshots(items), [items]);
   const webState = useResource<{
     crawl?: {
+      loginTab?: { workspaceId: string; id: string };
       url: string;
       domain: string;
       done: number;
@@ -135,6 +136,7 @@ export function SnapshotsPanel() {
     };
   }>('web', 'web', {});
   const crawl = webState.crawl ?? null;
+  const loginTab = crawl?.loginTab;
   // 只有 running / paused 是「进行中」：stopped、error、done 都是终态，
   // 面板要能回到可用的空闲状态。
   const crawling = crawl?.status === 'running' ? crawl : null;
@@ -200,11 +202,6 @@ export function SnapshotsPanel() {
         url,
         max: Math.max(1, Math.min(Number(maxPages) || 50, 200)),
       });
-      const list = await command<SnapshotEntry[]>('web', 'web', 'list', {});
-      const seed =
-        list.find((item) => item.url === url) ??
-        list.find((item) => item.url.startsWith(url));
-      if (seed) openSnapshot(seed);
     } catch (reason) {
       notifyError(errorText(reason), 'snapshots');
     } finally {
@@ -668,6 +665,22 @@ export function SnapshotsPanel() {
                   <p className="mb-1 text-[10.5px] leading-snug text-zinc-500 dark:text-zinc-400">
                     {crawl?.message ?? '登录完成后点「继续采集」'}
                   </p>
+                  {loginTab && loginTab.workspaceId === wsId && (
+                    <button
+                      type="button"
+                      data-testid="snapshots-crawl-login"
+                      onClick={() =>
+                        void command('shell', `${wsId}/views`, 'activate', {
+                          id: loginTab.id,
+                        }).catch((reason: unknown) =>
+                          notifyError(errorText(reason), 'snapshots'),
+                        )
+                      }
+                      className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md border border-zinc-300 text-[11px] dark:border-zinc-600"
+                    >
+                      前往登录页
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="snapshots-crawl-resume"

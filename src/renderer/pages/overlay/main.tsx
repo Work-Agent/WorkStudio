@@ -9,7 +9,10 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DomainUpdate } from '@work-studio/sdk';
 import type { UiDialogRequest } from '../../../shared/types.ts';
+import { ViewMenu } from './ViewMenu.tsx';
+import { initPathDisplay } from '../../shared/api/pathDisplay.ts';
 import '../../shared/styles/index.css';
+void initPathDisplay().catch(() => undefined);
 
 interface Props {
   dialog: UiDialogRequest;
@@ -181,7 +184,9 @@ function Overlay() {
   const current = dialogs[0];
   return current ? (
     <DialogCard dialog={current} onRespond={(r) => respond(current, r)} />
-  ) : null;
+  ) : (
+    <ViewMenu />
+  );
 }
 
 createRoot(document.getElementById('root')!).render(<Overlay />);

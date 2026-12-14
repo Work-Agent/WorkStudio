@@ -48,6 +48,16 @@ export interface PageRouterOptions {
   openRef?: (ref: string, workspaceId: string) => void;
 }
 
+export function pluginViewId(
+  id: string,
+  surface: 'settings' | 'content',
+  ref = '',
+): string {
+  return surface === 'content' && ref
+    ? `plugin:${id}:content:${ref}`
+    : `plugin:${id}:${surface}`;
+}
+
 export class PageRouter {
   constructor(
     private readonly protocols: Protocols,
@@ -84,7 +94,7 @@ export class PageRouter {
             type: 'plugin',
             url: pluginUrl(plugin.id, 'settings', target.query ?? {}),
             title: `${plugin.label} · 设置`,
-            contentPath: `plugin:${plugin.id}:settings`,
+            contentPath: pluginViewId(plugin.id, 'settings'),
             pluginId: plugin.id,
           };
         }
@@ -97,7 +107,7 @@ export class PageRouter {
             ref,
           }),
           title: plugin.label,
-          contentPath: `plugin:${plugin.id}:content:${ref}`,
+          contentPath: pluginViewId(plugin.id, 'content', ref),
           ref,
           pluginId: plugin.id,
         };
@@ -117,7 +127,7 @@ export class PageRouter {
             ...(target.locator ? { locator: target.locator } : {}),
           }),
           title: plugin.label,
-          contentPath: `plugin:${plugin.id}:content:${ref}`,
+          contentPath: pluginViewId(plugin.id, 'content', ref),
           ref,
           ...(target.locator ? { locator: target.locator } : {}),
           pluginId: plugin.id,

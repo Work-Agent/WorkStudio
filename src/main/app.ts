@@ -172,7 +172,15 @@ export class NextApp {
         this.shellHost?.lockPluginViews(id, label),
     });
     this.shellHost = options.shell
-      ? new ShellHost({ ...options.shell, origins: this.origins })
+      ? new ShellHost({
+          ...options.shell,
+          origins: this.origins,
+          openWebLink: (windowId, url, background) => {
+            void this.openWebLink(windowId, url, background).catch(
+              (error: unknown) => createLog('browser').warn(String(error)),
+            );
+          },
+        })
       : null;
     this.pages = new PageRouter(this.protocols, this.plugins, {
       openRef: (ref, workspaceId) => {
@@ -251,6 +259,26 @@ export class NextApp {
     );
   }
 
+  private async openWebLink(
+    workspaceId: string,
+    url: string,
+    background: boolean,
+    title?: string,
+  ): Promise<unknown> {
+    const result = await this.registry.dispatchCommand(
+      { domain: 'browser', resource: `${workspaceId}/tabs` },
+      'open',
+      { url, background, ...(title ? { title } : {}) },
+      {
+        origin: { type: 'service', id: 'browser' },
+        changed: (ref, type) => this.registry.changed(ref, type),
+        log: createLog('browser'),
+      },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    return result.data;
+  }
+
   private async openResourceNode(
     item: ResourceNode,
     workspaceId: string,
@@ -263,6 +291,7 @@ export class NextApp {
     const url = typeof meta['url'] === 'string' ? meta['url'] : '';
     const locator =
       typeof meta['locator'] === 'string' ? meta['locator'] : undefined;
+    const current = this.shellHost?.beginViewOpen(workspaceId);
     let target: PageTarget;
     if (ref) {
       const opened = await this.transport.open(ref, locator);
@@ -282,7 +311,7 @@ export class NextApp {
         surface: 'settings',
       };
     } else if (url) {
-      target = { type: 'web', workspaceId, url, title: item.title };
+      return this.openWebLink(workspaceId, url, false, item.title);
     } else {
       throw new Error(`列表项没有打开目标：${item.key}`);
     }
@@ -300,13 +329,17 @@ export class NextApp {
       );
       if (!opened.ok) throw new Error(opened.error.message);
     }
+    const background = current?.() === false;
     // 窗口与工作区 1:1：列表动作在列表所属窗口里开页面，不借用活动窗口。
     const result = await this.registry.dispatchCommand(
       { domain: 'shell', resource: `${workspaceId}/views` },
       'open',
       {
         id: page.contentPath,
-        type: page.type === 'web' ? 'web' : 'page',
+        type: 'page',
+        background,
+        activateOnly:
+          background || (target.type === 'resource' && !page.locator),
         // 资源页标签用列表项标题（如邮件主题），其余沿用页面标题。
         title:
           target.type === 'resource' && item.title ? item.title : page.title,
@@ -348,6 +381,7 @@ export class NextApp {
     const workspaceId = this.shellHost?.activeWindow();
     if (!workspaceId) throw new Error('没有活动窗口');
 
+    const current = this.shellHost?.beginViewOpen(workspaceId);
     const query = queryOf(input.query);
     let target: PageTarget;
     if (surface === 'content' && input.ref) {
@@ -383,6 +417,7 @@ export class NextApp {
         url: page.url,
         // 已打开时只激活：页面状态不因重复打开被重置。
         activateOnly: true,
+        background: current?.() === false,
       },
       {
         origin: { type: 'service', id: 'plugin' },

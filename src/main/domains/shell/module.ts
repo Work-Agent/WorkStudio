@@ -162,11 +162,12 @@ export class ShellModule implements DomainModule {
     this.dialogResources = defineDialogsResources(
       registry,
       this.dialogs,
-      (windowId, visible) =>
+      (windowId, visible, focusMenu) =>
         this.options.host?.setWindowSystemViewVisible(
           windowId,
           'overlay',
           visible,
+          focusMenu,
         ),
     );
     this.noticeResources = defineNoticesResources(registry, this.notices);
@@ -214,16 +215,6 @@ export class ShellModule implements DomainModule {
             this.windows.records.set(first.id, { ...first, active: true });
         }
         this.registry?.define('shell').resource('windows').publish();
-      }),
-      host.onViewClosed((windowId, viewId) => {
-        this.views.records.get(windowId)?.delete(viewId);
-        this.registry
-          ?.define('shell')
-          .remove(viewResourceName(windowId, viewId));
-        this.registry
-          ?.define('shell')
-          .resource(viewsResourceName(windowId))
-          .publish();
       }),
       // 网页自己的导航：302、SSO 跳转、页内路由都算。地址栏与标签跟最终文档走，
       // 否则打开一个跳登录页的站点后，地址会一直停在最初那一条上。
