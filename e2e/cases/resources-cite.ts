@@ -104,10 +104,14 @@ export default defineCase({
       await assistant
         .evaluate(() => {
           document
-            .querySelectorAll<HTMLButtonElement>('button[title="移除附件"]')
+            .querySelectorAll<HTMLButtonElement>(
+              'button[aria-label^="移除附件"]',
+            )
             .forEach((button) => button.click());
           document
-            .querySelectorAll<HTMLButtonElement>('button[title="移除图片"]')
+            .querySelectorAll<HTMLButtonElement>(
+              'button[aria-label="移除图片"]',
+            )
             .forEach((button) => button.click());
         })
         .catch(() => undefined);

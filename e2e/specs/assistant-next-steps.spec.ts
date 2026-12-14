@@ -149,7 +149,10 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
     );
     const recent = shell.getByRole('region', { name: 'AI 任务' });
     const input = assistant.locator('textarea');
-    const send = assistant.getByTitle('发送（Enter）');
+    const send = assistant.getByRole('button', {
+      name: '发送（Enter）',
+      exact: true,
+    });
     const group = assistant.getByRole('group', { name: '可选下一步' });
     const preview = assistant.getByTestId('assistant-next-step-preview');
     const temporaryTab = assistant.getByTitle('新任务', { exact: true });
@@ -193,9 +196,13 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
     await expect(preview).toHaveCount(0);
     await input.fill('/mo');
     await input.press('Tab');
-    await expect(assistant.getByTitle('移除命令')).toBeVisible();
+    const removeCommand = assistant.getByRole('button', {
+      name: '移除命令',
+      exact: true,
+    });
+    await expect(removeCommand).toBeVisible();
     await expect(preview).toHaveCount(0);
-    await assistant.getByTitle('移除命令').click();
+    await removeCommand.click();
     await expect(preview).toBeVisible();
     await input.press('Escape');
     await expect(preview).toHaveCount(0);
@@ -256,7 +263,9 @@ test('助手首轮自动命名，保留手动标题并用 Tab 填写建议草稿
       recent.getByRole('button', { name: sidebarName, exact: true }),
     ).toBeVisible();
 
-    await assistant.getByTitle('新建任务', { exact: true }).click();
+    await assistant
+      .getByRole('button', { name: '新建会话', exact: true })
+      .click();
     await expect(assistant.getByText('今天想先处理什么？')).toBeVisible();
     await input.fill('帮我核对另一份供应商验收单。');
     await send.click();

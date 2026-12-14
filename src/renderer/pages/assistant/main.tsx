@@ -50,6 +50,7 @@ import {
   useSimbalinkAccount,
 } from '../../shared/domains/simbalink.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
+import { Tooltip } from '../../shared/tooltip.tsx';
 import '../../shared/styles/index.css';
 import { bridge } from './bridge.ts';
 import { matchCommands, runBuiltinCommand, useCommands } from './commands.ts';
@@ -1085,32 +1086,36 @@ function Assistant() {
         )}
 
         {/* 切换停靠与浮动。 */}
-        <button
-          onClick={() => setUi({ aiFloating: !floating })}
-          className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829]"
-          title={floating ? '停靠到中间' : '浮动为独立面板'}
-        >
-          {floating ? (
-            <PanelLeft className="w-3.5 h-3.5" />
-          ) : (
-            <PictureInPicture2 className="w-3.5 h-3.5" />
-          )}
-        </button>
+        <Tooltip content={floating ? '停靠到中间' : '浮动为独立面板'}>
+          <button
+            onClick={() => setUi({ aiFloating: !floating })}
+            className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829]"
+            aria-label={floating ? '停靠到中间' : '浮动为独立面板'}
+          >
+            {floating ? (
+              <PanelLeft className="w-3.5 h-3.5" />
+            ) : (
+              <PictureInPicture2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </Tooltip>
         {/* 新会话（tabs 栏右端常驻） */}
-        <button
-          onClick={() => {
-            void (async () => {
-              await bridge?.cmd('session.new');
-              // 新任务桶作废（否则再次新建会看到上一次草稿）
-              clearNewTask();
-            })();
-          }}
-          disabled={!agent?.configured}
-          className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829] disabled:opacity-40"
-          title={agent?.configured ? '新建任务' : '配置模型后可用'}
-        >
-          <MessageCirclePlus className="w-3.5 h-3.5" />
-        </button>
+        <Tooltip content={agent?.configured ? '新建会话' : '配置模型后可用'}>
+          <button
+            onClick={() => {
+              void (async () => {
+                await bridge?.cmd('session.new');
+                // 新任务桶作废（否则再次新建会看到上一次草稿）
+                clearNewTask();
+              })();
+            }}
+            disabled={!agent?.configured}
+            className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-300 hover:text-[#4F6BED] dark:hover:text-[#4F6BED] hover:bg-zinc-100 dark:hover:bg-[#252829] disabled:opacity-40"
+            aria-label={agent?.configured ? '新建会话' : '配置模型后可用'}
+          >
+            <MessageCirclePlus className="w-3.5 h-3.5" />
+          </button>
+        </Tooltip>
       </div>
 
       {/* 消息流 */}
@@ -1352,17 +1357,19 @@ function Assistant() {
                     alt={`附件 ${index + 1}`}
                     className="h-14 w-14 rounded border border-zinc-200 object-cover dark:border-zinc-700"
                   />
-                  <button
-                    onClick={() =>
-                      setImages((current) =>
-                        current.filter((_, i) => i !== index),
-                      )
-                    }
-                    className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-600 p-0.5 text-white opacity-80 transition-opacity hover:opacity-100"
-                    title="移除图片"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
+                  <Tooltip content="移除图片">
+                    <button
+                      onClick={() =>
+                        setImages((current) =>
+                          current.filter((_, i) => i !== index),
+                        )
+                      }
+                      className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-600 p-0.5 text-white opacity-80 transition-opacity hover:opacity-100"
+                      aria-label="移除图片"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </Tooltip>
                 </div>
               ))}
               {files.map((file) => (
@@ -1383,18 +1390,19 @@ function Assistant() {
                     <FileText className="size-4 shrink-0" aria-hidden />
                   )}
                   <span className="truncate">{file.name}</span>
-                  <button
-                    onClick={() =>
-                      setFiles((current) =>
-                        current.filter((item) => item.path !== file.path),
-                      )
-                    }
-                    className="rounded p-1 hover:bg-[#4f6bed]/15 focus-visible:ring-2"
-                    aria-label={'移除附件 ' + file.name}
-                    title="移除附件"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
+                  <Tooltip content="移除附件">
+                    <button
+                      onClick={() =>
+                        setFiles((current) =>
+                          current.filter((item) => item.path !== file.path),
+                        )
+                      }
+                      className="rounded p-1 hover:bg-[#4f6bed]/15 focus-visible:ring-2"
+                      aria-label={'移除附件 ' + file.name}
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </Tooltip>
                 </div>
               ))}
             </div>
@@ -1414,25 +1422,29 @@ function Assistant() {
             {acItems.length > 0 && (
               <div className="absolute left-1 right-1 bottom-full z-50 mb-1 max-h-56 overflow-y-auto rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#1E2021] shadow-xl">
                 {acItems.map((command, index) => (
-                  <button
+                  <Tooltip
                     key={command.name}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                    }}
-                    onClick={() => applyCompletion(command.name)}
-                    className={`w-full text-left px-2.5 py-1.5 text-[12px] flex items-center gap-2 ${
-                      index === acIdx
-                        ? 'bg-zinc-100 dark:bg-[#2a2d2e]'
-                        : 'hover:bg-zinc-100 dark:hover:bg-[#2a2d2e]'
-                    }`}
+                    content={`填入命令 /${command.name}`}
                   >
-                    <span className="font-mono text-[#4F6BED]">
-                      /{command.name}
-                    </span>
-                    <span className="truncate text-[10.5px] text-zinc-400 dark:text-zinc-500">
-                      {command.description}
-                    </span>
-                  </button>
+                    <button
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                      }}
+                      onClick={() => applyCompletion(command.name)}
+                      className={`w-full text-left px-2.5 py-1.5 text-[12px] flex items-center gap-2 ${
+                        index === acIdx
+                          ? 'bg-zinc-100 dark:bg-[#2a2d2e]'
+                          : 'hover:bg-zinc-100 dark:hover:bg-[#2a2d2e]'
+                      }`}
+                    >
+                      <span className="font-mono text-[#4F6BED]">
+                        /{command.name}
+                      </span>
+                      <span className="truncate text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                        {command.description}
+                      </span>
+                    </button>
+                  </Tooltip>
                 ))}
               </div>
             )}
@@ -1449,13 +1461,15 @@ function Assistant() {
                 >
                   <Terminal className="w-3 h-3" />
                   <span>/{commandTag}</span>
-                  <button
-                    onClick={() => setCommandTag(null)}
-                    className="ml-0.5 rounded-sm hover:bg-[#4F6BED]/15"
-                    title="移除命令"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
+                  <Tooltip content="移除命令">
+                    <button
+                      onClick={() => setCommandTag(null)}
+                      className="ml-0.5 rounded-sm hover:bg-[#4F6BED]/15"
+                      aria-label="移除命令"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </Tooltip>
                 </div>
               )}
               {nextStepPreview && (
@@ -1610,54 +1624,61 @@ function Assistant() {
                 }}
               />
             </div>
-            <button
-              onClick={() => setInputExpanded((value) => !value)}
-              className="absolute right-1.5 top-1 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] rounded transition-colors"
-              title={inputExpanded ? '收起输入框' : '展开输入框'}
-            >
-              {inputExpanded ? (
-                <Minimize2 className="w-3 h-3" />
-              ) : (
-                <Maximize2 className="w-3 h-3" />
-              )}
-            </button>
+            <Tooltip content={inputExpanded ? '收起输入框' : '展开输入框'}>
+              <button
+                onClick={() => setInputExpanded((value) => !value)}
+                className="absolute right-1.5 top-1 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] rounded transition-colors"
+                aria-label={inputExpanded ? '收起输入框' : '展开输入框'}
+              >
+                {inputExpanded ? (
+                  <Minimize2 className="w-3 h-3" />
+                ) : (
+                  <Maximize2 className="w-3 h-3" />
+                )}
+              </button>
+            </Tooltip>
           </div>
 
           {/* 工具栏：思考档位（左）· 队列状态 · 模型 + 发送/停止（右） */}
           <div className="flex items-center gap-1 max-[340px]:gap-0 px-2 pb-1.5 pt-1.5 border-t border-zinc-100 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
-            <button
-              onClick={() => {
-                setCommandTag(null);
-                setText('/');
-                textareaRef.current?.focus();
-              }}
-              className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
-              title="命令（/）"
-            >
-              <Terminal className="w-3 h-3" />
-            </button>
+            <Tooltip content="命令（/）">
+              <button
+                onClick={() => {
+                  setCommandTag(null);
+                  setText('/');
+                  textareaRef.current?.focus();
+                }}
+                className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
+                aria-label="命令（/）"
+              >
+                <Terminal className="w-3 h-3" />
+              </button>
+            </Tooltip>
 
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!agent?.configured}
-              className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] disabled:opacity-40"
-              title="添加附件（图片直接给模型看；文档保存到工作区交给助手读取）"
-            >
-              <Paperclip className="w-3 h-3" />
-            </button>
+            <Tooltip content="添加附件（图片直接给模型看；文档保存到工作区交给助手读取）">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={!agent?.configured}
+                className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] disabled:opacity-40"
+                aria-label="添加附件"
+              >
+                <Paperclip className="w-3 h-3" />
+              </button>
+            </Tooltip>
 
             {/* 技能选择 */}
             <div className="relative">
-              <button
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
-                onClick={() => setMenu(menu === 'skills' ? null : 'skills')}
-                title="技能"
-              >
-                <BookOpen className="w-3 h-3" />
-                <span className="hidden whitespace-nowrap min-[380px]:inline">
-                  {selectedSkills.length || '技能'}
-                </span>
-              </button>
+              <Tooltip content="技能">
+                <button
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
+                  onClick={() => setMenu(menu === 'skills' ? null : 'skills')}
+                >
+                  <BookOpen className="w-3 h-3" />
+                  <span className="hidden whitespace-nowrap min-[380px]:inline">
+                    {selectedSkills.length || '技能'}
+                  </span>
+                </button>
+              </Tooltip>
               {menu === 'skills' && (
                 <>
                   <div
@@ -1673,25 +1694,29 @@ function Assistant() {
                       skills.map((skill) => {
                         const active = selectedSkills.includes(skill.name);
                         return (
-                          <button
+                          <Tooltip
                             key={skill.name}
-                            className="w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] flex items-start gap-1.5"
-                            onClick={() => toggleSkill(skill.name)}
+                            content={`${active ? '停用' : '启用'}技能 ${skill.name}`}
                           >
-                            <Check
-                              className={`w-3 h-3 mt-0.5 shrink-0 ${
-                                active ? 'text-[#4F6BED]' : 'text-transparent'
-                              }`}
-                            />
-                            <span className="min-w-0">
-                              <span className="block truncate">
-                                {skill.name}
+                            <button
+                              className="w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] flex items-start gap-1.5"
+                              onClick={() => toggleSkill(skill.name)}
+                            >
+                              <Check
+                                className={`w-3 h-3 mt-0.5 shrink-0 ${
+                                  active ? 'text-[#4F6BED]' : 'text-transparent'
+                                }`}
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate">
+                                  {skill.name}
+                                </span>
+                                <span className="block text-[10px] text-zinc-400 truncate">
+                                  {skill.description}
+                                </span>
                               </span>
-                              <span className="block text-[10px] text-zinc-400 truncate">
-                                {skill.description}
-                              </span>
-                            </span>
-                          </button>
+                            </button>
+                          </Tooltip>
                         );
                       })
                     )}
@@ -1702,15 +1727,18 @@ function Assistant() {
 
             {/* 思考档位 */}
             <div className="relative">
-              <button
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
-                onClick={() => setMenu(menu === 'thinking' ? null : 'thinking')}
-                title="思考档位"
-              >
-                <Brain className="w-3 h-3" />
-                <span>{agent?.thinkingLevel ?? 'off'}</span>
-                <ChevronDown className="w-3 h-3" />
-              </button>
+              <Tooltip content="思考档位">
+                <button
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e]"
+                  onClick={() =>
+                    setMenu(menu === 'thinking' ? null : 'thinking')
+                  }
+                >
+                  <Brain className="w-3 h-3" />
+                  <span>{agent?.thinkingLevel ?? 'off'}</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </Tooltip>
               {menu === 'thinking' && (
                 <>
                   <div
@@ -1722,20 +1750,21 @@ function Assistant() {
                       ? thinkingLevels
                       : ([agent?.thinkingLevel ?? 'off'] as ThinkingLevel[])
                     ).map((level) => (
-                      <button
-                        key={level}
-                        className={`w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] ${
-                          level === agent?.thinkingLevel
-                            ? 'text-[#4F6BED] font-medium'
-                            : ''
-                        }`}
-                        onClick={() => {
-                          setMenu(null);
-                          void bridge?.cmd('agent.setThinking', { level });
-                        }}
-                      >
-                        {level}
-                      </button>
+                      <Tooltip key={level} content={`切换思考档位为 ${level}`}>
+                        <button
+                          className={`w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] ${
+                            level === agent?.thinkingLevel
+                              ? 'text-[#4F6BED] font-medium'
+                              : ''
+                          }`}
+                          onClick={() => {
+                            setMenu(null);
+                            void bridge?.cmd('agent.setThinking', { level });
+                          }}
+                        >
+                          {level}
+                        </button>
+                      </Tooltip>
                     ))}
                   </div>
                 </>
@@ -1753,17 +1782,18 @@ function Assistant() {
 
             {/* 模型切换（视图内浮层，向上展开且不越界） */}
             <div className="relative min-w-0 max-w-32">
-              <button
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] max-w-full"
-                onClick={() => setMenu(menu === 'model' ? null : 'model')}
-                title="切换模型"
-              >
-                <span className="truncate">
-                  {currentModel?.label ??
-                    (agent?.configured ? agent?.modelId : '未配置')}
-                </span>
-                <ChevronDown className="w-3 h-3 shrink-0" />
-              </button>
+              <Tooltip content="切换模型">
+                <button
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-[#2a2d2e] max-w-full"
+                  onClick={() => setMenu(menu === 'model' ? null : 'model')}
+                >
+                  <span className="truncate">
+                    {currentModel?.label ??
+                      (agent?.configured ? agent?.modelId : '未配置')}
+                  </span>
+                  <ChevronDown className="w-3 h-3 shrink-0" />
+                </button>
+              </Tooltip>
               {menu === 'model' && (
                 <>
                   <div
@@ -1779,33 +1809,37 @@ function Assistant() {
                       </div>
                     )}
                     {models.map((m) => (
-                      <button
+                      <Tooltip
                         key={`${m.provider}/${m.modelId}`}
-                        className={`w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] ${
-                          m.provider === agent?.provider &&
-                          m.modelId === agent?.modelId
-                            ? 'text-[#4F6BED] font-medium'
-                            : ''
-                        }`}
-                        onClick={() => {
-                          setMenu(null);
-                          // 切换是主进程写盘，失败必须回给用户（如模型已被供应商下线）。
-                          void bridge
-                            ?.cmd('agent.setModel', {
-                              provider: m.provider,
-                              modelId: m.modelId,
-                            })
-                            .then((response) => {
-                              if (response.ok) return;
-                              notifyError(response.error.message, 'model');
-                            });
-                        }}
+                        content={`切换到 ${m.label}（${m.provider}）`}
                       >
-                        {m.label}
-                        <span className="ml-1 text-[10px] text-zinc-400">
-                          {m.provider}
-                        </span>
-                      </button>
+                        <button
+                          className={`w-full text-left px-2.5 py-1.5 text-[12px] hover:bg-zinc-100 dark:hover:bg-[#2a2d2e] ${
+                            m.provider === agent?.provider &&
+                            m.modelId === agent?.modelId
+                              ? 'text-[#4F6BED] font-medium'
+                              : ''
+                          }`}
+                          onClick={() => {
+                            setMenu(null);
+                            // 切换是主进程写盘，失败必须回给用户（如模型已被供应商下线）。
+                            void bridge
+                              ?.cmd('agent.setModel', {
+                                provider: m.provider,
+                                modelId: m.modelId,
+                              })
+                              .then((response) => {
+                                if (response.ok) return;
+                                notifyError(response.error.message, 'model');
+                              });
+                          }}
+                        >
+                          {m.label}
+                          <span className="ml-1 text-[10px] text-zinc-400">
+                            {m.provider}
+                          </span>
+                        </button>
+                      </Tooltip>
                     ))}
                   </div>
                 </>
@@ -1814,25 +1848,29 @@ function Assistant() {
 
             {/* 发送 / 停止（图标键，与 Pi-Work 一致） */}
             {streaming || agent?.isStreaming ? (
-              <button
-                className="p-1 text-red-500 hover:text-red-600 transition-colors"
-                onClick={() => void bridge?.cmd('session.abort')}
-                title="停止生成（Esc）"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-              </button>
+              <Tooltip content="停止生成（Esc）">
+                <button
+                  className="p-1 text-red-500 hover:text-red-600 transition-colors"
+                  onClick={() => void bridge?.cmd('session.abort')}
+                  aria-label="停止生成（Esc）"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              </Tooltip>
             ) : (
-              <button
-                className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#4965e9] text-white hover:bg-[#3351de] disabled:opacity-50 transition-colors focus-visible:ring-2"
-                disabled={!canSend || !bridge}
-                onClick={() => {
-                  textareaRef.current?.focus();
-                  void submit('prompt');
-                }}
-                title="发送（Enter）"
-              >
-                <ArrowUp className="size-4" aria-hidden />
-              </button>
+              <Tooltip content="发送（Enter）">
+                <button
+                  className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#4965e9] text-white hover:bg-[#3351de] disabled:opacity-50 transition-colors focus-visible:ring-2"
+                  disabled={!canSend || !bridge}
+                  onClick={() => {
+                    textareaRef.current?.focus();
+                    void submit('prompt');
+                  }}
+                  aria-label="发送（Enter）"
+                >
+                  <ArrowUp className="size-4" aria-hidden />
+                </button>
+              </Tooltip>
             )}
           </div>
         </div>

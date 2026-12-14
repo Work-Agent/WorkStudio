@@ -173,7 +173,9 @@ test('浏览器助手显示一行进度并能打开已保存网页', async () =>
     const input = assistant.locator('textarea');
     await expect(input).toBeEnabled();
     await input.fill('在浏览器里找到设备接入指南，帮我把这页保存下来。');
-    await assistant.getByTitle('发送（Enter）').click();
+    await assistant
+      .getByRole('button', { name: '发送（Enter）', exact: true })
+      .click();
 
     const guide = await windowByUrl(fixture.app, /\/device\/setup$/);
     await expect(
