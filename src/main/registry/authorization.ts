@@ -97,6 +97,16 @@ export function commandDenialOf(
     const target = typeof input?.['url'] === 'string' ? input['url'] : '';
     if (parsePluginUrl(target)?.id === pluginId) return null;
   }
+  // 插件页面只能更新自己的标签标题：命令内部按 origin.viewId 锁定自身，
+  // 不接受目标视图 id，也不改变地址。
+  if (
+    origin.workspaceId &&
+    entry.address.domain === 'shell' &&
+    entry.action === 'title' &&
+    entry.address.resource === `${origin.workspaceId}/views`
+  ) {
+    return null;
+  }
   return {
     message: `插件视图无权调用命令：${entry.address.domain}/${entry.address.resource}/${entry.action}`,
   };

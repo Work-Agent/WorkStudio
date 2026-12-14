@@ -175,6 +175,9 @@ export function activeWindowId(
   return state?.active ?? null;
 }
 
+/** 标签标题上限：只防异常输入撑爆界面，不限制正常短标题。 */
+const MAX_VIEW_TITLE_LENGTH = 120;
+
 export interface ViewRecord {
   id: string;
   type: ViewType;
@@ -472,6 +475,36 @@ export function defineViewsResources(
           .define('shell')
           .resourceOf(viewResourceName(windowId, id))
           ?.patch({ url: next.url, title: next.title });
+        list.publish();
+        return next;
+      },
+    });
+    list.command('title', {
+      summary: '更新当前视图的标签标题（不导航）',
+      args: {
+        title: { type: 'string', required: true },
+      },
+      run: (input, ctx) => {
+        if (ctx.origin.type !== 'view') {
+          throw new CallFailure('invalid', '只有页面可以更新自身标题');
+        }
+        const id = ctx.origin.viewId;
+        const record = records.get(id);
+        if (!record) {
+          throw new CallFailure('not_found', `视图不存在：${id}`);
+        }
+        const title = String(input.title).trim();
+        if (!title) throw new CallFailure('invalid', '标题不能为空');
+        if (title.length > MAX_VIEW_TITLE_LENGTH) {
+          throw new CallFailure('invalid', '标题过长');
+        }
+        const next: ViewRecord = { ...record, title };
+        records.set(id, next);
+        // 只改标签标题：地址与页面状态都不动。
+        registry
+          .define('shell')
+          .resourceOf(viewResourceName(windowId, id))
+          ?.patch({ title });
         list.publish();
         return next;
       },
