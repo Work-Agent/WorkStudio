@@ -15,18 +15,19 @@ export function installApplicationMenu(
     submenu: [
       { label: `关于 ${appDisplayName}`, role: 'about' },
       { type: 'separator' },
-      { role: 'services' },
+      { role: 'services', label: '服务' },
       { type: 'separator' },
       { label: `隐藏 ${appDisplayName}`, role: 'hide' },
-      { role: 'hideOthers' },
-      { role: 'unhide' },
+      { role: 'hideOthers', label: '隐藏其他' },
+      { role: 'unhide', label: '显示全部' },
       { type: 'separator' },
       { label: `退出 ${appDisplayName}`, role: 'quit' },
     ],
   };
+  // role 自带文案是 Electron 内置英文，不随系统语言变化，所以每项都显式给中文 label。
   const template: MenuItemConstructorOptions[] = [
     ...(isMac ? [appMenu] : []),
-    { role: 'editMenu' },
+    { role: 'editMenu', label: '编辑' },
     {
       label: '视图',
       submenu: [
@@ -61,10 +62,10 @@ export function installApplicationMenu(
           click: () => host?.openLogsWindow(),
         },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
+        { role: 'togglefullscreen', label: '进入全屏' },
       ],
     },
-    { role: 'windowMenu' },
+    { role: 'windowMenu', label: '窗口' },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
