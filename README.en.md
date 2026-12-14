@@ -162,6 +162,8 @@ Plugins fills the workspace beside the global navigation. Returning to the workb
 Drag the title bar to move the main window between displays. Web pages retain their address and navigation controls in the materials pane.
 My Work shows daily work and approval shortcuts, unread mail, recently modified documents and assistant reply previews. Switch directories, configure models or sign in to Simbalink with DingTalk here. The greeting uses the signed-in account’s display name. If the name is missing, the app retrieves it in the background at startup without requiring another scan.
 
+When the DingTalk plugin provides task counts, My Work groups your open assignments by category. Select a category, Overdue or Due Today to view matching tasks.
+
 Business mode gives materials more space by default. AI mode expands the assistant and focus mode hides it. Each workspace remembers the selected split and manual widths.
 Closing, rereading, bulk closing, switching workspaces and quitting protect drafts with save/discard/cancel. External changes and failed saves preserve drafts and allow saving a copy.
 
