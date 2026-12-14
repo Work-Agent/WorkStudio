@@ -25,9 +25,57 @@ export function installApplicationMenu(
     ],
   };
   // role 自带文案是 Electron 内置英文，不随系统语言变化，所以每项都显式给中文 label。
+  // macOS 的 editMenu / windowMenu 连子菜单也由 Electron 生成，同理自建：
+  // 逐项保留 role，行为与快捷键不变，只换显示文字。
+  const editMenu: MenuItemConstructorOptions = isMac
+    ? {
+        label: '编辑',
+        submenu: [
+          { role: 'undo', label: '撤销' },
+          { role: 'redo', label: '重做' },
+          { type: 'separator' },
+          { role: 'cut', label: '剪切' },
+          { role: 'copy', label: '拷贝' },
+          { role: 'paste', label: '粘贴' },
+          { role: 'pasteAndMatchStyle', label: '粘贴并匹配样式' },
+          { role: 'delete', label: '删除' },
+          { role: 'selectAll', label: '全选' },
+          { type: 'separator' },
+          {
+            label: '替换',
+            submenu: [
+              { role: 'showSubstitutions', label: '显示替换' },
+              { type: 'separator' },
+              { role: 'toggleSmartQuotes', label: '智能引号' },
+              { role: 'toggleSmartDashes', label: '智能破折号' },
+              { role: 'toggleTextReplacement', label: '文本替换' },
+            ],
+          },
+          {
+            label: '朗读',
+            submenu: [
+              { role: 'startSpeaking', label: '开始朗读' },
+              { role: 'stopSpeaking', label: '停止朗读' },
+            ],
+          },
+        ],
+      }
+    : { role: 'editMenu', label: '编辑' };
+  const windowMenu: MenuItemConstructorOptions = isMac
+    ? {
+        role: 'windowMenu',
+        label: '窗口',
+        submenu: [
+          { role: 'minimize', label: '最小化' },
+          { role: 'zoom', label: '缩放' },
+          { type: 'separator' },
+          { role: 'front', label: '前置全部窗口' },
+        ],
+      }
+    : { role: 'windowMenu', label: '窗口' };
   const template: MenuItemConstructorOptions[] = [
     ...(isMac ? [appMenu] : []),
-    { role: 'editMenu', label: '编辑' },
+    editMenu,
     {
       label: '视图',
       submenu: [
@@ -65,7 +113,7 @@ export function installApplicationMenu(
         { role: 'togglefullscreen', label: '进入全屏' },
       ],
     },
-    { role: 'windowMenu', label: '窗口' },
+    windowMenu,
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
