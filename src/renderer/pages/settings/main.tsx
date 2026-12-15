@@ -32,6 +32,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { DomainUpdate } from '@work-studio/sdk';
+import { settingsTitle } from '../../../shared/pages.ts';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { ProviderInfoView } from '../../../shared/types.ts';
 import { PluginRegistryView } from './PluginRegistryView.tsx';
@@ -2377,7 +2378,7 @@ function cardFromAddress(): string {
 }
 
 /** 地址由主进程视图投影持有；页面只上报当前卡片，不直接改 document URL。 */
-function publishCard(card: string): void {
+function publishCard(card: string, label?: string): void {
   const url = card
     ? `work://studio/settings/${encodeURIComponent(card)}`
     : 'work://studio/settings';
@@ -2385,7 +2386,7 @@ function publishCard(card: string): void {
   if (!wsId) return;
   void command('shell', `${wsId}/views`, 'address', {
     url,
-    title: '设置',
+    title: settingsTitle(card ? (label ?? card) : undefined),
   }).catch(() => undefined);
 }
 
@@ -2468,7 +2469,7 @@ function SettingsHome() {
     const value = next ? card : '';
     selectedCard.current = value;
     setOpenCard(value);
-    publishCard(value);
+    publishCard(value, pages.find((page) => page.id === value)?.label);
   };
 
   return (

@@ -24,7 +24,7 @@ export default defineCase({
       return (views?.length ?? 0) >= 3;
     }, '批量关闭前标签不足');
     const settings = (await ctx.legacyBridge.peek<ViewInfo[]>('/views'))?.find(
-      (view) => view.title === '设置',
+      (view) => view.title === '设置 · 外观与主题',
     );
     if (!settings) throw new Error('设置标签不存在');
     await ctx.legacyBridge.call(`/views/${settings.id}/close`);

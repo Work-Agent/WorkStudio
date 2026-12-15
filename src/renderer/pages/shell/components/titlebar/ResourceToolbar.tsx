@@ -20,7 +20,10 @@ import {
 import { typeIcon } from '../resource/typeIcon.ts';
 import { useViewCommands } from '../../domains/views.ts';
 import type { ViewEntry } from '../../../../../shared/types.ts';
-import { localDocumentRef } from '../../../../../shared/pages.ts';
+import {
+  localDocumentRef,
+  settingsTitle,
+} from '../../../../../shared/pages.ts';
 import { displayPath } from '../../../../shared/api/pathDisplay.ts';
 import { useResource } from '../../../../shared/api/bridge.ts';
 import { FALLBACK_ACTION, TITLEBAR_ACTIONS } from './actions.ts';
@@ -185,7 +188,7 @@ function displayAddress(view: ViewEntry): string {
     const [page = '', card = ''] = parsed.pathname.split('/').filter(Boolean);
     if (page === 'settings') {
       const label = settingsLabel(card || cardOf(view.tabKey));
-      return label ? `设置 · ${label}` : view.title || '设置';
+      return label ? settingsTitle(label) : view.title || settingsTitle();
     }
     return view.title || SYSTEM_FALLBACK[page] || raw;
   }

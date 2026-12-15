@@ -5,7 +5,7 @@
  * 资源页的插件归属由 PluginManager 提供，PageRouter 不解释 ref。
  */
 
-import { pluginUrl, workUrl } from '../shared/pages.ts';
+import { pluginUrl, settingsTitle, workUrl } from '../shared/pages.ts';
 import { canonicalRef } from './transport/ref.ts';
 import type { Protocols } from './protocols.ts';
 import type { PluginManager } from './plugin/manager.ts';
@@ -46,6 +46,8 @@ export interface ResolvedPage {
 export interface PageRouterOptions {
   /** 资源页打开前登记 workspace/<wsId>/<ref>。 */
   openRef?: (ref: string, workspaceId: string) => void;
+  /** 设置卡片 id → 卡片名；标签标题与地址栏共用同一套卡片名。 */
+  settingsPageLabel?: (pageId: string) => string | undefined;
 }
 
 export function pluginViewId(
@@ -72,11 +74,23 @@ export class PageRouter {
       case 'settings': {
         const card =
           target.pageId && target.pageId !== 'home' ? target.pageId : undefined;
+        if (card === 'welcome')
+          return page('welcome', workUrl('welcome'), '我的工作');
+        if (card === 'plugins')
+          return page(
+            'settings',
+            workUrl('settings', card),
+            '插件',
+            'settings:plugins',
+          );
+        const label = card
+          ? (this.options.settingsPageLabel?.(card) ?? card)
+          : undefined;
+        // 设置卡片共用同一个「设置」标签，切换卡片只导航页内地址。
         return page(
           'settings',
           workUrl('settings', card),
-          card ? `设置 · ${card}` : '设置',
-          card ? `settings:${card}` : 'settings',
+          settingsTitle(label),
         );
       }
       case 'web':

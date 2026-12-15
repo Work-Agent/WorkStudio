@@ -34,6 +34,7 @@ import { PluginFiles } from './plugin/files.ts';
 import { SecretVault } from './platform/vault.ts';
 import { ResourceForestService } from './domains/workspace/resources.ts';
 import { PageRouter, type PageTarget } from './page-router.ts';
+import { DEFAULT_SETTINGS_PAGES } from './domains/settings/pages.ts';
 import { ShellHost, type ShellHostOptions } from './domains/shell/native.ts';
 import { Dispatcher } from './ipc/dispatcher.ts';
 import { Origins } from './ipc/origins.ts';
@@ -182,7 +183,10 @@ export class NextApp {
           },
         })
       : null;
+    const settingsPages = options.settingsPages ?? DEFAULT_SETTINGS_PAGES;
     this.pages = new PageRouter(this.protocols, this.plugins, {
+      settingsPageLabel: (pageId) =>
+        settingsPages.find((page) => page.id === pageId)?.label,
       openRef: (ref, workspaceId) => {
         void this.registry.dispatchCommand(
           { domain: 'workspace', resource: 'registry' },

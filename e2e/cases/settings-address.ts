@@ -37,6 +37,15 @@ export default defineCase({
           'shell',
           `${String(window.workStudio.workspaceId)}/views`,
         ),
+      )) as Array<{ active?: boolean; title?: string }>;
+      return views.find((view) => view.active)?.title === '设置 · 偏好设置';
+    }, '标签标题不是「设置 · 偏好设置」');
+    await ctx.expect.poll(async () => {
+      const views = (await ctx.evaluate(() =>
+        window.workStudio.subscribe(
+          'shell',
+          `${String(window.workStudio.workspaceId)}/views`,
+        ),
       )) as Array<{ active?: boolean; url?: string }>;
       return Boolean(
         views

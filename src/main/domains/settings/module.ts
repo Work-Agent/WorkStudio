@@ -6,7 +6,7 @@
  */
 
 import { app, dialog, session, shell } from 'electron';
-import { workUrl } from '../../../shared/pages.ts';
+import { settingsTitle, workUrl } from '../../../shared/pages.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type { AgentSnapshot } from '../../../shared/types.ts';
 import type { SessionTask } from '../../../shared/session-task.ts';
@@ -323,15 +323,25 @@ export class SettingsModule implements DomainModule {
       throw new CallFailure('not_found', `设置页不存在：${pageId}`);
     }
     const welcome = pageId === 'welcome';
+    const page = pageId ? this.settings.pages.get(pageId) : undefined;
     const windowId = activeWindowId(registry, origin);
     if (!windowId) throw new CallFailure('failed', '没有活动窗口');
     const result = await registry.dispatchCommand(
       { domain: 'shell', resource: `${windowId}/views` },
       'open',
       {
-        id: welcome ? 'welcome' : pageId ? `settings:${pageId}` : 'settings',
+        // 设置卡片共用同一个「设置」标签，切换卡片只导航页内地址。
+        id: welcome
+          ? 'welcome'
+          : pageId === 'plugins'
+            ? 'settings:plugins'
+            : 'settings',
         type: 'page',
-        title: welcome ? '我的工作' : pageId === 'plugins' ? '插件' : '设置',
+        title: welcome
+          ? '我的工作'
+          : pageId === 'plugins'
+            ? '插件'
+            : settingsTitle(page?.label),
         url: welcome ? workUrl('welcome') : workUrl('settings', pageId),
       },
       {

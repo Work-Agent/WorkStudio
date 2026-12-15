@@ -24,6 +24,11 @@ export function workUrl(page: SystemPage, card?: string): string {
     : `work://studio/${page}`;
 }
 
+/** 设置页标签标题：有卡片时带卡片名，与地址栏显示一致。 */
+export function settingsTitle(label?: string): string {
+  return label ? `设置 · ${label}` : '设置';
+}
+
 /** 插件页 → URL；`content` 与 `settings` 是路径种类。 */
 export function pluginUrl(
   id: string,
