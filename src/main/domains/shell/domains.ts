@@ -550,6 +550,21 @@ export function defineViewsResources(
         return null;
       },
     });
+    list.command('closeSelf', {
+      summary: '关闭当前视图',
+      args: {},
+      run: (_input, ctx) => {
+        if (ctx.origin.type !== 'view') {
+          throw new CallFailure('invalid', '只有页面可以关闭自身');
+        }
+        const id = ctx.origin.viewId;
+        // 等命令响应先回到页面，再关闭它所在的视图。
+        setTimeout(() => {
+          if (records.has(id)) closeViews([id]);
+        }, 0);
+        return null;
+      },
+    });
     list.command('pin', {
       summary: '固定 / 取消固定视图',
       args: { id: { type: 'string', required: true } },
