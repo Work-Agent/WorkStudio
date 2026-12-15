@@ -250,6 +250,16 @@ export function reduceSessionFrame(
     }
     case 'tool_execution_start': {
       const ev = frame.event;
+      if (entry.task && ev.toolName.startsWith('browser_')) {
+        const arg = ev.args as { id?: unknown } | null;
+        entry.task.tools.push({
+          id: ev.toolCallId,
+          name: ev.toolName,
+          done: false,
+          error: false,
+          tabId: typeof arg?.id === 'string' ? arg.id : undefined,
+        });
+      }
       next = {
         ...prev,
         streaming: true,
@@ -269,6 +279,17 @@ export function reduceSessionFrame(
     }
     case 'tool_execution_end': {
       const ev = frame.event;
+      const step = entry.task?.tools.findLast((t) => t.id === ev.toolCallId);
+      if (step) {
+        step.done = true;
+        step.error = ev.isError;
+        const result = ev.result as { details?: { id?: unknown } } | null;
+        if (
+          step.name === 'browser_open' &&
+          typeof result?.details?.id === 'string'
+        )
+          step.tabId = result.details.id;
+      }
       // 只留文本：`details` 是给历史留档的原始载荷（网页 HTML、截图 base64），
       // 原样进投影就会跟着每个 token 的快照重复过一遍 IPC。
       const result = stringifyToolResult(ev.result);
@@ -390,6 +411,13 @@ export function defineSessionsResources(
   };
 
   const publish = (workspaceId: string, key?: string): void => {
+    const card = permissions?.pending(workspaceId);
+    if (
+      card?.request.webAction &&
+      card.sessionId !== stateOf(workspaceId).current
+    ) {
+      permissions?.cancel(workspaceId);
+    }
     domain.resourceOf(`${workspaceId}/sessions`)?.publish();
     if (key) {
       domain.resourceOf(`${workspaceId}/session/${key}`)?.publish();
@@ -715,10 +743,22 @@ export function defineSessionsResources(
         icon: { type: 'string' },
       },
       run: (input) => {
+        const raw = String(input.ref);
+        if (raw.startsWith('sites://') && raw.endsWith('.md')) {
+          // 引用快照只传资源地址，不把站点文档当作本机文件授权。
+          const citation: ChatCitation = {
+            type: 'file',
+            name: String(input.name || '网页快照'),
+            path: raw,
+            ref: raw,
+          };
+          stateOf(workspaceId).citations.push(citation);
+          publish(workspaceId);
+          return citation;
+        }
         const wsPath = port.workspacePath(workspaceId);
         if (!wsPath) throw new CallFailure('failed', '没有工作区');
         const root = resolve(wsPath);
-        const raw = String(input.ref);
         // 工作区内相对路径按工作区根解，绝对路径原样（reference 侧只给 file:// / 相对）。
         const absolute = raw.startsWith('file://')
           ? fileURLToPath(raw)
@@ -872,11 +912,14 @@ export function defineSessionsResources(
             ...(input.newSession === true ? { newSession: true } : {}),
             ...(images ? { images } : {}),
           });
-          task.status = agent.getSnapshot().isStreaming
-            ? 'unconfirmed'
-            : 'done';
-          task.stage = task.status === 'done' ? '本轮结束' : '等待执行结果';
+          if (task.status === 'running') {
+            task.status = agent.getSnapshot().isStreaming
+              ? 'unconfirmed'
+              : 'done';
+            task.stage = task.status === 'done' ? '本轮结束' : '等待执行结果';
+          }
         } catch (error) {
+          if (task.status !== 'running') throw error;
           task.status = 'failed';
           task.error = error instanceof Error ? error.message : String(error);
           task.stage = '本轮失败';
@@ -893,24 +936,28 @@ export function defineSessionsResources(
     });
     resource.command('abort', {
       summary: '中止当前回合',
-      args: {},
-      run: async () => {
+      args: { taskId: { type: 'number' } },
+      run: async (input) => {
         const agent = agentFor(currentKey());
         const entry = sessionEntryOf(state, state.current!);
+        if (input.taskId !== undefined && input.taskId !== entry.task?.id)
+          throw new CallFailure('invalid', '当前任务已切换');
         // 等人作答 / 等确认的卡片随回合一起作废：工具必须拿到结果，不能挂住。
         asks?.cancel(workspaceId);
-        permissions?.cancel(workspaceId);
-        if (entry.task) {
-          entry.task.status = 'stopping';
-          entry.task.stage = '正在停止';
+        if (permissions?.pending(workspaceId)?.sessionId === state.current)
+          permissions?.cancel(workspaceId);
+        const task = entry.task;
+        if (task) {
+          task.status = 'stopping';
+          task.stage = '正在停止';
           publish(workspaceId, state.current ?? undefined);
         }
         await agent.abort();
-        if (entry.task) {
-          entry.task.status = agent.getSnapshot().isStreaming
+        if (task) {
+          task.status = agent.getSnapshot().isStreaming
             ? 'unconfirmed'
             : 'stopped';
-          entry.task.stage = '已请求停止';
+          task.stage = task.status === 'stopped' ? '已停止' : '已请求停止';
         }
         publish(workspaceId, state.current ?? undefined);
         return null;

@@ -70,33 +70,51 @@ export function resultBody(result: string | undefined): string {
   return text === '{}' || text === '[]' ? '' : text;
 }
 
-function savedPageRef(result: string): string | null {
+export type SavedPage = { ref: string; title?: string; capturedAt?: number };
+
+function savedPage(result: string): SavedPage | null {
   if (!result) return null;
   try {
-    const parsed = JSON.parse(result) as {
-      ref?: unknown;
-      details?: { ref?: unknown };
-    } | null;
-    const ref = parsed?.ref ?? parsed?.details?.ref;
-    return typeof ref === 'string' && /^sites:\/\/[^/]+\/.+\.md$/.test(ref)
-      ? ref
-      : null;
+    const parsed = JSON.parse(result);
+    const page = parsed?.ref ? parsed : parsed?.details;
+    if (
+      typeof page?.ref !== 'string' ||
+      !/^sites:\/\/[^/]+\/.+\.md$/.test(page.ref)
+    )
+      return null;
+    return {
+      ref: page.ref,
+      title: typeof page.title === 'string' ? page.title : undefined,
+      capturedAt:
+        typeof page.capturedAt === 'number' ? page.capturedAt : undefined,
+    };
   } catch {
     return null;
   }
 }
 
+export type WebStep = {
+  id: string;
+  name: string;
+  status: 'running' | 'done' | 'error' | 'interrupted';
+};
 export function conversationActivity(
   messages: readonly ParsedMessage[],
   running: boolean,
-): { progress: string; savedPages: Map<number, string[]> } {
-  const savedPages = new Map<number, string[]>();
-  let refs = new Set<string>();
+) {
+  const webSteps = new Map<number, WebStep[]>();
+  const turn = new Map<string, WebStep>();
+  const savedPages = new Map<number, SavedPage[]>();
+  const refs = new Map<string, SavedPage>();
   let lastReply = -1;
   let progress = '正在处理…';
   const finishTurn = (): void => {
-    if (lastReply >= 0 && refs.size) savedPages.set(lastReply, [...refs]);
-    refs = new Set<string>();
+    if (lastReply >= 0 && refs.size)
+      savedPages.set(lastReply, [...refs.values()]);
+    if (lastReply >= 0 && turn.size)
+      webSteps.set(lastReply, [...turn.values()]);
+    turn.clear();
+    refs.clear();
     lastReply = -1;
     progress = '正在处理…';
   };
@@ -109,10 +127,22 @@ export function conversationActivity(
     lastReply = index;
     for (const block of message.blocks) {
       if (block.type !== 'tool') continue;
+      if (block.toolName.startsWith('browser_')) {
+        const previous = turn.get(block.toolCallId);
+        if (
+          !previous ||
+          (previous.status !== 'error' && previous.status !== 'done')
+        )
+          turn.set(block.toolCallId, {
+            id: block.toolCallId,
+            name: block.toolName,
+            status: block.status ?? (block.result ? 'done' : 'interrupted'),
+          });
+      }
       if (block.toolName === 'browser_save') {
-        const ref = savedPageRef(block.result);
-        if (ref) refs.add(ref);
-        progress = ref ? '正在整理结果…' : '正在保存网页…';
+        const page = savedPage(block.result);
+        if (page) refs.set(page.ref, page);
+        progress = page ? '正在整理结果…' : '正在保存网页…';
       } else if (block.toolName === 'browser_open') {
         progress = '正在打开网页…';
       } else if (block.toolName.startsWith('browser_')) {
@@ -123,5 +153,10 @@ export function conversationActivity(
     }
   }
   if (!running) finishTurn();
-  return { progress, savedPages };
+  return {
+    progress,
+    savedPages,
+    webSteps,
+    liveSteps: running ? [...turn.values()] : [],
+  };
 }

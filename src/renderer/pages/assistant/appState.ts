@@ -26,6 +26,7 @@ interface SessionToolState {
   name: string;
   args: unknown;
   result: string;
+  isError: boolean;
   done: boolean;
 }
 
@@ -282,6 +283,7 @@ function fromStream(stream: SessionStreamState | null): ParsedMessage | null {
       type: 'tool',
       toolCallId: tool.id,
       toolName: tool.name,
+      status: tool.done ? (tool.isError ? 'error' : 'done') : 'running',
       args: tool.args,
       result: tool.done ? toolResult(tool.result) : '',
     });

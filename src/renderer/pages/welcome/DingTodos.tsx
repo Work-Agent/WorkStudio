@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, ChevronRight } from 'lucide-react';
+import { CalendarClock, Clock, ChevronRight } from 'lucide-react';
 import { command, workStudio } from '../../shared/api/bridge.ts';
 
 const domain = 'dingtalk-oa';
@@ -100,10 +100,8 @@ function useSummary() {
 
 export function DingTodos({
   open,
-  related,
 }: {
   open: (ref: string, title: string) => void;
-  related?: () => void;
 }) {
   const summary = useSummary();
   const counts = 'counts' in summary ? summary.counts : undefined;
@@ -120,43 +118,49 @@ export function DingTodos({
           : '';
   return (
     <div className="home-ding" aria-label="钉钉待办">
-      <div className="home-row">
+      <h2>
+        钉钉待办
         <button
-          className="ding-open"
+          type="button"
           onClick={() =>
             disconnected
               ? open('dingtalk-oa://overview', '流程总览')
               : open(todosRef, '钉钉原生待办')
           }
         >
-          <i className="purple">
-            <ClipboardCheck size={19} />
-          </i>
-          <span>
-            钉钉待办 {total}
-            {status && <small>{status}</small>}
-          </span>
+          {status && <span>{status}</span>}
+          {counts && (
+            <span>
+              {summary.state === 'partial' ? '' : '全部'} {total} 项
+            </span>
+          )}
+          <ChevronRight size={14} />
         </button>
-        {!!counts?.overdue && (
-          <button
-            className="ding-late"
-            onClick={() => open(todosRef + '/overdue', '已逾期')}
-          >
-            已逾期 {counts.overdue}
-          </button>
+      </h2>
+      {counts &&
+        (summary.state === 'ready' || counts.overdue + counts.today > 0) && (
+          <div className="ding-deadlines">
+            {(['overdue', 'today'] as const).map((key) => {
+              const late = key === 'overdue';
+              const label = late ? '已逾期' : '今日截止';
+              const Icon = late ? Clock : CalendarClock;
+              if (summary.state === 'partial' && !counts[key]) return null;
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  className={late ? 'ding-late' : ''}
+                  onClick={() => open(todosRef + '/' + key, label)}
+                >
+                  <Icon size={18} />
+                  {label}
+                  <b>{counts[key]}</b>
+                  <ChevronRight size={14} />
+                </button>
+              );
+            })}
+          </div>
         )}
-        {!!counts?.today && (
-          <button onClick={() => open(todosRef + '/today', '今日截止')}>
-            今日截止 {counts.today}
-          </button>
-        )}
-        {related && (
-          <button className="ding-related" onClick={related}>
-            与我相关的审批
-            <ChevronRight size={14} />
-          </button>
-        )}
-      </div>
       {counts && !!total && (
         <div className="ding-groups">
           {groups.map(

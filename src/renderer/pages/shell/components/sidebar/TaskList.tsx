@@ -10,9 +10,11 @@ export function TaskList({
   openTask,
   renameTask,
   editTags,
+  activity,
 }: {
   tasks: SessionMeta[];
   activePath: string | null;
+  activity?: string;
   openTask: (path: string) => void;
   renameTask: (path: string, name: string) => void;
   editTags?: (task: SessionMeta) => void;
@@ -30,7 +32,7 @@ export function TaskList({
               aria-label={label}
               aria-current={task.path === activePath ? 'true' : undefined}
               onClick={() => openTask(task.path)}
-              className={`flex min-h-8 w-full items-center gap-2 rounded-md py-1 pl-2 text-left text-[12px] text-zinc-700 hover:bg-zinc-200/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] aria-[current=true]:bg-[#4F6BED]/12 aria-[current=true]:font-medium aria-[current=true]:text-[#3652ca] dark:text-zinc-300 dark:hover:bg-zinc-800 dark:aria-[current=true]:text-[#a9b7ff] ${editTags ? 'pr-14' : 'pr-9'}`}
+              className={`flex min-h-8 w-full items-center gap-2 rounded-md py-1 pl-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-200/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] aria-[current=true]:bg-[#4F6BED]/12 aria-[current=true]:font-medium aria-[current=true]:text-[#3652ca] dark:text-zinc-300 dark:hover:bg-zinc-800 dark:aria-[current=true]:text-[#a9b7ff] ${editTags ? 'pr-14' : 'pr-9'}`}
             >
               <MessageSquare className="size-3.5 shrink-0" aria-hidden />
               <span className="min-w-0">
@@ -49,6 +51,18 @@ export function TaskList({
                   </span>
                 )}
               </span>
+              {task.path === activePath && activity && (
+                <span
+                  className={
+                    'ml-auto shrink-0 text-[11px] ' +
+                    (activity === '运行中'
+                      ? ''
+                      : 'text-orange-600 dark:text-orange-300')
+                  }
+                >
+                  {activity}
+                </span>
+              )}
             </button>
             {editTags && (
               <button

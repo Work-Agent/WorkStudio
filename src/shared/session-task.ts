@@ -15,5 +15,40 @@ export interface SessionTask {
   error: string | null;
   mayHaveSideEffects: boolean;
   artifacts: Array<{ ref: string; label: string }>;
-  tools: Array<{ id: string; name: string; done: boolean; error: boolean }>;
+  tools: Array<{
+    id: string;
+    name: string;
+    done: boolean;
+    error: boolean;
+    tabId?: string;
+    label?: string;
+  }>;
+}
+
+export type BrowserStep = SessionTask['tools'][number];
+
+export function browserStepTitle(
+  step: Pick<BrowserStep, 'name' | 'label'>,
+): string {
+  const labels: Record<string, string> = {
+    browser_open: '打开实时网页',
+    browser_tabs: '查看网页标签',
+    browser_activate: '切换网页标签',
+    browser_close: '关闭网页标签',
+    browser_click: '点击',
+    browser_type: '填写',
+    browser_upload: '选择上传文件',
+    browser_screenshot: '截取页面',
+    browser_extract: '提取网页图片',
+    browser_read: '读取网页内容',
+    browser_highlight: '标出核对结果',
+    browser_save: '保存网页快照',
+  };
+  const title = labels[step.name] ?? '浏览网页';
+  if (step.name === 'browser_click' || step.name === 'browser_type') {
+    return step.label
+      ? title + '「' + step.label + '」'
+      : title + (step.name === 'browser_click' ? '网页控件' : '网页表单');
+  }
+  return title;
 }

@@ -1,23 +1,34 @@
 /**
  * 网页快照页：只读展示缓存里的 Markdown 正文。
  *
- * 地址 `work://studio/snapshot?url=<原地址>` 与 `WebCache.refOf` 一致；
+ * 以原地址和可选的逻辑路由区分同址菜单，保留 sites:// 资源地址供助手引用。
  * 正文来自 `web/web` 的 doc 命令，页面自己不做提取。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, Clock, Globe } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Clock,
+  Globe,
+  LockKeyhole,
+  Sparkles,
+  ChevronRight,
+} from 'lucide-react';
 import {
   command,
   useWorkspaceId,
   workStudio,
 } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
+import { prepareSnapshotComparison } from '../../shared/domains/snapshots.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
+import { snapshotRouteOf } from '../../../shared/snapshots.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 import '../../shared/styles/index.css';
 
 interface SnapshotDoc {
+  ref: string;
+  route?: string[];
   url: string;
   title: string;
   excerpt?: string;
@@ -47,6 +58,40 @@ function timeOf(value: number): string {
   )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function SnapshotBody({ doc }: { doc: SnapshotDoc }) {
+  // 结构索引属于采集的附录，默认只展示正文，保留原始快照供助手读取。
+  const appendix = '\n## 可访问性结构\n\n';
+  const index = doc.markdown.lastIndexOf(appendix + '```text\n');
+  const content = (
+    index < 0 ? doc.markdown : doc.markdown.slice(0, index)
+  ).trim();
+  const heading = '# ' + doc.title;
+  const body = content.startsWith(heading + '\n')
+    ? content.slice(heading.length).trimStart()
+    : content;
+  return (
+    <>
+      <article
+        data-testid="snapshot-body"
+        className="snapshot-body"
+        dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
+      />
+      {index >= 0 && (
+        <details className="snapshot-body mt-8 border-t border-zinc-200 py-3 text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          <summary className="cursor-pointer text-xs">可访问性结构</summary>
+          <div
+            dangerouslySetInnerHTML={{
+              __html: renderMarkdown(
+                doc.markdown.slice(index + appendix.length),
+              ),
+            }}
+          />
+        </details>
+      )}
+    </>
+  );
+}
+
 function Snapshot() {
   const wsId = useWorkspaceId();
   const url = useMemo(sourceUrl, []);
@@ -56,13 +101,19 @@ function Snapshot() {
   useEffect(() => {
     if (!url) return;
     let disposed = false;
+    let revision = 0;
     const load = (): void => {
-      void command<SnapshotDoc>('web', 'web', 'doc', { url })
+      const request = ++revision;
+      void command<SnapshotDoc>('web', 'web', 'doc', { url: location.href })
         .then((next) => {
-          if (!disposed) setDoc(next);
+          if (!disposed && request === revision) {
+            setDoc(next);
+            setError(null);
+          }
         })
         .catch((reason: unknown) => {
-          if (!disposed) {
+          if (!disposed && request === revision) {
+            setDoc(null);
             setError(reason instanceof Error ? reason.message : String(reason));
           }
         });
@@ -93,6 +144,18 @@ function Snapshot() {
     );
   };
 
+  const [preparing, setPreparing] = useState(false);
+  const compare = async () => {
+    if (!wsId || !doc || preparing) return;
+    setPreparing(true);
+    try {
+      await prepareSnapshotComparison(wsId, doc);
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : String(e), 'snapshot');
+    } finally {
+      setPreparing(false);
+    }
+  };
   if (!url) {
     return (
       <div className="flex h-screen items-center justify-center bg-zinc-100 text-[12px] text-zinc-500 dark:bg-[#1a1c1d] dark:text-zinc-400">
@@ -104,54 +167,76 @@ function Snapshot() {
   return (
     <div
       data-testid="snapshot-page"
-      className="h-screen overflow-y-auto bg-zinc-100 text-zinc-900 dark:bg-[#1a1c1d] dark:text-zinc-100"
+      className="h-screen overflow-y-auto bg-white text-zinc-900 dark:bg-[#1a1c1d] dark:text-zinc-100"
     >
-      <div className="mx-auto max-w-[860px] px-8 py-8">
-        <div className="mb-6 border-b border-zinc-200 pb-5 dark:border-[#2c3039]">
-          <h1
-            data-testid="snapshot-title"
-            className="text-[20px] font-semibold leading-7"
-          >
-            {doc?.title || '网页快照'}
-          </h1>
-          {doc?.excerpt ? (
-            <p className="mt-2 text-[12px] leading-5 text-zinc-500 dark:text-zinc-400">
-              {doc.excerpt}
-            </p>
-          ) : null}
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1">
-              <Globe className="h-3 w-3" />
-              <span data-testid="snapshot-host" className="font-mono">
-                {hostOf(url)}
-              </span>
+      <div className="mx-auto max-w-[900px] px-[5%] py-6">
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500 dark:text-zinc-400 break-all">
+          <Globe size={15} />
+          已保存网页
+          <ChevronRight size={14} />
+          <span data-testid="snapshot-host">{hostOf(url)}</span>
+          {doc &&
+            snapshotRouteOf(doc)
+              .slice(0, -1)
+              .map((part, i) => (
+                <span key={i} className="flex min-w-0 items-center gap-1.5">
+                  <ChevronRight size={14} className="shrink-0" />
+                  {part}
+                </span>
+              ))}
+        </div>
+        <div className="my-5 border-b border-slate-200 pb-5 dark:border-zinc-700">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1
+              data-testid="snapshot-title"
+              className="break-words max-w-full text-[22px] font-semibold"
+            >
+              {doc?.title || '网页快照'}
+            </h1>
+            <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-xs text-slate-600 dark:bg-zinc-800 dark:text-zinc-300">
+              <LockKeyhole size={13} />
+              只读快照
             </span>
-            {doc?.capturedAt ? (
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3" />
-                {timeOf(doc.capturedAt)}
-              </span>
-            ) : null}
             <button
               type="button"
               data-testid="snapshot-open-live"
               onClick={openLive}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[#4F6BED] transition-colors hover:bg-[#4F6BED]/10 dark:text-[#6c86f0]"
+              className="ml-auto flex items-center gap-1 rounded-md border border-indigo-200 px-3 py-2 text-[13px] text-[#405dde] hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-zinc-800"
             >
-              <ArrowUpRight className="h-3 w-3" />
+              <ArrowUpRight size={15} />
               打开实时网页
             </button>
           </div>
+          {doc?.capturedAt ? (
+            <span
+              data-testid="snapshot-time"
+              className="mt-2.5 flex items-center gap-2 text-[13px] text-slate-500 dark:text-zinc-400"
+            >
+              <Clock size={14} />
+              {timeOf(doc.capturedAt)} 保存
+            </span>
+          ) : null}
         </div>
-
+        {doc && (
+          <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg bg-[#f1f5ff] px-3.5 py-3 text-[13px] text-[#486190] dark:bg-indigo-950/50 dark:text-indigo-200">
+            当前显示保存时的内容。
+            <button
+              type="button"
+              data-testid="snapshot-compare"
+              disabled={preparing}
+              title="将快照和对比要求带入助手输入框"
+              className="ml-auto flex items-center gap-1.5 font-medium text-[#405dde] hover:underline dark:text-indigo-300"
+              onClick={() => void compare()}
+            >
+              <Sparkles size={15} />
+              与实时网页对比
+            </button>
+          </div>
+        )}
         {error ? (
           <div className="text-[12px] text-red-500">{error}</div>
         ) : doc ? (
-          <article
-            data-testid="snapshot-body"
-            className="snapshot-body"
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(doc.markdown) }}
-          />
+          <SnapshotBody doc={doc} />
         ) : (
           <div className="text-[12px] text-zinc-400">正在读取快照…</div>
         )}

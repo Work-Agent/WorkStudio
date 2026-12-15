@@ -90,6 +90,14 @@ export class EventBridge {
       this.mergeSlots.set(key, this.queue.length);
     }
     this.queue.push({ seq: ++this.seq, event });
+    // 网页工具可能在 16ms 内就定位到控件，先按顺序发布开始事件供目标和授权卡关联。
+    if (
+      event.type === 'tool_execution_start' &&
+      event.toolName.startsWith('browser_')
+    ) {
+      this.flush();
+      return;
+    }
     this.scheduleFlush();
   }
 

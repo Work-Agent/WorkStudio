@@ -220,14 +220,12 @@ export const captureCase = defineCase({
           ) ?? rows[0];
         row?.click();
       }, url);
-      // 快照文件是 .md：条目打开后由 markdown 编辑器承接。
-      const editorPage = await ctx.waitForPage(
-        /^plugin:\/\/markdown-editor\/content/,
-      );
+      // 从目录打开只读快照，底层 Markdown 仍可按资源引用读取。
+      const editorPage = await ctx.waitForPage(/^work:\/\/studio\/snapshot\?/);
       await ctx.expect.poll(async () => {
         const text = await editorPage.text('body');
         return text.includes('季度报告') && text.includes('收入');
-      }, 'markdown 编辑器没有显示快照正文');
+      }, '快照页没有显示正文');
 
       // 快照文件本身带来源头部。
       const head = await ctx.evaluate(async (target) => {

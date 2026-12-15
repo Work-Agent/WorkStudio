@@ -59,6 +59,7 @@ export function defineTabsResources(
       },
     });
     resource.command('evaluate', {
+      agentExposed: false,
       summary: '在网页中执行脚本',
       args: {
         id: { type: 'string', required: true },
@@ -130,7 +131,17 @@ export function defineAutomationResources(
         };
       },
     });
+    resource.command('clearHighlight', {
+      summary: '取消网页结果高亮',
+      agentExposed: false,
+      args: { id: { type: 'string', required: true } },
+      run: async (input) => {
+        await target().clearHighlightIn(windowId, String(input.id));
+        return null;
+      },
+    });
     resource.command('execute', {
+      agentExposed: false,
       summary: '执行自动化脚本',
       args: {
         id: { type: 'string', required: true },
@@ -140,6 +151,7 @@ export function defineAutomationResources(
         target().evaluateIn(windowId, String(input.id), String(input.script)),
     });
     resource.command('click', {
+      agentExposed: false,
       summary: '点击网页元素',
       args: {
         id: { type: 'string', required: true },
@@ -149,6 +161,7 @@ export function defineAutomationResources(
         target().clickIn(windowId, String(input.id), String(input.selector)),
     });
     resource.command('type', {
+      agentExposed: false,
       summary: '输入网页文本',
       args: {
         id: { type: 'string', required: true },
@@ -164,6 +177,7 @@ export function defineAutomationResources(
         ),
     });
     resource.command('upload', {
+      agentExposed: false,
       summary: '上传本地文件到文件输入框',
       args: {
         id: { type: 'string', required: true },
@@ -409,7 +423,7 @@ export function defineWebResource(
           ? await cache.get(input.url)
           : null;
       if (!doc) throw new CallFailure('not_found', '没有网页快照');
-      return doc;
+      return { ...doc, ref: cache.refOfDoc(doc) };
     },
   });
   resource.command('remove', {
@@ -529,7 +543,13 @@ export function defineWebResource(
       cache.attachFile(page.url, file.ref, route);
       resource.publish();
       const doc = await cache.get(page.url, route);
-      return { ref: doc ? cache.refOfDoc(doc) : file.ref };
+      return doc
+        ? {
+            ref: cache.refOfDoc(doc),
+            title: snapshotTitle(doc),
+            capturedAt: doc.capturedAt,
+          }
+        : { ref: file.ref };
     }
     resource.publish();
     return saved;

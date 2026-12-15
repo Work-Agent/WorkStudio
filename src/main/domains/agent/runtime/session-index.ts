@@ -46,7 +46,7 @@ function readEntries(path: string): JsonlEntry[] {
 /** 解析历史消息（用户 / 助手；工具结果配对进 tool 块）。 */
 export function readSessionMessages(path: string): ParsedMessage[] {
   const entries = readEntries(path);
-  const toolResults = new Map<string, string>();
+  const toolResults = new Map<string, { text: string; error: boolean }>();
   for (const entry of entries) {
     if (entry.type !== 'message' || !entry.message) continue;
     const msg = entry.message as JsonlMessage;
@@ -59,7 +59,11 @@ export function readSessionMessages(path: string): ParsedMessage[] {
       .map((c) => c.text as string)
       .join('\n');
     const toolCallId = String(msg.toolCallId ?? msg.id ?? '');
-    if (text && toolCallId) toolResults.set(toolCallId, clipToolResult(text));
+    if (toolCallId)
+      toolResults.set(toolCallId, {
+        text: clipToolResult(text),
+        error: msg.isError === true,
+      });
   }
 
   const messages: ParsedMessage[] = [];
@@ -83,7 +87,7 @@ export function readSessionMessages(path: string): ParsedMessage[] {
 
 function extractBlocks(
   content: ContentBlock[],
-  toolResults: Map<string, string>,
+  toolResults: Map<string, { text: string; error: boolean }>,
 ): ParsedBlock[] {
   const blocks: ParsedBlock[] = [];
   for (const c of content) {
@@ -107,7 +111,12 @@ function extractBlocks(
         toolCallId: id,
         toolName: String(c.name ?? 'unknown'),
         args: c.input ?? {},
-        result: toolResults.get(id) ?? '',
+        result: toolResults.get(id)?.text ?? '',
+        status: toolResults.has(id)
+          ? toolResults.get(id)?.error
+            ? 'error'
+            : 'done'
+          : 'interrupted',
       });
     }
   }

@@ -133,6 +133,7 @@ export class ShellModule implements DomainModule {
               active &&
               !fullWidthResource &&
               url !== 'work://studio/welcome' &&
+              !url.startsWith('work://studio/snapshot?') &&
               (active.type === 'web' || !localDocumentRef(url)),
             ),
           };

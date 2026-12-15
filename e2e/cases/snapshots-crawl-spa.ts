@@ -189,6 +189,52 @@ export default defineCase({
           `portal 目录下应有壳页 + 2 个快照文件：${tree.children.join(', ')}`,
         );
       }
+      // 从侧栏依次打开同 URL 的两个菜单，核对选中行和实际显示的正文。
+      await ctx.evaluate(() => {
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="saved-webpages-toggle"][aria-expanded="false"]',
+          )
+          ?.click();
+      });
+      await ctx.expect.visible(
+        '[data-testid="snapshots-folder"][title="portal"]',
+      );
+      for (const title of ['单据甲', '单据乙']) {
+        const target = title + '\n' + origin + '/portal/home';
+        await ctx.evaluate((label) => {
+          const row = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[data-testid="snapshots-row"]',
+            ),
+          ).find((button) => button.title === label);
+          if (!row) throw new Error('未找到菜单快照 ' + label);
+          row.click();
+        }, target);
+        const page = await ctx.waitForPage(
+          new RegExp(
+            '^work://studio/snapshot\\?.*&route=.*' + encodeURIComponent(title),
+          ),
+        );
+        await ctx.expect.poll(
+          async () =>
+            (await page.text('[data-testid="snapshot-body"]')).includes(
+              title === '单据甲' ? '甲页面正文内容' : '乙页面正文内容',
+            ),
+          title + ' 打开了错误的页面',
+        );
+        await ctx.expect.poll(
+          async () =>
+            ctx.evaluate(
+              (label) =>
+                document.querySelector<HTMLButtonElement>(
+                  '[data-testid="snapshots-row"][aria-current="page"]',
+                )?.title === label,
+              target,
+            ),
+          title + ' 没有显示选中',
+        );
+      }
     } finally {
       server.close();
       await ctx
@@ -203,6 +249,18 @@ export default defineCase({
           '/views',
         )) ?? [];
       for (const view of open) {
+        if (
+          view.url?.startsWith('work://studio/snapshot?') &&
+          new URL(view.url).searchParams.get('url')?.startsWith(origin)
+        ) {
+          await ctx.evaluate(async (id) => {
+            const ws = window.workStudio;
+            await ws.command('shell', ws.workspaceId + '/views', 'close', {
+              id: String(id),
+            });
+          }, view.id);
+          continue;
+        }
         if (!view.url?.startsWith(origin)) continue;
         await ctx.legacyBridge
           .call(`/views/${view.id}/close`)

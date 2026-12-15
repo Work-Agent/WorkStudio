@@ -5,7 +5,7 @@
  * 可选范围由命令的 maxGrant 决定；主进程还会二次校验，越权选项直接拒绝。
  */
 import { useEffect, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, FileText, Globe } from 'lucide-react';
 import type {
   PendingPermission,
   PermissionDecision,
@@ -63,6 +63,82 @@ export function PermissionCard({
     onSubmit(decision);
   };
 
+  const action = request.webAction;
+  if (action) {
+    const upload = action.type === 'upload';
+    return (
+      <section
+        data-testid="permission-card"
+        className="rounded-xl border border-[#cdd8fb] bg-white p-4 text-[13px] text-slate-800 shadow-sm dark:border-indigo-800 dark:bg-zinc-900 dark:text-zinc-100"
+      >
+        <h3 className="flex items-center gap-2 text-[14px] font-semibold">
+          <ShieldCheck className="shrink-0 text-indigo-500" size={18} />
+          {upload ? '允许网站接收文件吗？' : '允许执行此网页操作吗？'}
+        </h3>
+        <div className="mt-2 flex items-start gap-2 break-all font-semibold">
+          <Globe size={15} className="mt-0.5 shrink-0" />
+          <bdi>{action.origin}</bdi>
+        </div>
+        {action.destination && (
+          <div className="break-all">
+            表单将提交至 <bdi>{action.destination}</bdi>
+          </div>
+        )}
+        {!upload && (
+          <div className="mt-2 break-all">
+            即将点击「<bdi>{action.label || '提交表单'}</bdi>」
+          </div>
+        )}
+        {action.files && (
+          <div className="mt-2 max-h-32 overflow-y-auto rounded-lg bg-slate-50 px-3 dark:bg-zinc-800">
+            {action.files.map((file, i) => (
+              <div key={i} className="flex items-start gap-2 py-2">
+                <FileText
+                  size={17}
+                  className="mt-1 shrink-0 text-emerald-600"
+                />
+                <div className="min-w-0 break-all">
+                  <bdi className="font-medium">{file.name}</bdi>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    <bdi>{file.path}</bdi>
+                    <br />
+                    {file.size.toLocaleString()} 字节 ·{' '}
+                    {new Date(file.modified).toLocaleString()} 修改
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="my-2.5 text-xs text-slate-600 dark:text-zinc-300">
+          {request.command.summary}
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-permission-deny
+            disabled={!!sent}
+            onClick={() => submit('deny')}
+            className="rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
+            取消
+          </button>
+          <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500">
+            {remaining}
+          </span>
+          <button
+            type="button"
+            data-permission="once"
+            disabled={!!sent}
+            onClick={() => submit('once')}
+            className="rounded-lg bg-[#4965e9] px-3 py-1.5 font-medium text-white hover:bg-[#3652ca] disabled:opacity-50"
+          >
+            {upload ? '允许本次上传' : '允许本次操作'}
+          </button>
+        </div>
+      </section>
+    );
+  }
   const scopes = scopesOf(request.maxGrant);
 
   return (

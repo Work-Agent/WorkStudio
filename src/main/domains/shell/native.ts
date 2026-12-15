@@ -42,6 +42,11 @@ import {
   waitForPageReady,
 } from './capture-script.ts';
 import { WORKSPACE_ARG } from '../../../shared/channels.ts';
+import {
+  clearWebMarker,
+  previewAction,
+  type WebActionReview,
+} from './web-action.ts';
 import { CdpClient } from './cdp.ts';
 import type { ViewRecord, WindowRecord } from './domains.ts';
 
@@ -1010,6 +1015,7 @@ export class ShellHost {
     id: string,
     url: string,
     timeoutMs = 20_000,
+    signal?: AbortSignal,
   ): Promise<LoadOutcome> {
     const entry = this.viewOf(windowId, id);
     if (!entry) return { ok: false, url, error: '视图不存在' };
@@ -1017,6 +1023,7 @@ export class ShellHost {
     const target = stripHash(url);
     const started = Date.now();
     for (;;) {
+      signal?.throwIfAborted();
       if (contents.isDestroyed()) {
         return { ok: false, url: target, error: '页面已关闭' };
       }
@@ -1125,6 +1132,24 @@ export class ShellHost {
     );
   }
 
+  async highlightView(
+    windowId: string,
+    id: string,
+    selector: string,
+    review: WebActionReview,
+  ): Promise<void> {
+    await previewAction(
+      this.webViewOf(windowId, id),
+      selector,
+      'highlight',
+      review,
+    );
+  }
+
+  clearViewHighlight(windowId: string, id: string): Promise<void> {
+    return clearWebMarker(this.webViewOf(windowId, id));
+  }
+
   /**
    * 真实鼠标点击选择器命中的元素（CDP）：
    * 滚进视口 → 取元素中心 → `Input.dispatchMouseEvent` 移动 / 按下 / 抬起。
@@ -1134,6 +1159,7 @@ export class ShellHost {
     windowId: string,
     id: string,
     selector: string,
+    review?: WebActionReview,
   ): Promise<ClickOutcome> {
     const wc = this.webViewOf(windowId, id);
     const nodeId = await this.nodeIdOf(wc, selector);
@@ -1141,8 +1167,19 @@ export class ShellHost {
     await this.cdp
       .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
       .catch(() => undefined);
+    const validate = review
+      ? await previewAction(wc, selector, 'click', review)
+      : undefined;
     const point = await this.elementPointOf(wc, selector);
+    if (review && point.occluded) throw new Error('点击目标被遮挡，已取消点击');
     await this.pointerInput(wc, 'mouseMoved', point.x, point.y);
+    if (validate) {
+      await validate();
+      const hit = await this.elementPointOf(wc, selector);
+      if (hit.occluded || hit.x !== point.x || hit.y !== point.y)
+        throw new Error('点击目标已改变，已取消点击');
+      review?.signal?.throwIfAborted();
+    }
     await this.pointerInput(wc, 'mousePressed', point.x, point.y);
     await this.pointerInput(wc, 'mouseReleased', point.x, point.y);
     return point;
@@ -1157,29 +1194,37 @@ export class ShellHost {
     id: string,
     selector: string,
     text: string,
+    review?: WebActionReview,
   ): Promise<void> {
     const wc = this.webViewOf(windowId, id);
     const nodeId = await this.nodeIdOf(wc, selector);
     await this.cdp
       .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
       .catch(() => undefined);
-    await this.cdp.send(wc, 'DOM.focus', { nodeId }).catch(() => undefined);
+    const validate = review
+      ? await previewAction(wc, selector, 'type', review)
+      : undefined;
+    await this.cdp
+      .send(wc, 'DOM.focus', {
+        nodeId: review ? await this.nodeIdOf(wc, selector) : nodeId,
+      })
+      .catch(() => undefined);
     const sel = JSON.stringify(selector);
-    const focused = await this.cdp
-      .evaluate<boolean>(
-        wc,
-        `(() => {
+    const focused = () =>
+      this.cdp
+        .evaluate<boolean>(
+          wc,
+          `(() => {
           const el = document.querySelector(${sel});
           return !!el && (document.activeElement === el || el.contains(document.activeElement));
         })()`,
-      )
-      .catch(() => false);
-    if (!focused) {
-      // 部分自定义控件 DOM.focus 无效：按真实鼠标点一下再把焦点交给它。
-      await this.clickViewSelector(windowId, id, selector).catch(
-        () => undefined,
-      );
-    }
+        )
+        .catch(() => false);
+    if (!(await focused())) {
+      if (review) throw new Error('输入框未获得焦点，已取消输入');
+      await this.clickViewSelector(windowId, id, selector);
+      if (!(await focused())) throw new Error('输入框未获得焦点，已取消输入');
+    } else await validate?.();
     // 全选后覆盖输入；修饰键跟平台走（macOS 是 Command，其它是 Ctrl）。
     const meta = process.platform === 'darwin' ? 4 : 2;
     await this.cdp.send(wc, 'Input.dispatchKeyEvent', {
@@ -1199,6 +1244,11 @@ export class ShellHost {
       windowsVirtualKeyCode: 65,
       nativeVirtualKeyCode: 65,
     });
+    if (validate) {
+      await validate();
+      if (!(await focused())) throw new Error('输入焦点已变化，已取消输入');
+    }
+    review?.signal?.throwIfAborted();
     await this.cdp.send(wc, 'Input.insertText', { text });
   }
 
@@ -1213,9 +1263,15 @@ export class ShellHost {
     id: string,
     selector: string,
     files: string[],
+    review?: WebActionReview,
   ): Promise<void> {
     const wc = this.webViewOf(windowId, id);
+    const validate = review
+      ? await previewAction(wc, selector, 'upload', review)
+      : undefined;
     const nodeId = await this.nodeIdOf(wc, selector);
+    await validate?.();
+    review?.signal?.throwIfAborted();
     await this.cdp.send(wc, 'DOM.setFileInputFiles', { nodeId, files });
   }
 

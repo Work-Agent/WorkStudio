@@ -9,7 +9,6 @@ import {
   FileSpreadsheet,
   FolderOpen,
   KeyRound,
-  Mail,
   Presentation,
   Settings,
   Sparkles,
@@ -144,17 +143,20 @@ function Greeting() {
         />
         <image href={logoUrl} x="490" y="14" width="54" height="54" />
       </svg>
-      <h1 data-testid="home-greeting">
+      <div className="home-salute" data-testid="home-greeting">
         {greeting}
         {name && '，' + name}
+      </div>
+      <h1>
+        今日工作{' '}
+        <span>
+          {date.toLocaleDateString('zh-CN', {
+            month: 'long',
+            day: 'numeric',
+            weekday: 'long',
+          })}
+        </span>
       </h1>
-      <p>
-        {date.toLocaleDateString('zh-CN', {
-          month: 'long',
-          day: 'numeric',
-          weekday: 'long',
-        })}
-      </p>
     </div>
   );
 }
@@ -193,7 +195,7 @@ function Welcome() {
       n.meta.todoSummary === true &&
       !n.state?.disabled,
   );
-  const inbox = [daily, todos ?? related, ...emails].filter(
+  const inbox = [todos, daily, related].filter(
     (n): n is ResourceNode => !!n && !n.state?.disabled,
   );
   const authorizing = account?.connectionState === 'authorizing';
@@ -232,89 +234,97 @@ function Welcome() {
             <ChevronRight size={15} />
           </button>
         )}
-        <section>
-          <h2>今日工作</h2>
-          {inbox.map((node) => {
-            if (node === todos)
+        {(inbox.length > 0 || !emails.length) && (
+          <section>
+            {inbox.map((node) => {
+              if (node === todos)
+                return (
+                  <DingTodos
+                    key={workspaceId + node.key}
+                    open={(ref, title) =>
+                      run(
+                        openResourceNode({
+                          key: ref,
+                          type: 'item',
+                          title,
+                          meta: { ref },
+                        }),
+                      )
+                    }
+                  />
+                );
+              const Icon = node === daily ? CalendarCheck : ClipboardCheck;
               return (
-                <DingTodos
-                  key={workspaceId + node.key}
-                  open={(ref, title) =>
-                    run(
-                      openResourceNode({
-                        key: ref,
-                        type: 'item',
-                        title,
-                        meta: { ref },
-                      }),
-                    )
-                  }
-                  related={
-                    related && !related.state?.disabled
-                      ? () => run(openResourceNode(related))
-                      : undefined
-                  }
-                />
+                <button
+                  className="home-row"
+                  key={node.key}
+                  onClick={() => run(openResourceNode(node))}
+                >
+                  <i
+                    className={
+                      node === daily ? 'teal' : node === related ? 'purple' : ''
+                    }
+                  >
+                    <Icon size={19} />
+                  </i>
+                  <span>
+                    {node === related ? '与我相关的审批' : node.title}
+                    {node.subtitle && <small>{node.subtitle}</small>}
+                  </span>
+                  {node === related && node.badge ? (
+                    <em>待审批 {node.badge}</em>
+                  ) : node.meta?.unread === true ? (
+                    <em>未读</em>
+                  ) : null}
+                  {timestamp(node) > 0 && (
+                    <time>{formatTime(timestamp(node))}</time>
+                  )}
+                  <ChevronRight size={15} />
+                </button>
               );
-            const Icon =
-              node === daily
-                ? CalendarCheck
-                : node === related
-                  ? ClipboardCheck
-                  : Mail;
-            return (
+            })}
+            {!inbox.length && !emails.length && (
+              <button className="home-row" onClick={() => page('plugins')}>
+                <i>
+                  <CalendarCheck size={18} />
+                </i>
+                <span>
+                  查看业务应用<small>在插件管理中配置钉钉和邮件</small>
+                </span>
+                <ChevronRight size={15} />
+              </button>
+            )}
+          </section>
+        )}
+        {emails.length > 0 && (
+          <section>
+            <h2>最近未读</h2>
+            {emails.map((node) => (
               <button
-                className="home-row"
+                className="home-row unread"
                 key={node.key}
                 onClick={() => run(openResourceNode(node))}
               >
-                <i
-                  className={
-                    node === daily ? 'teal' : node === related ? 'purple' : ''
-                  }
-                >
-                  <Icon size={19} />
-                </i>
-                <span>
-                  {node === related ? '钉钉审批' : node.title}
-                  <small>
-                    {node === related ? '与我相关' : node.subtitle || '邮件'}
-                  </small>
-                </span>
-                {node === related && node.badge ? (
-                  <em>待审批 {node.badge}</em>
-                ) : node.meta?.unread === true ? (
-                  <em>未读</em>
-                ) : null}
+                <i aria-hidden />
+                <span>{node.title}</span>
+                {node.subtitle && <small>{node.subtitle}</small>}
                 {timestamp(node) > 0 && (
                   <time>{formatTime(timestamp(node))}</time>
                 )}
-                <ChevronRight size={15} />
               </button>
-            );
-          })}
-          {!inbox.length && (
-            <button className="home-row" onClick={() => page('plugins')}>
-              <i>
-                <CalendarCheck size={18} />
-              </i>
-              <span>
-                查看业务应用<small>在插件管理中配置钉钉和邮件</small>
-              </span>
-              <ChevronRight size={15} />
-            </button>
-          )}
-        </section>
+            ))}
+          </section>
+        )}
         <section>
           <h2>
-            继续工作
+            最近修改
             {(groups.find((g) => g.definitionId === 'docs')?.count ?? 0) >
               2 && (
               <button
                 onClick={() => setShowAll(!showAll)}
                 aria-expanded={showAll}
               >
-                {showAll ? '收起' : '最近修改'}
+                {showAll ? '收起' : '更多文档'}
                 <ChevronRight size={14} />
               </button>
             )}

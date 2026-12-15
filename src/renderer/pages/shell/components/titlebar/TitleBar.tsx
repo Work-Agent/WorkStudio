@@ -221,7 +221,7 @@ export function TitleBar() {
               className="flex h-8 items-center gap-1.5 rounded-lg bg-[#4965e9] px-3 text-[13px] font-medium whitespace-nowrap text-white hover:bg-[#3351de] focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               <Plus className="size-3.5" aria-hidden />
-              <span className="hidden lg:inline">新建任务</span>
+              <span className="hidden lg:inline">新建 AI 任务</span>
             </button>
           </div>
         </>

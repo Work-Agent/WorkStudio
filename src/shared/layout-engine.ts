@@ -78,7 +78,7 @@ function dockWidth(
       ? (preview.paneWidths?.right ?? ui.paneWidths.right)
       : mode === 'manual'
         ? ui.paneWidths.right
-        : available * (mode === 'assistant' ? 0.46 : 0.66);
+        : available * (mode === 'assistant' ? 0.46 : 0.63);
   return rightPaneWidth(available, target);
 }
 

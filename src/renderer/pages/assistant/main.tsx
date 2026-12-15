@@ -15,6 +15,7 @@ import {
   Check,
   ChevronDown,
   GripHorizontal,
+  Ellipsis,
   FileText,
   Maximize2,
   MessageCirclePlus,
@@ -42,7 +43,10 @@ import { TABBAR_HEIGHT } from '../../../shared/layout.ts';
 import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
-import { openResourceNode } from '../../shared/domains/resources.ts';
+import {
+  openSnapshotView,
+  prepareSnapshotComparison,
+} from '../../shared/domains/snapshots.ts';
 import { renameTask } from '../../shared/domains/tasks.ts';
 import {
   runSimbalinkAction,
@@ -56,6 +60,7 @@ import { bridge } from './bridge.ts';
 import { matchCommands, runBuiltinCommand, useCommands } from './commands.ts';
 import { DockResizeHandle, MessageRow, ResizeHandles } from './components.tsx';
 import { ChoiceCard } from './choice-card.tsx';
+import { WebSteps, currentWebSteps } from './web-steps.tsx';
 import { PermissionCard } from './permission-card.tsx';
 import {
   CONTEXT_WARN_PERCENT,
@@ -252,6 +257,10 @@ function Assistant() {
   const allOpenPaths = ui?.openPaths ?? [];
   const openPaths = allOpenPaths.filter((path) => !closedPaths.has(path));
   const sessions = useSessions(openPaths);
+  const currentTitle =
+    activePath && sessions.some((session) => session.path === activePath)
+      ? tabLabel(sessions, activePath)
+      : '新任务';
   const {
     messages,
     streaming,
@@ -389,7 +398,23 @@ function Assistant() {
       if (scrollRef.current)
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     });
-  }, [messages, messages.length, pendingAsk?.id, streaming]);
+  }, [
+    messages,
+    pendingAsk?.id,
+    pendingPermission?.id,
+    task?.tools.length,
+    streaming,
+  ]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (autoScrollRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const closeTabs = (paths: string[]): void => {
     const closing = new Set(paths);
@@ -624,6 +649,17 @@ function Assistant() {
         notifyError(`最多添加 ${MAX_FILES} 个附件`, 'attachment');
       }
       if (fileRoom > 0) {
+        if (
+          citedFiles
+            .slice(0, fileRoom)
+            .some((file) => file.ref.startsWith('sites://'))
+        ) {
+          setText(
+            (current) =>
+              current ||
+              '读取所附网页快照，按来源地址和菜单路径进入实时页面，核对并标出变化。只查询，不修改或提交。',
+          );
+        }
         // 反复引用同一个文件时不叠成多行。
         setFiles((current) => {
           const fresh = citedFiles.filter(
@@ -807,10 +843,15 @@ function Assistant() {
   /** 授权卡应答：scope 只影响授权范围，是否执行仍由主进程重试。 */
   const answerPermission = (decision: PermissionDecision | 'deny'): void => {
     if (!pendingPermission) return;
-    void bridge?.cmd('session.answerPermission', {
-      id: pendingPermission.id,
-      decision,
-    });
+    void bridge
+      ?.cmd('session.answerPermission', {
+        id: pendingPermission.id,
+        decision,
+      })
+      .then((response) => {
+        if (!response.ok) notifyError(response.error.message, 'agent');
+      })
+      .catch((e: unknown) => notifyError(String(e), 'agent'));
   };
 
   const running = Boolean(
@@ -819,6 +860,22 @@ function Assistant() {
     task?.status === 'running' ||
     task?.status === 'stopping',
   );
+  useEffect(() => {
+    if (!running || task?.status === 'stopping') return;
+    const stop = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        event.repeat
+      )
+        return;
+      event.preventDefault();
+      void bridge?.cmd('session.abort');
+    };
+    window.addEventListener('keydown', stop);
+    return () => window.removeEventListener('keydown', stop);
+  }, [running, task?.status]);
   const latestMessage = messages.at(-1);
   const nextStep = useMemo(() => {
     if (
@@ -855,18 +912,16 @@ function Assistant() {
     dismissedNextSteps[nextStep.path] !== nextStep.entryId
       ? nextStep
       : null;
-  const { progress, savedPages } = useMemo(
+  const { progress, savedPages, webSteps, liveSteps } = useMemo(
     () => conversationActivity(messages, running),
     [messages, running],
   );
 
-  const openSavedPage = (ref: string): void => {
-    void openResourceNode({
-      key: ref,
-      type: 'file',
-      title: '已保存网页',
-      meta: { ref },
-    }).catch((error: unknown) =>
+  const openSavedPage = (ref: string, compare = false): void => {
+    const id = window.workStudio?.workspaceId;
+    if (!id) return;
+    const action = compare ? prepareSnapshotComparison : openSnapshotView;
+    void action(id, ref).catch((error: unknown) =>
       notifyError(
         error instanceof Error ? error.message : String(error),
         'snapshots',
@@ -1012,100 +1067,87 @@ function Assistant() {
         style={{ height: TABBAR_HEIGHT, cursor: floating ? 'move' : undefined }}
         onPointerDown={floating ? startDrag : undefined}
       >
-        {!floating && (
-          <h1 className="flex shrink-0 items-center gap-1.5 pl-3 pr-2 font-semibold text-[13px]">
-            <Sparkles
-              className="size-4 text-[#4f6bed] dark:text-[#a9b7ff]"
-              aria-hidden
-            />
-            AI 助手
-          </h1>
-        )}
-        {floating && (
+        {floating ? (
           <div
-            className="shrink-0 flex items-center pl-2 pr-1 text-zinc-400"
+            className="flex items-center pl-2 text-zinc-400"
             title="拖动以移动"
           >
-            <GripHorizontal className="w-3.5 h-3.5" />
+            <GripHorizontal size={15} />
           </div>
+        ) : (
+          <Sparkles
+            className="my-auto ml-4 shrink-0 text-[#4f6bed] dark:text-[#a9b7ff]"
+            size={17}
+            aria-label="AI 助手"
+          />
         )}
-        <div className="flex flex-1 items-stretch overflow-x-auto min-w-0 tab-scroll">
-          {openPaths.map((path) => {
-            const isActive = path === activePath;
-            const isStreaming = isActive && (streaming || agent?.isStreaming);
-            const label =
-              isActive && !sessions.some((session) => session.path === path)
-                ? '新任务'
-                : tabLabel(sessions, path);
-            return (
-              <div
-                key={path}
-                data-no-drag
-                onClick={() => {
-                  if (!isActive) void bridge?.cmd('session.openTab', { path });
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openTabMenu(path);
-                }}
-                title={label}
-                className={`group relative flex items-center justify-center gap-1.5 px-5 shrink-0 cursor-pointer border-r border-zinc-200 dark:border-zinc-800/60 transition-colors max-w-32 min-w-0 ${
-                  isActive
-                    ? 'bg-white dark:bg-[#262829] text-zinc-900 dark:text-zinc-100'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-[#252829] hover:text-zinc-700 dark:hover:text-zinc-200'
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute inset-x-0 top-0 h-0.5 bg-[#4F6BED] rounded-b" />
-                )}
-                {isStreaming && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-[#4F6BED] animate-pulse shrink-0"
-                    title="正在执行"
-                  />
-                )}
-                <span
-                  onDoubleClick={() => void renameTab(path)}
-                  className="text-[12px] whitespace-nowrap overflow-hidden text-ellipsis min-w-0"
-                >
-                  {label}
-                </span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTabs([path]);
-                  }}
-                  className="absolute right-0.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-zinc-400 hover:text-red-500 hover:bg-zinc-200 dark:hover:bg-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity"
-                  title="关闭标签（数据保留）"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-          {activePath === null && (
-            <div
-              data-testid="chat-tab-new"
-              className="relative flex items-center justify-center px-5 shrink-0 border-r border-zinc-200 dark:border-zinc-800/60 bg-white dark:bg-[#262829] text-zinc-900 dark:text-zinc-100 max-w-32"
-              title="新任务（发送后成为独立会话）"
+        <div
+          data-no-drag
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-2"
+        >
+          <div
+            title={currentTitle}
+            className="min-w-0 truncate px-1 text-[13.5px] font-semibold"
+            onContextMenu={(e) => {
+              if (activePath) {
+                e.preventDefault();
+                openTabMenu(activePath);
+              }
+            }}
+          >
+            <span
+              data-testid={activePath ? 'chat-task-select' : 'chat-tab-new'}
+              onDoubleClick={() => {
+                if (activePath) void renameTab(activePath);
+              }}
             >
-              <span className="absolute inset-x-0 top-0 h-0.5 bg-[#4F6BED] rounded-b" />
-              <span className="text-[12px] whitespace-nowrap">新任务</span>
-            </div>
+              {currentTitle}
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-haspopup="menu"
+            title="切换已打开的任务"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 focus-visible:ring-2"
+            onClick={() => {
+              const items: PopupItem[] = openPaths.map((path, index) => ({
+                id: String(index),
+                label: tabLabel(sessions, path),
+                disabled: path === activePath,
+              }));
+              items.push({
+                id: 'new',
+                label: '新建任务',
+                disabled: !agent?.configured,
+              });
+              void bridge?.popupMenu({ items }).then((action) => {
+                if (!action) return;
+                if (action === 'new') {
+                  void bridge?.cmd('session.new').then(() => clearNewTask());
+                  return;
+                }
+                const path = openPaths[Number(action)];
+                if (path) void bridge?.cmd('session.openTab', { path });
+              });
+            }}
+          >
+            <ChevronDown className="shrink-0 text-zinc-500" size={14} />
+          </button>
+          {running && (
+            <span className="size-1.5 shrink-0 rounded-full bg-[#4f6bed] motion-safe:animate-pulse" />
           )}
         </div>
-
-        {/* 停止（执行中，标签栏右端常驻） */}
-        {(streaming || agent?.isStreaming) && (
+        {activePath && (
           <button
-            onClick={() => void bridge?.cmd('session.abort')}
-            className="shrink-0 px-2.5 flex items-center border-l border-zinc-200 dark:border-zinc-800 text-red-500 hover:bg-zinc-100 dark:hover:bg-[#252829]"
-            title="停止执行"
+            type="button"
+            data-no-drag
+            onClick={() => openTabMenu(activePath)}
+            aria-label="任务操作"
+            className="px-2 text-zinc-500 hover:text-[#405dde]"
           >
-            <Square className="w-3 h-3 fill-current" />
+            <Ellipsis size={16} />
           </button>
         )}
-
         {/* 切换停靠与浮动。 */}
         <Tooltip content={floating ? '停靠到中间' : '浮动为独立面板'}>
           <button
@@ -1143,7 +1185,7 @@ function Assistant() {
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3"
+        className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-4"
       >
         {showEmpty && !connectionState && agent?.configured && (
           <div className="mx-auto flex max-w-md flex-col items-start gap-3 pt-5 text-[13px]">
@@ -1180,6 +1222,7 @@ function Assistant() {
           <MessageRow
             key={i}
             message={message}
+            webSteps={webSteps.get(i)}
             showActivity={showActivity}
             savedPages={savedPages.get(i)}
             onOpenSavedPage={openSavedPage}
@@ -1197,6 +1240,13 @@ function Assistant() {
             }}
           />
         ))}
+        {running && (
+          <WebSteps
+            steps={currentWebSteps(task?.tools, liveSteps)}
+            live
+            waiting={pendingPermission?.toolCallId}
+          />
+        )}
         {pendingAsk && <ChoiceCard pending={pendingAsk} onSubmit={answerAsk} />}
         {running && !pendingAsk && !pendingPermission && (
           <div
@@ -1334,7 +1384,7 @@ function Assistant() {
 
       {/* 授权卡：在命令执行前固定在输入区上方，可滚动区域之外 */}
       {pendingPermission && (
-        <div className="shrink-0 px-3 pb-1">
+        <div className="shrink-0 max-h-[46vh] overflow-auto px-4 pb-2">
           <PermissionCard
             pending={pendingPermission}
             onSubmit={answerPermission}
@@ -1344,11 +1394,11 @@ function Assistant() {
 
       {/* 输入区：单卡片（textarea + 工具栏） */}
       <div
-        className={`shrink-0 px-3 pb-3 pt-1 flex flex-col ${
+        className={`shrink-0 px-4 pb-4 pt-1 flex flex-col ${
           inputExpanded ? 'h-1/2 min-h-[180px]' : ''
         }`}
       >
-        <div className="border border-[#c6cfee] dark:border-zinc-700 rounded-xl bg-white dark:bg-[#232627] shadow-sm focus-within:border-[#4f6bed] dark:focus-within:border-zinc-500 flex flex-col flex-1 min-h-0">
+        <div className="border border-[#c6cfee] dark:border-zinc-700 rounded-[14px] bg-white dark:bg-[#232627] shadow-sm focus-within:border-[#4f6bed] dark:focus-within:border-zinc-500 flex flex-col flex-1 min-h-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -1508,7 +1558,7 @@ function Assistant() {
                 aria-describedby={
                   nextStepPreview ? 'assistant-next-step-preview' : undefined
                 }
-                className={`w-full min-w-0 flex-1 resize-none bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none text-[12.5px] leading-normal overflow-y-auto pr-5 ${
+                className={`w-full min-w-0 flex-1 resize-none bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none text-[13.5px] leading-normal overflow-y-auto pr-5 ${
                   inputExpanded ? 'h-full' : ''
                 }`}
                 rows={inputExpanded ? undefined : 3}
@@ -1521,7 +1571,9 @@ function Assistant() {
                         ? '输入参数…'
                         : nextStepPreview
                           ? undefined
-                          : '描述任务，或 / 命令'
+                          : activePath
+                            ? '补充要求，或引用文档…'
+                            : '描述任务，或 / 命令'
                 }
                 value={text}
                 disabled={!agent?.configured}
@@ -1866,7 +1918,7 @@ function Assistant() {
             {streaming || agent?.isStreaming ? (
               <Tooltip content="停止生成（Esc）">
                 <button
-                  className="p-1 text-red-500 hover:text-red-600 transition-colors"
+                  className="grid size-7 place-items-center rounded-lg bg-[#4965e9] text-white hover:bg-[#3351de]"
                   onClick={() => void bridge?.cmd('session.abort')}
                   aria-label="停止生成（Esc）"
                 >

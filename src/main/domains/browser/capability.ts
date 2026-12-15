@@ -15,6 +15,7 @@ import {
   pageKeyOf,
 } from './crawl.ts';
 import { listInteractive, locateInteractive } from '../shell/capture-script.ts';
+import type { WebActionReview } from '../shell/web-action.ts';
 import type { ClickOutcome, ShellHost } from '../shell/native.ts';
 
 export interface BrowserTab {
@@ -365,6 +366,26 @@ export class BrowserCapability {
     return tab;
   }
 
+  /** 助手把打开结果交给下一步操作前，等待首屏和主文档重定向。 */
+  async waitForTabIn(
+    windowId: string,
+    tab: BrowserTab,
+    signal?: AbortSignal,
+  ): Promise<BrowserTab> {
+    this.requireHost('browser/open');
+    const loaded = await this.host!.waitForLoad(
+      windowId,
+      tab.id,
+      tab.url,
+      undefined,
+      signal,
+    );
+    if (!loaded.ok) throw new Error(loaded.error || '页面未加载完成');
+    const current = this.tabsOf(windowId).tabs.get(tab.id);
+    if (!current) throw new Error('网页标签已关闭');
+    return current;
+  }
+
   async navigateIn(windowId: string, id: string, url: string): Promise<void> {
     this.requireHost('browser/navigate');
     this.host!.navigateView(windowId, id, url);
@@ -407,9 +428,10 @@ export class BrowserCapability {
     windowId: string,
     id: string,
     selector: string,
+    review?: WebActionReview,
   ): Promise<BrowserClickResult> {
     this.requireHost('browser/click');
-    return this.host!.clickViewSelector(windowId, id, selector);
+    return this.host!.clickViewSelector(windowId, id, selector, review);
   }
 
   async click(id: string, selector: string): Promise<BrowserClickResult> {
@@ -423,9 +445,10 @@ export class BrowserCapability {
     id: string,
     selector: string,
     text: string,
+    review?: WebActionReview,
   ): Promise<void> {
     this.requireHost('browser/type');
-    await this.host!.typeViewSelector(windowId, id, selector, text);
+    await this.host!.typeViewSelector(windowId, id, selector, text, review);
   }
 
   async type(id: string, selector: string, text: string): Promise<void> {
@@ -440,9 +463,31 @@ export class BrowserCapability {
     id: string,
     selector: string,
     files: readonly string[],
+    review?: WebActionReview,
   ): Promise<void> {
     this.requireHost('browser/upload');
-    await this.host!.uploadViewFiles(windowId, id, selector, [...files]);
+    await this.host!.uploadViewFiles(
+      windowId,
+      id,
+      selector,
+      [...files],
+      review,
+    );
+  }
+
+  async highlightIn(
+    windowId: string,
+    id: string,
+    selector: string,
+    review: WebActionReview,
+  ) {
+    this.requireHost('browser/highlight');
+    await this.host!.highlightView(windowId, id, selector, review);
+  }
+
+  async clearHighlightIn(windowId: string, id: string) {
+    this.requireHost('browser/clearHighlight');
+    await this.host!.clearViewHighlight(windowId, id);
   }
 
   async attachAutomationIn(windowId: string, id: string): Promise<void> {

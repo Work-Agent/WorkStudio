@@ -236,6 +236,11 @@ export class AgentModule implements DomainModule {
     workspaceId: string,
     input: PermissionOpenInput,
   ): Promise<PermissionDecision> {
+    if (
+      input.request.webAction &&
+      this.sessionResources?.stateOf(workspaceId).current !== input.sessionId
+    )
+      throw new CallFailure('denied', '会话已切换，已取消网页操作');
     const pluginId = input.request.command.pluginId;
     const plugin = this.plugins?.plugin(pluginId);
     const active = this.skills.active;
@@ -452,6 +457,16 @@ export class AgentModule implements DomainModule {
           (req) => this.openAsk(workspaceId, req),
           sessionId,
           this.reports,
+          (session, tool, tabId, label) => {
+            const task = this.sessionsByWorkspace
+              .get(workspaceId)
+              ?.sessions.get(session)?.task;
+            const step = task?.tools.findLast((t) => t.id === tool);
+            if (!step) return;
+            step.tabId = tabId;
+            step.label = label;
+            this.sessionResources?.publish(workspaceId, session);
+          },
         ),
       ],
       additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
@@ -608,7 +623,19 @@ export class AgentModule implements DomainModule {
     if (!changed) return;
     const activeKey = state.current === key ? key : undefined;
     // token 级帧只推 stream：整段历史与集合投影只在边界上重建。
-    if (STREAM_FRAMES.has(frame.event.type)) {
+    const ev = frame.event;
+    const step =
+      ev.type === 'tool_execution_start' || ev.type === 'tool_execution_end'
+        ? entry.task?.tools.findLast((tool) => tool.id === ev.toolCallId)
+        : undefined;
+    if (
+      step &&
+      ev.type === 'tool_execution_start' &&
+      !['browser_tabs', 'browser_open'].includes(step.name)
+    ) {
+      step.tabId ??= this.tools.activeWebTab(workspaceId) ?? undefined;
+    }
+    if (STREAM_FRAMES.has(ev.type) && !step) {
       this.sessionResources?.publishStream(workspaceId, activeKey);
     } else {
       this.sessionResources?.publish(workspaceId, activeKey);

@@ -7,9 +7,9 @@
  */
 
 import type { ResourceAccess } from '@work-studio/sdk';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PermissionDecision } from '../../../shared/types.ts';
 import {
@@ -71,6 +71,14 @@ export interface PermissionPort {
   ): Promise<PermissionDecision>;
 }
 
+type WebToolCall = {
+  sessionId: string;
+  toolCallId: string;
+  signal?: AbortSignal;
+  submit?: boolean;
+  target: (id: string, label: string) => void;
+};
+
 export interface ToolInfo {
   name: string;
   summary: string;
@@ -104,6 +112,7 @@ const TOOLS: readonly ToolInfo[] = [
   { name: 'browser_tabs', summary: '列出网页标签', write: false },
   { name: 'browser_activate', summary: '切换到指定网页标签', write: true },
   { name: 'browser_close', summary: '关闭网页标签', write: true },
+  { name: 'browser_highlight', summary: '在网页上标出核对结果', write: false },
   { name: 'browser_click', summary: '点击网页元素', write: true },
   { name: 'browser_type', summary: '输入网页文本', write: true },
   { name: 'browser_upload', summary: '向文件输入框上传本地文件', write: true },
@@ -475,8 +484,15 @@ export class ToolSurface implements ResourceAccess {
   }
 
   /** 浏览器工具同样落在会话所属窗口，不跟随焦点；标签 id 缺省取活动标签。 */
-  async browserOpen(workspaceId: string, url: string): Promise<BrowserTab> {
-    return this.browser.openIn(workspaceId, url);
+  async browserOpen(
+    workspaceId: string,
+    url: string,
+    call: WebToolCall,
+  ): Promise<BrowserTab> {
+    call.signal?.throwIfAborted();
+    const tab = await this.browser.openIn(workspaceId, url);
+    call.target(tab.id, '');
+    return this.browser.waitForTabIn(workspaceId, tab, call.signal);
   }
 
   /** 当前窗口的网页标签列表（含活动标签）：多标签任务的入口。 */
@@ -500,13 +516,110 @@ export class ToolSurface implements ResourceAccess {
     return this.browser.tabsIn(workspaceId);
   }
 
+  activeWebTab(workspaceId: string) {
+    return this.browser.tabsIn(workspaceId).activeId;
+  }
+
+  private reviewWebAction(
+    workspaceId: string,
+    id: string,
+    call: WebToolCall,
+    files?: string[],
+  ): import('../shell/web-action.ts').WebActionReview {
+    return {
+      signal: call.signal,
+      submit: call.submit,
+      target: (label) => call.target(id, label),
+      confirm: async ({ origin, label, destination }) => {
+        if (!call.sessionId || !this.permission)
+          throw new Error('缺少当前会话授权，已停止网页操作');
+        const action = files ? 'upload' : 'submit';
+        const summary = files
+          ? '网站可能在选择文件后立即收到内容。'
+          : '操作可能更改网页数据，请核对后再继续。';
+        const fileStats = files?.map((file) => statSync(file));
+        const decision = await this.permission.open(workspaceId, {
+          sessionId: call.sessionId,
+          toolCallId: call.toolCallId,
+          commandSignature: 'browser/' + id + '/' + action,
+          request: {
+            webAction: {
+              type: action,
+              tabId: id,
+              origin,
+              label,
+              destination,
+              files: files?.map((path, i) => ({
+                name: basename(path),
+                path,
+                size: fileStats![i].size,
+                modified: fileStats![i].mtimeMs,
+              })),
+            },
+            command: {
+              domain: 'browser',
+              resource: id,
+              action,
+              summary,
+              pluginId: 'browser',
+            },
+            input: [],
+            reason: 'max-grant',
+            maxGrant: 'once',
+            expiresAt: null,
+          },
+        });
+        if (decision !== 'once')
+          throw new Error(
+            '未获得本次操作授权。请停止，不要重试或改用其他方式。',
+          );
+        if (
+          files?.some((file, i) => {
+            const before = fileStats![i],
+              now = statSync(file);
+            return (
+              !now.isFile() ||
+              before.dev !== now.dev ||
+              before.ino !== now.ino ||
+              before.size !== now.size ||
+              before.mtimeMs !== now.mtimeMs
+            );
+          })
+        )
+          throw new Error('授权期间文件发生变化，请重新选择并确认');
+      },
+    };
+  }
+
+  async browserHighlight(
+    workspaceId: string,
+    id: string | undefined,
+    selector: string,
+    call: WebToolCall,
+  ) {
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    await this.browser.highlightIn(
+      workspaceId,
+      target,
+      selector,
+      this.reviewWebAction(workspaceId, target, call),
+    );
+    return { id: target };
+  }
+
   async browserClick(
     workspaceId: string,
     id: string | undefined,
     selector: string,
+    call: WebToolCall,
   ): Promise<BrowserClickResult> {
     const target = this.browser.resolveTargetId(workspaceId, id);
-    return this.browser.clickIn(workspaceId, target, selector);
+    return this.browser.clickIn(
+      workspaceId,
+      target,
+      selector,
+      this.reviewWebAction(workspaceId, target, call),
+    );
   }
 
   async browserType(
@@ -514,9 +627,16 @@ export class ToolSurface implements ResourceAccess {
     id: string | undefined,
     selector: string,
     text: string,
+    call: WebToolCall,
   ): Promise<void> {
     const target = this.browser.resolveTargetId(workspaceId, id);
-    return this.browser.typeIn(workspaceId, target, selector, text);
+    return this.browser.typeIn(
+      workspaceId,
+      target,
+      selector,
+      text,
+      this.reviewWebAction(workspaceId, target, call),
+    );
   }
 
   /** 上传本地文件：只交真实存在的文件给页面，页面收到原生 change 事件。 */
@@ -525,12 +645,21 @@ export class ToolSurface implements ResourceAccess {
     id: string | undefined,
     selector: string,
     files: readonly string[],
+    call: WebToolCall,
   ): Promise<{ id: string; selector: string; files: string[] }> {
     const target = this.browser.resolveTargetId(workspaceId, id);
     if (files.length === 0) throw new Error('至少需要一个文件路径');
     const workspacePath = this.workspacePathOf(workspaceId);
-    const resolved = files.map((file) => localFileOf(file, workspacePath));
-    await this.browser.uploadIn(workspaceId, target, selector, resolved);
+    const resolved = files.map((file) =>
+      realpathSync(localFileOf(file, workspacePath)),
+    );
+    await this.browser.uploadIn(
+      workspaceId,
+      target,
+      selector,
+      resolved,
+      this.reviewWebAction(workspaceId, target, call, resolved),
+    );
     return { id: target, selector, files: resolved };
   }
 

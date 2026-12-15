@@ -205,6 +205,7 @@ export type ParsedBlock =
       type: 'tool';
       toolCallId: string;
       toolName: string;
+      status?: 'running' | 'done' | 'error' | 'interrupted';
       args: unknown;
       result: string;
     }
@@ -617,6 +618,20 @@ export interface PermissionInputRow {
 }
 
 export interface PermissionRequest {
+  /** 网页操作只允许本次授权，文件路径仅投影到授权卡。 */
+  webAction?: {
+    type: 'upload' | 'submit';
+    tabId: string;
+    origin: string;
+    label: string;
+    destination?: string;
+    files?: Array<{
+      name: string;
+      path: string;
+      size: number;
+      modified: number;
+    }>;
+  };
   command: {
     domain: string;
     resource: string;

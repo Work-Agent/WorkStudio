@@ -5,7 +5,7 @@ import type { SessionMeta } from '../../../../../shared/types.ts';
 import { taskDateGroups } from '../../domains/tasks.ts';
 import { TaskList } from './TaskList.tsx';
 
-const recentLimit = 5;
+const recentLimit = 3;
 
 export function RecentTasks({
   tasks,
@@ -13,12 +13,14 @@ export function RecentTasks({
   openTask,
   renameTask,
   ready,
+  activity,
 }: {
   tasks: SessionMeta[];
   activePath: string | null;
   openTask: (path: string) => void;
   renameTask: (path: string, name: string) => void;
   ready: boolean;
+  activity?: string;
 }) {
   const [expanded, setExpanded] = useState<Partial<Record<string, boolean>>>(
     {},
@@ -32,6 +34,7 @@ export function RecentTasks({
       activePath={activePath}
       openTask={openTask}
       renameTask={renameTask}
+      activity={activity}
     />
   );
 

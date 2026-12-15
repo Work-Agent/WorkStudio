@@ -201,3 +201,14 @@ export function groupSnapshots(
     }))
     .sort((a, b) => a.domain.localeCompare(b.domain));
 }
+
+/** 只读页和已保存网页树共用地址，确保同一 URL 下的不同菜单有独立标签。 */
+export function snapshotViewUrl(
+  url: string,
+  route?: readonly string[],
+): string {
+  const base = `work://studio/snapshot?url=${encodeURIComponent(url)}`;
+  return route && route.length > 0
+    ? `${base}&route=${encodeURIComponent(JSON.stringify(route))}`
+    : base;
+}

@@ -2,6 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookmarkCheck,
+  ArrowRight,
+  ChevronRight,
+  Globe,
+  Sparkles,
   CornerDownLeft,
   FileText,
   MoveDiagonal2,
@@ -9,7 +13,13 @@ import {
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
-import { argsPreview, resultBody } from './format.ts';
+import { WebSteps } from './web-steps.tsx';
+import {
+  argsPreview,
+  resultBody,
+  type WebStep,
+  type SavedPage,
+} from './format.ts';
 import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
 
@@ -176,6 +186,7 @@ export function MessageRow({
   message,
   onFork,
   savedPages,
+  webSteps,
   onOpenSavedPage,
   showNextSteps,
   onSelectNextStep,
@@ -183,8 +194,9 @@ export function MessageRow({
 }: {
   message: ParsedMessage;
   onFork?: (entryId: string) => void;
-  savedPages?: string[] | undefined;
-  onOpenSavedPage: (ref: string) => void;
+  savedPages?: SavedPage[];
+  webSteps?: WebStep[];
+  onOpenSavedPage: (ref: string, compare?: boolean) => void;
   showNextSteps: boolean;
   onSelectNextStep?: (prompt: string) => void;
   /** 设置里的「会话展示」：思考过程与工具调用都折叠展示。 */
@@ -201,7 +213,7 @@ export function MessageRow({
     );
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-lg bg-zinc-100 dark:bg-[#2a2d2e] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 space-y-1">
+        <div className="max-w-[93%] rounded-[14px] rounded-br-[4px] bg-[#eef1f7] dark:bg-[#2a2d2e] text-[14px] leading-[1.75] text-slate-800 dark:text-zinc-100 px-3.5 py-2.5 space-y-1">
           {images.map((image, index) => (
             <img
               key={`image-${index}`}
@@ -237,21 +249,27 @@ export function MessageRow({
       (block.type === 'tool' &&
         (block.toolName === 'ask' ? block.result : showActivity)),
   );
-  if (!visibleBlocks.length && !savedPages?.length) return null;
+  if (!visibleBlocks.length && !savedPages?.length && !webSteps?.length)
+    return null;
   const finalText = visibleBlocks.findLast((block) => block.type === 'text');
   const nextSteps = finalText ? splitAssistantReply(finalText.text) : null;
   return (
-    <div className="max-w-full space-y-1.5">
-      {message.entryId && onFork && (
-        <button
-          type="button"
-          onClick={() => onFork(message.entryId!)}
-          className="text-[10px] text-zinc-400 hover:text-[#4F6BED]"
-          title="从此消息创建分支"
-        >
-          分支
-        </button>
-      )}
+    <div className="max-w-full space-y-2">
+      <div className="flex items-center gap-2 font-semibold text-[13px]">
+        <Sparkles className="size-6 rounded-lg bg-indigo-50 p-1 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300" />
+        Titan 助手
+        {message.entryId && onFork && (
+          <button
+            type="button"
+            onClick={() => onFork(message.entryId!)}
+            className="text-[10px] text-zinc-400 hover:text-[#4F6BED]"
+            title="从此消息创建分支"
+          >
+            分支
+          </button>
+        )}
+      </div>
+      {webSteps && <WebSteps steps={webSteps} />}
       {visibleBlocks.map((block, i) => {
         if (block.type === 'text') {
           const body =
@@ -326,18 +344,59 @@ export function MessageRow({
           </details>
         );
       })}
-      {savedPages?.map((ref, index) => (
-        <button
-          key={ref}
-          type="button"
-          onClick={() => onOpenSavedPage(ref)}
-          className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[12px] text-[#3652ca] hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:text-[#a9b7ff] dark:hover:bg-zinc-800"
-        >
-          <BookmarkCheck className="size-3.5" aria-hidden />
-          {savedPages.length === 1
-            ? '打开已保存网页'
-            : `打开已保存网页 ${index + 1}`}
-        </button>
+      {savedPages?.map(({ ref, title, capturedAt }, index) => (
+        <div key={ref} className="space-y-2 pt-1.5">
+          <button
+            type="button"
+            aria-label={
+              savedPages.length === 1
+                ? '打开已保存网页'
+                : '打开已保存网页 ' + (index + 1)
+            }
+            onClick={() => onOpenSavedPage(ref)}
+            className="flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-[#d8e1f1] p-3 text-left hover:bg-indigo-50/50 focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
+            <BookmarkCheck
+              className="size-8 shrink-0 rounded-lg bg-indigo-50 p-1.5 text-indigo-500 dark:bg-zinc-800 dark:text-indigo-300"
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1">
+              <span
+                className="block truncate text-[13px] font-medium"
+                title={title}
+              >
+                {title || '已保存网页'}
+              </span>
+              <span className="block truncate text-xs text-slate-500 dark:text-zinc-400">
+                网页快照
+                {capturedAt
+                  ? ' · ' +
+                    new Date(capturedAt).toLocaleString('zh-CN', {
+                      month: 'numeric',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }) +
+                    ' 保存'
+                  : ''}
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center text-xs font-medium text-[#405dde] dark:text-indigo-300">
+              查看快照
+              <ChevronRight size={14} />
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSavedPage(ref, true)}
+            title="将快照和对比要求带入输入框"
+            className="flex items-center gap-1.5 rounded-md border border-indigo-100 px-3 py-2 text-[13px] text-[#405dde] hover:bg-indigo-50 focus-visible:ring-2 dark:border-zinc-700 dark:text-indigo-300 dark:hover:bg-zinc-800"
+          >
+            <Globe size={15} />
+            与实时网页对比
+            <ArrowRight size={14} />
+          </button>
+        </div>
       ))}
       {showNextSteps && nextSteps && nextSteps.steps.length > 0 && (
         <div role="group" aria-label="可选下一步" className="space-y-1">

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Folder,
+  FolderOpen,
   Globe,
   Loader2,
   MoreHorizontal,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   groupSnapshots,
+  snapshotViewUrl,
   isVirtualRoute,
   type SnapshotEntry,
   type SnapshotTreeNode,
@@ -31,7 +33,8 @@ import {
 } from '../../../../shared/api/bridge.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { askConfirm } from '../../../../shared/api/dialog.ts';
-import { openResourceNode } from '../../../../shared/domains/resources.ts';
+import { openSnapshotView } from '../../../../shared/domains/snapshots.ts';
+import { useViews } from '../../domains/views.ts';
 import { popupMenu } from '../../../../shared/api/runtime.ts';
 
 /** 行操作的 popup 菜单来源。 */
@@ -129,6 +132,7 @@ function DomainFavicon({ icon }: { icon?: string }) {
 
 export function SnapshotsPanel() {
   const wsId = useWorkspaceId();
+  const activeUrl = useViews().find((v) => v.active)?.url;
   const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<SnapshotEntry[]>([]);
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(
@@ -202,15 +206,11 @@ export function SnapshotsPanel() {
     if (adding) inputRef.current?.focus();
   }, [adding]);
 
-  /** 打开一条快照：`sites://…md` 由站点引擎供给，markdown 编辑器承接渲染。 */
   const openSnapshot = (item: SnapshotEntry): void => {
     if (!wsId) return;
-    void openResourceNode({
-      key: item.ref,
-      type: 'file',
-      title: item.title || hostOf(item.url),
-      meta: { ref: item.ref },
-    }).catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'));
+    void openSnapshotView(wsId, item).catch((reason: unknown) =>
+      notifyError(errorText(reason), 'snapshots'),
+    );
   };
 
   /** 采集站点：发现页树（sitemap + 链接）后逐页抓取，最多 max 页。 */
@@ -499,14 +499,16 @@ export function SnapshotsPanel() {
       if (node.kind === 'folder') {
         const key = `${domain}\u0000${node.key}`;
         const open = !collapsedFolders.has(key);
+        const Icon = open ? FolderOpen : Folder;
         return (
           <div key={`folder:${key}`}>
             <button
               type="button"
               data-testid="snapshots-folder"
               aria-expanded={open}
+              title={node.label}
               onClick={() => toggleFolder(key)}
-              style={{ paddingLeft: 26 + depth * 14 }}
+              style={{ paddingLeft: 7 }}
               className="flex w-full min-w-0 items-center gap-1 py-1 pr-1 text-left"
             >
               <ChevronRight
@@ -514,14 +516,19 @@ export function SnapshotsPanel() {
                   open ? 'rotate-90' : ''
                 }`}
               />
-              <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+              <Icon className="h-3.5 w-3.5 shrink-0 text-[#7086ac] dark:text-zinc-400" />
               <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-600 dark:text-zinc-300">
                 {node.label}
               </span>
             </button>
-            {open &&
-              node.children &&
-              renderTree(domain, node.children, depth + 1)}
+            {open && node.children && (
+              <div
+                className="border-l border-[#dce2ef] dark:border-zinc-700"
+                style={{ marginLeft: depth < 4 ? 13 : 3 }}
+              >
+                {renderTree(domain, node.children, depth + 1)}
+              </div>
+            )}
           </div>
         );
       }
@@ -530,27 +537,32 @@ export function SnapshotsPanel() {
       return (
         <div
           key={`page:${item.ref}`}
-          className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
+          className="group flex w-full items-center rounded-md pr-0.5 has-[[aria-current=page]]:bg-[#4F6BED]/12 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
         >
           <button
             type="button"
             data-testid="snapshots-row"
+            aria-current={
+              activeUrl === snapshotViewUrl(item.url, item.route)
+                ? 'page'
+                : undefined
+            }
             onClick={() => openSnapshot(item)}
             onContextMenu={(event) => {
               event.preventDefault();
               showMenu(item);
             }}
             title={`${item.title || item.url}\n${item.url}`}
-            style={{ paddingLeft: 26 + depth * 14 }}
-            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+            style={{ paddingLeft: 7 }}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left aria-[current=page]:font-semibold aria-[current=page]:text-[#405dde] dark:aria-[current=page]:text-[#a9b7ff]"
           >
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <PageFavicon icon={item.icon} />
-              <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-700 dark:text-zinc-200">
+              <span className="min-w-0 flex-1 truncate text-[13px]">
                 {item.title || hostOf(item.url)}
               </span>
             </span>
-            <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-zinc-500">
+            <span className="hidden shrink-0 items-center gap-0.5 text-[10px] text-zinc-500 group-hover:flex dark:text-zinc-400">
               <Clock className="h-2.5 w-2.5" />
               {timeOf(item.capturedAt)}
             </span>
@@ -573,52 +585,56 @@ export function SnapshotsPanel() {
 
   return (
     <section>
-      <button
-        type="button"
-        data-testid="saved-webpages-toggle"
-        aria-expanded={expanded}
-        aria-controls="saved-webpages"
-        onClick={() => setExpanded((open) => !open)}
-        className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
-      >
-        <ChevronRight
-          aria-hidden
-          className={`h-3.5 w-3.5 shrink-0 text-zinc-400 ${expanded ? 'rotate-90' : ''}`}
-        />
-        <Globe
-          aria-hidden
-          className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400"
-        />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
-          已保存网页
-        </span>
-        {items.length > 0 && (
-          <span className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
-            {items.length} 页
+      <div className="flex items-center">
+        <button
+          type="button"
+          data-testid="saved-webpages-toggle"
+          aria-expanded={expanded}
+          aria-controls="saved-webpages"
+          onClick={() => setExpanded((open) => !open)}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
+        >
+          <ChevronRight
+            aria-hidden
+            className={`h-3.5 w-3.5 shrink-0 text-zinc-400 ${expanded ? 'rotate-90' : ''}`}
+          />
+          <Globe
+            aria-hidden
+            className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400"
+          />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+            已保存网页
           </span>
-        )}
-      </button>
+          {items.length > 0 && (
+            <span className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
+              {items.length} 页
+            </span>
+          )}
+        </button>
+        {expanded && (
+          <div className="flex items-center">
+            <button
+              type="button"
+              data-testid="snapshots-capture-current"
+              title="把当前网页加入快照（Cmd/Ctrl+Shift+S）"
+              onClick={captureCurrent}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
+            >
+              <ScanLine className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="snapshots-add-top"
+              title="新增采集"
+              onClick={() => setAdding(true)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}{' '}
+      </div>
       <div id="saved-webpages" data-testid="snapshots-panel" hidden={!expanded}>
-        <div className="flex items-center justify-end gap-1 px-1.5 pt-1 pb-1.5">
-          <button
-            type="button"
-            data-testid="snapshots-capture-current"
-            title="把当前网页加入快照（Cmd/Ctrl+Shift+S）"
-            onClick={captureCurrent}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-          >
-            <ScanLine className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            data-testid="snapshots-add-top"
-            title="新增采集"
-            onClick={() => setAdding(true)}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#2a2d2e] dark:hover:text-zinc-100"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
         <div className="px-1">
           {error ? (
             <div className="px-2 py-2 text-[11px] text-red-500">{error}</div>
@@ -638,6 +654,7 @@ export function SnapshotsPanel() {
                     <div className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]">
                       <button
                         type="button"
+                        aria-expanded={open}
                         data-testid="snapshots-domain"
                         data-domain={group.domain}
                         onClick={() => toggleDomain(group.domain)}
@@ -659,7 +676,7 @@ export function SnapshotsPanel() {
                           {group.domain}
                         </span>
                         <span className="shrink-0 text-[10px] text-zinc-400 dark:text-zinc-500">
-                          {group.items.length}
+                          {group.items.length} 页
                         </span>
                       </button>
                       <button
@@ -675,7 +692,11 @@ export function SnapshotsPanel() {
                         <MoreHorizontal className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    {open && renderTree(group.domain, group.tree, 0)}
+                    {open && (
+                      <div className="ml-2.5 border-l border-[#dce2ef] dark:border-zinc-700">
+                        {renderTree(group.domain, group.tree, 0)}
+                      </div>
+                    )}
                   </div>
                 );
               })}

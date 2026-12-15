@@ -23,14 +23,14 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: 150px;
+  min-height: 114px;
   padding: 22px 5%;
   background: linear-gradient(105deg, var(--biz-surface) 10%, var(--pale));
 }
 .titan-home .mountains {
   position: absolute;
   inset: auto 0 0 auto;
-  width: 82%;
+  width: 66%;
   height: 100%;
   z-index: -1;
   mask-image: linear-gradient(90deg, transparent, #000 62%);
@@ -44,7 +44,7 @@
   font-weight: 650;
   line-height: 1.35;
   letter-spacing: -0.5px;
-  margin: 0 0 9px;
+  margin: 6px 0 0;
   overflow-wrap: anywhere;
   max-width: 78%;
 }
@@ -53,7 +53,7 @@
   margin: 23px 5% 0;
 }
 .titan-home h2 {
-  margin: 0 0 9px;
+  margin: 6px 0 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -144,21 +144,11 @@
   font-style: normal;
   white-space: nowrap;
 }
-.home-docs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding-top: 4px;
-}
-.home-docs .home-row,
 .titan-home .login {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 14px;
   font-size: 13px;
-}
-.home-docs .home-row:last-child {
-  border-bottom: 1px solid var(--line);
 }
 .titan-home .login {
   width: 90%;
@@ -186,9 +176,6 @@
   margin-top: 15px;
 }
 @media (max-width: 565px) {
-  .home-docs {
-    grid-template-columns: 1fr;
-  }
   .titan-home .hero {
     min-height: 120px;
   }
@@ -225,9 +212,6 @@
   .home-row small {
     margin-top: 1px;
   }
-  .home-docs {
-    gap: 8px;
-  }
 }
 @media (prefers-color-scheme: dark) {
   .titan-home {
@@ -256,51 +240,100 @@
 .home-ding:not(:last-child) {
   border-bottom: 1px solid var(--line);
 }
-.titan-home .home-ding .home-row {
-  border: none;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-.home-ding button {
-  display: flex;
-  align-items: center;
-  padding: 5px 7px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--blue);
-}
-.home-ding .ding-open {
-  flex: 1 0 auto;
-  text-align: left;
-  color: inherit;
-  font-size: 14px;
-  padding-left: 0;
-  gap: 12px;
-}
-.home-ding .ding-related {
+
+.home-salute,
+.titan-home h1 span {
   color: var(--muted);
-  gap: 3px;
-  padding-right: 0;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
 }
-.home-ding .ding-late {
-  color: var(--orange);
-  background: color-mix(in srgb, currentColor 9%, transparent);
+.titan-home h1 span {
+  display: inline-block;
+  margin-inline-start: 8px;
 }
+.titan-home .unread i {
+  background: var(--blue);
+  width: 7px;
+  height: 7px;
+  margin: 0 4px;
+}
+.unread small {
+  max-width: 32%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.home-ding h2 button {
+  color: var(--blue);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 62%;
+}
+.ding-deadlines,
 .ding-groups {
   display: flex;
+  gap: 10px;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: -3px 4px 13px clamp(4px, 10%, 51px);
+}
+.ding-deadlines button,
+.ding-groups button {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  border-radius: 8px;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 45px;
+  font-size: 13px;
+}
+.ding-deadlines button {
+  color: var(--blue);
+  padding: 10px 14px;
+  justify-content: flex-start;
+  flex: 1 1 140px;
+  background: var(--pale);
+  font-size: 14px;
+}
+.ding-deadlines .ding-late {
+  color: var(--orange);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ding-deadlines button svg:last-child {
+  margin-inline-start: auto;
+}
+.ding-deadlines b {
+  font-size: 21px;
 }
 .ding-groups button {
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 12px;
-  background: var(--pale);
-  color: inherit;
+  color: var(--muted);
 }
 .ding-groups b {
-  color: var(--blue);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  color: var(--biz-text);
+}
+@media (max-width: 400px) {
+  .ding-deadlines button {
+    padding: 6px 8px;
+    font-size: 13px;
+    flex-basis: 115px;
+    gap: 5px;
+  }
+  .ding-groups {
+    gap: 4px;
+  }
+  .ding-groups button {
+    gap: 4px;
+    font-size: 12px;
+    min-height: 33px;
+  }
+  .ding-deadlines b {
+    font-size: 16px;
+  }
+  .titan-home h1 span {
+    font-size: 12px;
+    margin: 0;
+  }
+  .titan-home .hero h1 {
+    max-width: 100%;
+  }
 }

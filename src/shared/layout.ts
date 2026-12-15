@@ -24,7 +24,7 @@ export const LEFT_COLLAPSED_PX = 56;
 export const COLLAPSE_THRESHOLD_PX = 120;
 
 /** 左栏展开默认宽度。 */
-export const DEFAULT_LEFT_PX = 225;
+export const DEFAULT_LEFT_PX = 243;
 
 /** 手动分栏未记录宽度时的回退值。 */
 export const DEFAULT_RIGHT_PX = 470;

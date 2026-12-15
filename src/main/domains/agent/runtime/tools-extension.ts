@@ -24,7 +24,23 @@ export function createAgentToolsExtension(
   /** 会话地址键：授权卡按会话结算。 */
   sessionId?: () => string,
   reports?: TitanReports,
+  onTarget?: (session: string, tool: string, id: string, label: string) => void,
 ): InlineExtension {
+  const webCall = (
+    toolCallId: string,
+    signal?: AbortSignal,
+    submit = false,
+  ) => {
+    const session = sessionId?.() ?? '';
+    return {
+      sessionId: session,
+      toolCallId,
+      signal,
+      submit,
+      target: (id: string, label: string) =>
+        onTarget?.(session, toolCallId, id, label),
+    };
+  };
   const definitions: ToolDefinition[] = [
     defineTool({
       name: 'ls',
@@ -156,8 +172,12 @@ export function createAgentToolsExtension(
       label: '打开网页',
       description: 'Open a URL in the browser panel.',
       parameters: Type.Object({ url: Type.String() }),
-      execute: async (_id, input) => {
-        const tab = await tools.browserOpen(workspaceId, input.url);
+      execute: async (id, input, signal) => {
+        const tab = await tools.browserOpen(
+          workspaceId,
+          input.url,
+          webCall(id, signal),
+        );
         return text(
           `opened id=${tab.id} url=${tab.url} title=${tab.title}`,
           tab,
@@ -197,19 +217,40 @@ export function createAgentToolsExtension(
       },
     }),
     defineTool({
-      name: 'browser_click',
-      label: '点击网页元素',
+      name: 'browser_highlight',
+      label: '标出网页结果',
       description:
-        'Click a web element by CSS selector with a real mouse event (mousedown/pointerdown/focus). id defaults to the active tab.',
+        'Highlight the exact visible result row or field using one CSS selector in the live tab. When comparing a saved webpage with current data, use this after verifying the difference and before answering. Do not guess the selector. Does not change page data.',
       parameters: Type.Object({
         id: Type.Optional(Type.String()),
         selector: Type.String(),
       }),
-      execute: async (_id, input) => {
+      execute: async (id, input, signal) =>
+        text(
+          await tools.browserHighlight(
+            workspaceId,
+            input.id,
+            input.selector,
+            webCall(id, signal),
+          ),
+        ),
+    }),
+    defineTool({
+      name: 'browser_click',
+      label: '点击网页元素',
+      description:
+        'Click a web element by CSS selector with a real mouse event (mousedown/pointerdown/focus). id defaults to the active tab. Set submit=true for any action that sends data or changes records, including custom controls. If denied, stop.',
+      parameters: Type.Object({
+        id: Type.Optional(Type.String()),
+        selector: Type.String(),
+        submit: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, input, signal) => {
         const result = await tools.browserClick(
           workspaceId,
           input.id,
           input.selector,
+          webCall(_id, signal, input.submit),
         );
         const note = result.occluded
           ? `\n注意：落点被 ${result.occluded} 遮挡，点击落在它上面`
@@ -230,12 +271,13 @@ export function createAgentToolsExtension(
         selector: Type.String(),
         text: Type.String(),
       }),
-      execute: async (_id, input) => {
+      execute: async (_id, input, signal) => {
         await tools.browserType(
           workspaceId,
           input.id,
           input.selector,
           input.text,
+          webCall(_id, signal),
         );
         return text(`typed: ${input.selector}`);
       },
@@ -250,15 +292,16 @@ export function createAgentToolsExtension(
         selector: Type.Optional(Type.String()),
         files: Type.Array(Type.String()),
       }),
-      execute: async (_id, input) => {
+      execute: async (_id, input, signal) => {
         const result = await tools.browserUpload(
           workspaceId,
           input.id,
           input.selector ?? 'input[type="file"]',
           input.files,
+          webCall(_id, signal),
         );
         return text(
-          `uploaded ${result.files.length} file(s) → ${result.selector}\n${result.files.join('\n')}`,
+          `selected ${result.files.length} file(s) in file input (server receipt unverified) → ${result.selector}\n${result.files.join('\n')}`,
           result,
         );
       },

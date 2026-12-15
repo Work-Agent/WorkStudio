@@ -16,6 +16,7 @@ import { useLayout } from '../../domains/layout.ts';
 import { useScene } from '../../domains/scene.ts';
 import { ResourceToolbar } from '../titlebar/ResourceToolbar.tsx';
 import { useViewGroups } from './viewGroups.tsx';
+import { useWebActivity } from './WebActivity.tsx';
 import { TabsBar } from './TabsBar.tsx';
 
 export function ResourcePane() {
@@ -42,6 +43,9 @@ export function ResourcePane() {
   const active = views.find((v) => v.active) ?? null;
 
   const workspaceId = useActiveWorkspaceId();
+  const webActivity = useWebActivity(
+    active?.type === 'browser' ? active.id : undefined,
+  );
   const ref = active && localDocumentRef(active.url);
   const cite = async () => {
     if (!ref || !workspaceId) return;
@@ -137,6 +141,7 @@ export function ResourcePane() {
           <div className="min-w-0 flex-1">
             <ResourceToolbar active={active} />
           </div>
+          {webActivity}
           {openAssistant}
         </div>
       )}

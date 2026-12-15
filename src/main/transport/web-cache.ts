@@ -5,7 +5,11 @@
  */
 
 import { createHash } from 'node:crypto';
-import { snapshotDomain, snapshotIdentity } from '../../shared/snapshots.ts';
+import {
+  snapshotDomain,
+  snapshotIdentity,
+  snapshotViewUrl,
+} from '../../shared/snapshots.ts';
 import { snapshotFileName, snapshotKey } from './snapshot-doc.ts';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,10 +40,7 @@ export class WebCache {
 
   /** 快照的只读投影地址；来源地址与资源地址不重合。 */
   refOf(url: string, route?: readonly string[]): string {
-    const base = `work://studio/snapshot?url=${encodeURIComponent(url)}`;
-    return route && route.length > 0
-      ? `${base}&route=${encodeURIComponent(JSON.stringify(route))}`
-      : base;
+    return snapshotViewUrl(url, route);
   }
 
   /** 快照的资源地址：域 → 页（逻辑路由在适配器里展开成目录），`.md` 由 markdown 插件认领。 */

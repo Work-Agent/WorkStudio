@@ -21,7 +21,10 @@ import { SearchPanel } from './SearchPanel.tsx';
 type WorkspaceTasks = {
   workspaceId?: string;
   items?: SessionMeta[];
-  current?: { sessionFile: string | null } | null;
+  current?: { sessionFile: string | null; isStreaming?: boolean } | null;
+  pendingPermission?: unknown;
+  pendingAsk?: unknown;
+  task?: { status: string };
 };
 
 export function Sidebar() {
@@ -97,9 +100,7 @@ export function Sidebar() {
                 aria-label="常用"
                 className="mb-2 border-b border-zinc-200 pb-3 dark:border-zinc-800"
               >
-                <h2 className="px-2 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                  常用
-                </h2>
+                <h2 className="sr-only">常用</h2>
                 <button
                   className={favoriteClass}
                   type="button"
@@ -141,6 +142,16 @@ export function Sidebar() {
                 openTask={openTask}
                 renameTask={rename}
                 ready={ready}
+                activity={
+                  currentTasks?.pendingPermission
+                    ? '待确认'
+                    : currentTasks?.pendingAsk
+                      ? '待答'
+                      : currentTasks?.task?.status === 'running' ||
+                          currentTasks?.current?.isStreaming
+                        ? '运行中'
+                        : undefined
+                }
               />
               <ResourceTree groups={visible} />
             </div>
