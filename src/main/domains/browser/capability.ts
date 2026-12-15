@@ -14,7 +14,7 @@ import {
   pageKeyOf,
 } from './crawl.ts';
 import { listInteractive, locateInteractive } from '../shell/capture-script.ts';
-import type { ShellHost } from '../shell/native.ts';
+import type { ClickOutcome, ShellHost } from '../shell/native.ts';
 
 export interface BrowserTab {
   id: string;
@@ -35,6 +35,14 @@ export interface BrowserPageView {
   url: string;
   title: string;
   text: string;
+}
+
+/** 一次真实鼠标点击的落点；`occluded` 是命中点被谁挡着（点击会落到它上面）。 */
+export type BrowserClickResult = ClickOutcome;
+
+export interface BrowserTabsView {
+  activeId: string | null;
+  tabs: BrowserTab[];
 }
 
 export interface BrowserCaptureView {
@@ -180,6 +188,13 @@ export type BrowserOpenView = (
   },
 ) => Promise<void>;
 
+/** 标签切换 / 关闭走壳层视图命令：与点击标签栏同一套实现，浏览器只做投影。 */
+export type BrowserViewControl = (
+  windowId: string,
+  action: 'activate' | 'close',
+  input: { id: string },
+) => Promise<unknown>;
+
 interface WindowTabs {
   readonly tabs: Map<string, BrowserTab>;
   readonly byUrl: Map<string, string>;
@@ -194,6 +209,7 @@ export class BrowserCapability {
   constructor(
     private readonly host: ShellHost | undefined,
     private readonly openView: BrowserOpenView,
+    private readonly controlView?: BrowserViewControl,
   ) {}
 
   /** 采集会话在跑：页面快照由它自己写，自动补采不参与。 */
@@ -256,6 +272,42 @@ export class BrowserCapability {
 
   list(windowId: string): BrowserTab[] {
     return [...this.tabsOf(windowId).tabs.values()];
+  }
+
+  /** 当前窗口的网页标签 + 活动标签：`browser_tabs` 工具的读模型。 */
+  tabsIn(windowId: string): BrowserTabsView {
+    const state = this.tabsOf(windowId);
+    return { activeId: state.activeId, tabs: [...state.tabs.values()] };
+  }
+
+  /**
+   * 解析一次操作的目标标签：显式 id 必须属于这个窗口，缺省取活动标签。
+   * 所有浏览器工具共用这一条，免得调用方各自猜「当前标签」。
+   */
+  resolveTargetId(windowId: string, id?: string): string {
+    const state = this.tabsOf(windowId);
+    if (id) {
+      if (!state.tabs.has(id)) throw new Error(`网页标签不存在：${id}`);
+      return id;
+    }
+    if (!state.activeId) throw new Error('没有活动网页');
+    return state.activeId;
+  }
+
+  async activateIn(windowId: string, id: string): Promise<void> {
+    if (!this.tabsOf(windowId).tabs.has(id)) {
+      throw new Error(`网页标签不存在：${id}`);
+    }
+    if (!this.controlView) notImplemented('browser/activate');
+    await this.controlView(windowId, 'activate', { id });
+  }
+
+  async closeIn(windowId: string, id: string): Promise<void> {
+    if (!this.tabsOf(windowId).tabs.has(id)) {
+      throw new Error(`网页标签不存在：${id}`);
+    }
+    if (!this.controlView) notImplemented('browser/close');
+    await this.controlView(windowId, 'close', { id });
   }
 
   snapshot(windowId: string): BrowserSnapshotView {
@@ -344,16 +396,16 @@ export class BrowserCapability {
     return this.readIn(windowId, id);
   }
 
-  async clickIn(windowId: string, id: string, selector: string): Promise<void> {
+  async clickIn(
+    windowId: string,
+    id: string,
+    selector: string,
+  ): Promise<BrowserClickResult> {
     this.requireHost('browser/click');
-    await this.host!.evaluateView(
-      windowId,
-      id,
-      `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('element not found'); el.click(); })()`,
-    );
+    return this.host!.clickViewSelector(windowId, id, selector);
   }
 
-  async click(id: string, selector: string): Promise<void> {
+  async click(id: string, selector: string): Promise<BrowserClickResult> {
     const windowId = this.tabWindow(id);
     if (!windowId) throw new Error(`网页标签不存在：${id}`);
     return this.clickIn(windowId, id, selector);
@@ -366,24 +418,37 @@ export class BrowserCapability {
     text: string,
   ): Promise<void> {
     this.requireHost('browser/type');
-    await this.host!.evaluateView(
-      windowId,
-      id,
-      `(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) throw new Error('element not found');
-        el.focus();
-        el.value = ${JSON.stringify(text)};
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`,
-    );
+    await this.host!.typeViewSelector(windowId, id, selector, text);
   }
 
   async type(id: string, selector: string, text: string): Promise<void> {
     const windowId = this.tabWindow(id);
     if (!windowId) throw new Error(`网页标签不存在：${id}`);
     return this.typeIn(windowId, id, selector, text);
+  }
+
+  /** 给文件输入框塞本地文件：走 CDP `DOM.setFileInputFiles`，页面收到原生 change。 */
+  async uploadIn(
+    windowId: string,
+    id: string,
+    selector: string,
+    files: readonly string[],
+  ): Promise<void> {
+    this.requireHost('browser/upload');
+    await this.host!.uploadViewFiles(windowId, id, selector, [...files]);
+  }
+
+  async attachAutomationIn(windowId: string, id: string): Promise<void> {
+    this.requireHost('browser/attach');
+    this.host!.attachViewDebugger(windowId, id);
+  }
+
+  detachAutomationIn(windowId: string, id: string): void {
+    this.host?.detachViewDebugger(windowId, id);
+  }
+
+  attachedAutomationIn(windowId: string): string[] {
+    return this.host?.attachedDebuggerViewIds(windowId) ?? [];
   }
 
   async screenshotIn(windowId: string, id: string): Promise<Uint8Array> {
@@ -808,7 +873,12 @@ export class BrowserCapability {
         const point = await this.locate(session, leaf);
         if (!point) continue;
         const before = await this.currentUrl(session);
-        host.clickViewAt(session.windowId, session.tabId, point.x, point.y);
+        await host.clickViewAt(
+          session.windowId,
+          session.tabId,
+          point.x,
+          point.y,
+        );
         await host.waitForRender(session.windowId, session.tabId);
         const after = await this.currentUrl(session);
         if (!after || after === before) continue;
@@ -842,7 +912,7 @@ export class BrowserCapability {
         finished.add(parent.key);
         continue;
       }
-      host.hoverView(
+      await host.hoverView(
         session.windowId,
         session.tabId,
         parentPoint.x,

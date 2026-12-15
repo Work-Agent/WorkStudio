@@ -85,55 +85,49 @@ export function defineTabsResources(
 
 // ─── automation ──────────────────────────────────────────────
 
-export interface AutomationState {
-  readonly attached: Set<string>;
-}
-
-/** 自动化附加是窗口级状态：`browser/<wsId>/automation`。 */
-export interface AutomationStates {
-  readonly byWindow: Map<string, AutomationState>;
-}
-
-export function createAutomationStates(): AutomationStates {
-  return { byWindow: new Map() };
-}
-
 export function automationResourceName(windowId: string): string {
   return `${windowId}/automation`;
 }
 
+/** 自动化附加是窗口级状态：直接投影页面调试器的真实挂载状态。 */
 export function defineAutomationResources(
   registry: DomainRegistry,
-  states: AutomationStates,
   browser?: BrowserCapability,
 ): { ensure: (windowId: string) => void; remove: (windowId: string) => void } {
   const define = (windowId: string): void => {
     const domain = registry.define('browser');
     const name = automationResourceName(windowId);
     if (domain.resourceOf(name)) return;
-    let state = states.byWindow.get(windowId);
-    if (!state) {
-      state = { attached: new Set() };
-      states.byWindow.set(windowId, state);
-    }
     const resource = domain.resource(name);
-    resource.snapshot(() => ({ attached: [...state.attached] }));
+    const target = (): BrowserCapability => {
+      if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
+      return browser;
+    };
+    resource.snapshot(() => ({
+      attached: browser?.attachedAutomationIn(windowId) ?? [],
+    }));
     resource.command('attach', {
       summary: '附加调试协议',
       args: { id: { type: 'string', required: true } },
-      run: (input) => {
-        state.attached.add(String(input.id));
+      run: async (input) => {
+        const browserCapability = target();
+        await browserCapability.attachAutomationIn(windowId, String(input.id));
         resource.publish();
-        return { attached: [...state.attached] };
+        return {
+          attached: browserCapability.attachedAutomationIn(windowId),
+        };
       },
     });
     resource.command('detach', {
       summary: '断开调试协议',
       args: { id: { type: 'string', required: true } },
       run: (input) => {
-        state.attached.delete(String(input.id));
+        const browserCapability = target();
+        browserCapability.detachAutomationIn(windowId, String(input.id));
         resource.publish();
-        return { attached: [...state.attached] };
+        return {
+          attached: browserCapability.attachedAutomationIn(windowId),
+        };
       },
     });
     resource.command('execute', {
@@ -142,21 +136,50 @@ export function defineAutomationResources(
         id: { type: 'string', required: true },
         script: { type: 'string', required: true },
       },
-      run: async (input) => {
-        if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
-        const id = String(input.id);
-        if (!state.attached.has(id)) {
-          throw new CallFailure('failed', `未附加自动化：${id}`);
-        }
-        return browser.evaluateIn(windowId, id, String(input.script));
+      run: (input) =>
+        target().evaluateIn(windowId, String(input.id), String(input.script)),
+    });
+    resource.command('click', {
+      summary: '点击网页元素',
+      args: {
+        id: { type: 'string', required: true },
+        selector: { type: 'string', required: true },
       },
+      run: (input) =>
+        target().clickIn(windowId, String(input.id), String(input.selector)),
+    });
+    resource.command('type', {
+      summary: '输入网页文本',
+      args: {
+        id: { type: 'string', required: true },
+        selector: { type: 'string', required: true },
+        text: { type: 'string', required: true },
+      },
+      run: (input) =>
+        target().typeIn(
+          windowId,
+          String(input.id),
+          String(input.selector),
+          String(input.text),
+        ),
+    });
+    resource.command('upload', {
+      summary: '上传本地文件到文件输入框',
+      args: {
+        id: { type: 'string', required: true },
+        selector: { type: 'string', required: true },
+        path: { type: 'string', required: true },
+      },
+      run: (input) =>
+        target().uploadIn(windowId, String(input.id), String(input.selector), [
+          String(input.path),
+        ]),
     });
   };
 
   return {
     ensure: (windowId: string) => define(windowId),
     remove: (windowId: string) => {
-      states.byWindow.delete(windowId);
       registry.define('browser').remove(automationResourceName(windowId));
     },
   };

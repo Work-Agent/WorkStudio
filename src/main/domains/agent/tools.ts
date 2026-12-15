@@ -7,6 +7,10 @@
  */
 
 import type { ResourceAccess } from '@work-studio/sdk';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { PermissionDecision } from '../../../shared/types.ts';
 import {
   CallFailure,
@@ -45,9 +49,11 @@ import type {
 import type {
   BrowserCaptureView,
   BrowserCapability,
+  BrowserClickResult,
   BrowserImage,
   BrowserPageView,
   BrowserTab,
+  BrowserTabsView,
   ExtractImagesOptions,
 } from '../browser/capability.ts';
 import type { PermissionOpenInput } from './runtime/permission-host.ts';
@@ -95,8 +101,12 @@ const TOOLS: readonly ToolInfo[] = [
     write: false,
   },
   { name: 'browser_open', summary: '打开网页', write: false },
+  { name: 'browser_tabs', summary: '列出网页标签', write: false },
+  { name: 'browser_activate', summary: '切换到指定网页标签', write: true },
+  { name: 'browser_close', summary: '关闭网页标签', write: true },
   { name: 'browser_click', summary: '点击网页元素', write: true },
   { name: 'browser_type', summary: '输入网页文本', write: true },
+  { name: 'browser_upload', summary: '向文件输入框上传本地文件', write: true },
   { name: 'browser_screenshot', summary: '截取网页画面', write: false },
   { name: 'browser_read', summary: '读当前网页（不落快照）', write: false },
   { name: 'browser_save', summary: '将网页加入已保存网页', write: true },
@@ -464,42 +474,98 @@ export class ToolSurface implements ResourceAccess {
     return `可用域：${shown}${domains.length > 24 ? ' …' : ''}；命令形如 <domain>/<domain>/<action>，具体用法见对应技能`;
   }
 
-  /** 浏览器工具同样落在会话所属窗口，不跟随焦点。 */
+  /** 浏览器工具同样落在会话所属窗口，不跟随焦点；标签 id 缺省取活动标签。 */
   async browserOpen(workspaceId: string, url: string): Promise<BrowserTab> {
     return this.browser.openIn(workspaceId, url);
   }
 
-  async browserClick(
+  /** 当前窗口的网页标签列表（含活动标签）：多标签任务的入口。 */
+  async browserTabs(workspaceId: string): Promise<BrowserTabsView> {
+    return this.browser.tabsIn(workspaceId);
+  }
+
+  async browserActivate(
     workspaceId: string,
     id: string,
+  ): Promise<BrowserTabsView> {
+    await this.browser.activateIn(workspaceId, id);
+    return this.browser.tabsIn(workspaceId);
+  }
+
+  async browserClose(
+    workspaceId: string,
+    id: string,
+  ): Promise<BrowserTabsView> {
+    await this.browser.closeIn(workspaceId, id);
+    return this.browser.tabsIn(workspaceId);
+  }
+
+  async browserClick(
+    workspaceId: string,
+    id: string | undefined,
     selector: string,
-  ): Promise<void> {
-    return this.browser.clickIn(workspaceId, id, selector);
+  ): Promise<BrowserClickResult> {
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    return this.browser.clickIn(workspaceId, target, selector);
   }
 
   async browserType(
     workspaceId: string,
-    id: string,
+    id: string | undefined,
     selector: string,
     text: string,
   ): Promise<void> {
-    return this.browser.typeIn(workspaceId, id, selector, text);
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    return this.browser.typeIn(workspaceId, target, selector, text);
+  }
+
+  /** 上传本地文件：只交真实存在的文件给页面，页面收到原生 change 事件。 */
+  async browserUpload(
+    workspaceId: string,
+    id: string | undefined,
+    selector: string,
+    files: readonly string[],
+  ): Promise<{ id: string; selector: string; files: string[] }> {
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    if (files.length === 0) throw new Error('至少需要一个文件路径');
+    const workspacePath = this.workspacePathOf(workspaceId);
+    const resolved = files.map((file) => localFileOf(file, workspacePath));
+    await this.browser.uploadIn(workspaceId, target, selector, resolved);
+    return { id: target, selector, files: resolved };
+  }
+
+  private workspacePathOf(workspaceId: string): string | null {
+    const snapshot = this.registry.snapshot({
+      domain: 'workspace',
+      resource: 'registry',
+    }) as {
+      workspaces?: Array<{ id: string; path: string }>;
+    } | null;
+    return (
+      snapshot?.workspaces?.find((item) => item.id === workspaceId)?.path ??
+      null
+    );
   }
 
   async browserScreenshot(
     workspaceId: string,
-    id: string,
-  ): Promise<Uint8Array> {
-    return this.browser.screenshotIn(workspaceId, id);
+    id?: string,
+  ): Promise<{ id: string; bytes: Uint8Array }> {
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    return {
+      id: target,
+      bytes: await this.browser.screenshotIn(workspaceId, target),
+    };
   }
 
   /** 抽图：候选自带 alt 与出处，供素材选择使用。 */
   async browserExtractImages(
     workspaceId: string,
-    id: string,
+    id: string | undefined,
     options?: ExtractImagesOptions,
   ): Promise<BrowserImage[]> {
-    return this.browser.extractImagesIn(workspaceId, id, options);
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    return this.browser.extractImagesIn(workspaceId, target, options);
   }
 
   /** 站内/全网检索文章：素材发现的第一步。 */
@@ -563,6 +629,36 @@ export class ToolSurface implements ResourceAccess {
   ): Promise<BrowserPageView> {
     return this.browser.readIn(workspaceId, id);
   }
+}
+
+/**
+ * 本地文件归一：支持 `~`、`file://`、相对工作区路径；
+ * 不存在 / 不是普通文件在交给浏览器前就报清楚。
+ */
+function localFileOf(input: string, workspacePath: string | null): string {
+  let value = input.trim();
+  if (!value) throw new Error('文件路径不能为空');
+  if (value.startsWith('file://')) {
+    try {
+      value = fileURLToPath(value);
+    } catch {
+      throw new Error(`不是有效的本地文件地址：${input}`);
+    }
+  } else if (value === '~' || value.startsWith('~/')) {
+    value = resolve(homedir(), value.slice(2));
+  }
+  if (!isAbsolute(value)) {
+    if (!workspacePath) throw new Error(`相对路径需要已打开的工作区：${input}`);
+    value = resolve(workspacePath, value);
+  }
+  let stat;
+  try {
+    stat = statSync(value);
+  } catch {
+    throw new Error(`文件不存在：${value}`);
+  }
+  if (!stat.isFile()) throw new Error(`不是文件：${value}`);
+  return value;
 }
 
 function needsGrant(result: CallResult): boolean {

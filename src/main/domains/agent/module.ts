@@ -14,7 +14,6 @@ import { dirname, join } from 'node:path';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { ToolSurface } from './tools.ts';
-import type { BrowserCapability } from '../browser/capability.ts';
 import type { SecretVault } from '../../platform/vault.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import { readJson, writeJson } from '../../platform/json.ts';
@@ -155,7 +154,6 @@ export class AgentModule implements DomainModule {
   constructor(
     private readonly tools: ToolSurface,
     private readonly storage: StorageLayout,
-    private readonly browser: BrowserCapability,
     private readonly vault: SecretVault,
     private readonly plugins?: PluginManager,
     /** 打开授权页（宿主接到内置标签页，OAuth 授权链路共用）。 */
@@ -450,7 +448,6 @@ export class AgentModule implements DomainModule {
       extensionFactories: ({ workspaceId, sessionId }) => [
         createAgentToolsExtension(
           this.tools,
-          this.browser,
           workspaceId,
           (req) => this.openAsk(workspaceId, req),
           sessionId,

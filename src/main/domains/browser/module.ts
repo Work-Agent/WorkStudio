@@ -27,7 +27,7 @@ import {
   snapshotMarkdown,
 } from '../../transport/snapshot-doc.ts';
 import {
-  createAutomationStates,
+  automationResourceName,
   createCaptureStates,
   defineAutomationResources,
   defineTabsResources,
@@ -36,7 +36,6 @@ import {
   registerWebAdapter,
   tabsResourceName,
   unregisterWebAdapter,
-  type AutomationStates,
   type CaptureStates,
 } from './domains.ts';
 
@@ -44,7 +43,6 @@ export class BrowserModule implements DomainModule {
   readonly id = 'browser';
   readonly dependencies = ['shell', 'workspace'] as const;
 
-  private readonly automation: AutomationStates = createAutomationStates();
   private readonly capture: CaptureStates = createCaptureStates();
   private readonly windowResources = new Set<string>();
   private tabResources: {
@@ -78,7 +76,6 @@ export class BrowserModule implements DomainModule {
     this.tabResources = defineTabsResources(registry, this.capability);
     this.automationResources = defineAutomationResources(
       registry,
-      this.automation,
       this.capability,
     );
     this.captureResources = defineCaptureResources(registry, this.capture);
@@ -118,6 +115,11 @@ export class BrowserModule implements DomainModule {
           registry
             .define('browser')
             .resourceOf(tabsResourceName(windowId))
+            ?.publish();
+          // 标签关闭时调试器也随 WebContents 销毁：自动化投影跟着刷新。
+          registry
+            .define('browser')
+            .resourceOf(automationResourceName(windowId))
             ?.publish();
           return;
         }
@@ -175,7 +177,6 @@ export class BrowserModule implements DomainModule {
     this.tabResources = null;
     this.automationResources = null;
     this.captureResources = null;
-    this.automation.byWindow.clear();
     this.capture.byWindow.clear();
     this.registry = null;
   }

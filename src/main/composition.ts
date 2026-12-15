@@ -79,21 +79,32 @@ export function registerSystemModules(
   registry: DomainRegistry,
   options: SystemModulesOptions,
 ): void {
+  // 网页标签的生命周期归壳层：打开 / 切换 / 关闭都走同一套 views 命令，
+  // BrowserCapability 只做浏览器侧投影。
+  const viewCommand = async (
+    windowId: string,
+    action: 'open' | 'activate' | 'close',
+    input: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const result = await registry.dispatchCommand(
+      { domain: 'shell', resource: `${windowId}/views` },
+      action,
+      input,
+      {
+        origin: { type: 'service', id: 'browser' },
+        changed: (ref, type) => registry.changed(ref, type),
+        log: createLog('browser'),
+      },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    return result.data;
+  };
   const browser = new BrowserCapability(
     options.shellHost,
     async (windowId, input) => {
-      const result = await registry.dispatchCommand(
-        { domain: 'shell', resource: `${windowId}/views` },
-        'open',
-        input,
-        {
-          origin: { type: 'service', id: 'browser' },
-          changed: (ref, type) => registry.changed(ref, type),
-          log: createLog('browser'),
-        },
-      );
-      if (!result.ok) throw new Error(result.error.message);
+      await viewCommand(windowId, 'open', { ...input });
     },
+    (windowId, action, input) => viewCommand(windowId, action, input),
   );
   // 检索配置跟着用户偏好走：换搜索引擎/改上限不用改代码（settings.json 的 webSearch）。
   configureWebSearch(() => readUserPreferences(options.storage).webSearch);
@@ -208,7 +219,6 @@ export function registerSystemModules(
   const agent = new AgentModule(
     tools,
     options.storage,
-    browser,
     options.vault,
     options.plugins,
     createPageOpener(registry, options.shellHost),

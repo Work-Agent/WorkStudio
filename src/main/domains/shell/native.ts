@@ -42,6 +42,7 @@ import {
   waitForPageReady,
 } from './capture-script.ts';
 import { WORKSPACE_ARG } from '../../../shared/channels.ts';
+import { CdpClient } from './cdp.ts';
 import type { ViewRecord, WindowRecord } from './domains.ts';
 
 export interface ShellWindowOptions {
@@ -117,6 +118,13 @@ export interface LoadOutcome {
   error?: string;
 }
 
+/** 一次点击的落点与遮挡情况：真实鼠标打到的坐标，以及命中点上是不是别的元素。 */
+export interface ClickOutcome {
+  x: number;
+  y: number;
+  occluded?: string;
+}
+
 type Rect = { x: number; y: number; width: number; height: number };
 
 /** 首屏结束后再观望一会儿：SPA 常在首屏之后才跳去统一登录页。 */
@@ -169,6 +177,8 @@ function isLoopbackCallback(value: string): boolean {
 }
 
 export class ShellHost {
+  /** 网页自动化的 CDP 会话（点击 / 输入 / 求值 / 截图）。 */
+  private readonly cdp = new CdpClient();
   private workbench: BrowserWindow | null = null;
   private activeWorkspaceId: string | null = null;
   private readonly windows = new Map<string, WindowEntry>();
@@ -917,6 +927,7 @@ export class ShellHost {
     this.views.delete(key);
     this.options.origins.remove(entry.senderId);
     entry.parent.removeChildView(entry.view);
+    this.cdp.detach(entry.view.webContents);
     entry.view.webContents.close();
     // `webContents.close()` 的 destroyed 事件是异步到的，那时条目已被上面摘掉，
     // destroyed 里的「是否被同 id 新视图取代」守卫会认为是被取代而不再通知，
@@ -1077,35 +1088,158 @@ export class ShellHost {
     this.loadIn(entry, url);
   }
 
-  /** 真实鼠标 hover：hover 展开类菜单必须走宿主输入（合成事件没有 :hover）。 */
-  hoverView(windowId: string, id: string, x: number, y: number): void {
+  /**
+   * 真实鼠标 hover：hover 展开类菜单（Ant Design 等）必须走输入管线，
+   * 合成事件没有 `:hover`，也不会触发悬停弹层。
+   */
+  async hoverView(
+    windowId: string,
+    id: string,
+    x: number,
+    y: number,
+  ): Promise<void> {
     const contents = this.viewOf(windowId, id)?.view.webContents;
     if (!contents || contents.isDestroyed()) return;
-    contents.sendInputEvent({
-      type: 'mouseMove',
-      x: Math.round(x),
-      y: Math.round(y),
-    });
+    await this.pointerInput(contents, 'mouseMoved', x, y).catch(
+      () => undefined,
+    );
   }
 
   /** 真实鼠标点击：移动 → 按下 → 抬起。命中测试、焦点与默认行为都交给浏览器。 */
-  clickViewAt(windowId: string, id: string, x: number, y: number): void {
+  async clickViewAt(
+    windowId: string,
+    id: string,
+    x: number,
+    y: number,
+  ): Promise<void> {
     const contents = this.viewOf(windowId, id)?.view.webContents;
     if (!contents || contents.isDestroyed()) return;
-    const point = { x: Math.round(x), y: Math.round(y) };
-    contents.sendInputEvent({ type: 'mouseMove', ...point });
-    contents.sendInputEvent({
-      type: 'mouseDown',
-      ...point,
-      button: 'left',
-      clickCount: 1,
+    await this.pointerInput(contents, 'mouseMoved', x, y).catch(
+      () => undefined,
+    );
+    await this.pointerInput(contents, 'mousePressed', x, y).catch(
+      () => undefined,
+    );
+    await this.pointerInput(contents, 'mouseReleased', x, y).catch(
+      () => undefined,
+    );
+  }
+
+  /**
+   * 真实鼠标点击选择器命中的元素（CDP）：
+   * 滚进视口 → 取元素中心 → `Input.dispatchMouseEvent` 移动 / 按下 / 抬起。
+   * mousedown、pointerdown、焦点与 `:hover` 都由浏览器自己产生。
+   */
+  async clickViewSelector(
+    windowId: string,
+    id: string,
+    selector: string,
+  ): Promise<ClickOutcome> {
+    const wc = this.webViewOf(windowId, id);
+    const nodeId = await this.nodeIdOf(wc, selector);
+    // 目标可能在滚动区外：先滚进视口，再取几何。
+    await this.cdp
+      .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
+      .catch(() => undefined);
+    const point = await this.elementPointOf(wc, selector);
+    await this.pointerInput(wc, 'mouseMoved', point.x, point.y);
+    await this.pointerInput(wc, 'mousePressed', point.x, point.y);
+    await this.pointerInput(wc, 'mouseReleased', point.x, point.y);
+    return point;
+  }
+
+  /**
+   * 真实键盘输入（CDP）：聚焦后先全选再 `Input.insertText`。
+   * 纯输入管线路径，React 受控输入、masked input 与组合输入都能收到事件。
+   */
+  async typeViewSelector(
+    windowId: string,
+    id: string,
+    selector: string,
+    text: string,
+  ): Promise<void> {
+    const wc = this.webViewOf(windowId, id);
+    const nodeId = await this.nodeIdOf(wc, selector);
+    await this.cdp
+      .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
+      .catch(() => undefined);
+    await this.cdp.send(wc, 'DOM.focus', { nodeId }).catch(() => undefined);
+    const sel = JSON.stringify(selector);
+    const focused = await this.cdp
+      .evaluate<boolean>(
+        wc,
+        `(() => {
+          const el = document.querySelector(${sel});
+          return !!el && (document.activeElement === el || el.contains(document.activeElement));
+        })()`,
+      )
+      .catch(() => false);
+    if (!focused) {
+      // 部分自定义控件 DOM.focus 无效：按真实鼠标点一下再把焦点交给它。
+      await this.clickViewSelector(windowId, id, selector).catch(
+        () => undefined,
+      );
+    }
+    // 全选后覆盖输入；修饰键跟平台走（macOS 是 Command，其它是 Ctrl）。
+    const meta = process.platform === 'darwin' ? 4 : 2;
+    await this.cdp.send(wc, 'Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      modifiers: meta,
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      nativeVirtualKeyCode: 65,
+      commands: ['selectAll'],
     });
-    contents.sendInputEvent({
-      type: 'mouseUp',
-      ...point,
-      button: 'left',
-      clickCount: 1,
+    await this.cdp.send(wc, 'Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      modifiers: meta,
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      nativeVirtualKeyCode: 65,
     });
+    await this.cdp.send(wc, 'Input.insertText', { text });
+  }
+
+  /**
+   * 文件上传：给 `<input type="file">` 设置本地文件（CDP `DOM.setFileInputFiles`）。
+   *
+   * 页面脚本不能修改 file input 的 files，也不能填本地路径——只有宿主侧的
+   * 调试协议能把真实文件像用户选择一样交给页面；页面会收到原生 change 事件。
+   */
+  async uploadViewFiles(
+    windowId: string,
+    id: string,
+    selector: string,
+    files: string[],
+  ): Promise<void> {
+    const wc = this.webViewOf(windowId, id);
+    const nodeId = await this.nodeIdOf(wc, selector);
+    await this.cdp.send(wc, 'DOM.setFileInputFiles', { nodeId, files });
+  }
+
+  /** 显式附加 / 断开页面调试器：自动化资源的状态投影用。 */
+  attachViewDebugger(windowId: string, id: string): void {
+    this.cdp.attach(this.webViewOf(windowId, id));
+  }
+
+  detachViewDebugger(windowId: string, id: string): void {
+    const entry = this.viewOf(windowId, id);
+    if (!entry || entry.view.webContents.isDestroyed()) return;
+    this.cdp.detach(entry.view.webContents);
+  }
+
+  /** 当前确实挂着调试器的网页视图 id：不是记账，是真状态。 */
+  attachedDebuggerViewIds(windowId: string): string[] {
+    const out: string[] = [];
+    for (const entry of this.views.values()) {
+      if (entry.windowId !== windowId) continue;
+      if (entry.record.type !== 'web') continue;
+      if (this.cdp.isAttached(entry.view.webContents))
+        out.push(entry.record.id);
+    }
+    return out;
   }
 
   /** 后退 / 前进：走浏览器自己的历史，不重新 load（保留表单与滚动位置）。 */
@@ -1127,14 +1261,13 @@ export class ShellHost {
     this.viewOf(windowId, id)?.view.webContents.reload();
   }
 
+  /** 页面求值：走 CDP `Runtime.evaluate`，带超时与异常栈，页面销毁不会挂死。 */
   async evaluateView<T>(
     windowId: string,
     id: string,
     script: string,
   ): Promise<T> {
-    const entry = this.viewOf(windowId, id);
-    if (!entry) throw new Error(`视图不存在：${id}`);
-    return entry.view.webContents.executeJavaScript(script, true) as Promise<T>;
+    return this.cdp.evaluate<T>(this.webViewOf(windowId, id), script);
   }
 
   async captureView(
@@ -1154,16 +1287,105 @@ export class ShellHost {
   }
 
   async screenshotView(windowId: string, id: string): Promise<Uint8Array> {
-    const entry = this.viewOf(windowId, id);
-    if (!entry) throw new Error(`视图不存在：${id}`);
-    const image = await entry.view.webContents.capturePage();
-    return new Uint8Array(image.toPNG());
+    const wc = this.webViewOf(windowId, id);
+    const shot = await this.cdp.send<{ data: string }>(
+      wc,
+      'Page.captureScreenshot',
+      { format: 'png', captureBeyondViewport: false },
+    );
+    return new Uint8Array(Buffer.from(shot.data, 'base64'));
   }
 
   setViewDirty(_windowId: string, _id: string, _dirty: boolean): void {}
 
   dispose(): void {
     this.workbench?.close();
+  }
+
+  /** 网页视图的 WebContents；缺视图 / 已关闭都给出能看懂的错。 */
+  private webViewOf(windowId: string, id: string): WebContents {
+    const entry = this.viewOf(windowId, id);
+    if (!entry) throw new Error(`视图不存在：${id}`);
+    if (entry.view.webContents.isDestroyed())
+      throw new Error(`网页已关闭：${id}`);
+    return entry.view.webContents;
+  }
+
+  /** CDP 节点查找：DOM.getDocument → DOM.querySelector。 */
+  private async nodeIdOf(wc: WebContents, selector: string): Promise<number> {
+    const { root } = await this.cdp.send<{ root: { nodeId: number } }>(
+      wc,
+      'DOM.getDocument',
+      { depth: 1 },
+    );
+    const { nodeId } = await this.cdp.send<{ nodeId: number }>(
+      wc,
+      'DOM.querySelector',
+      { nodeId: root.nodeId, selector },
+    );
+    if (!nodeId) throw new Error(`找不到元素：${selector}`);
+    return nodeId;
+  }
+
+  /** 元素中心的视口坐标 + 命中点遮挡情况（页面内 `getBoundingClientRect`）。 */
+  private async elementPointOf(
+    wc: WebContents,
+    selector: string,
+  ): Promise<ClickOutcome> {
+    const sel = JSON.stringify(selector);
+    const point = await this.cdp.evaluate<
+      (ClickOutcome & { error?: string }) | null
+    >(
+      wc,
+      `(() => {
+        const el = document.querySelector(${sel});
+        if (!el) return { error: '找不到元素：' + ${sel} };
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) {
+          return { error: '元素没有可点击的布局盒（可能被隐藏）：' + ${sel} };
+        }
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) {
+          return { error: '元素滚不进可见区域：' + ${sel} };
+        }
+        const hit = document.elementFromPoint(x, y);
+        let occluded;
+        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+          const tag = hit.tagName.toLowerCase();
+          const text = (hit.innerText || hit.getAttribute('aria-label') || '')
+            .replace(/\\s+/g, ' ').trim().slice(0, 40);
+          occluded = tag + (text ? '「' + text + '」' : '');
+        }
+        return occluded ? { x, y, occluded } : { x, y };
+      })()`,
+    );
+    if (!point) throw new Error(`找不到元素：${selector}`);
+    if (point.error) throw new Error(point.error);
+    return point.occluded
+      ? { x: point.x, y: point.y, occluded: point.occluded }
+      : { x: point.x, y: point.y };
+  }
+
+  /** CDP 鼠标事件：视口坐标，按下 / 抬起带左键与点击次数。 */
+  private async pointerInput(
+    wc: WebContents,
+    type: 'mouseMoved' | 'mousePressed' | 'mouseReleased',
+    x: number,
+    y: number,
+  ): Promise<void> {
+    await this.cdp.send(wc, 'Input.dispatchMouseEvent', {
+      type,
+      x: Math.round(x),
+      y: Math.round(y),
+      ...(type === 'mouseMoved'
+        ? {}
+        : {
+            button: 'left',
+            buttons: type === 'mousePressed' ? 1 : 0,
+            clickCount: 1,
+          }),
+    });
   }
 
   private activeWindowEntry(): WindowEntry | null {
@@ -1198,7 +1420,10 @@ export class ShellHost {
       // 窗口没了，WebContentsView 的 webContents 不会自己结束：不显式关掉就留下
       // 还在跑、还在订阅资源的僵尸渲染进程。
       this.options.origins.remove(view.senderId);
-      if (!view.view.webContents.isDestroyed()) view.view.webContents.close();
+      if (!view.view.webContents.isDestroyed()) {
+        this.cdp.detach(view.view.webContents);
+        view.view.webContents.close();
+      }
     }
     for (const listener of this.windowClosedListeners) listener(id);
     // 关掉的是活动窗口时把活动标记交给剩下的窗口：否则壳层记录里全是

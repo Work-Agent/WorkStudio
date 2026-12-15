@@ -12,12 +12,11 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { AskAnswer, AskRequest } from '../../../../shared/types.ts';
+import type { BrowserTabsView } from '../../browser/capability.ts';
 import type { ToolSurface } from '../tools.ts';
-import type { BrowserCapability } from '../../browser/capability.ts';
 
 export function createAgentToolsExtension(
   tools: ToolSurface,
-  browser: BrowserCapability,
   /** 会话绑定的工作区：工具打开的页面/网页落在它自己的窗口里。 */
   workspaceId: string,
   /** Ask Card：受技能「提问建议」闸门约束的选项式提问。 */
@@ -166,24 +165,68 @@ export function createAgentToolsExtension(
       },
     }),
     defineTool({
+      name: 'browser_tabs',
+      label: '列出网页标签',
+      description:
+        'List open browser tabs in this workspace panel with id, title, url and which one is active. Use it before acting on an existing page; browser tools default to the active tab when id is omitted.',
+      parameters: Type.Object({}),
+      execute: async () => {
+        const view = await tools.browserTabs(workspaceId);
+        return text(formatTabs(view), view);
+      },
+    }),
+    defineTool({
+      name: 'browser_activate',
+      label: '切换网页标签',
+      description:
+        'Switch the browser panel to an existing web tab by id (see browser_tabs).',
+      parameters: Type.Object({ id: Type.String() }),
+      execute: async (_id, input) => {
+        const view = await tools.browserActivate(workspaceId, input.id);
+        return text(`activated: ${input.id}\n${formatTabs(view)}`, view);
+      },
+    }),
+    defineTool({
+      name: 'browser_close',
+      label: '关闭网页标签',
+      description: 'Close an existing web tab by id (see browser_tabs).',
+      parameters: Type.Object({ id: Type.String() }),
+      execute: async (_id, input) => {
+        const view = await tools.browserClose(workspaceId, input.id);
+        return text(`closed: ${input.id}\n${formatTabs(view)}`, view);
+      },
+    }),
+    defineTool({
       name: 'browser_click',
       label: '点击网页元素',
-      description: 'Click a web element by CSS selector.',
+      description:
+        'Click a web element by CSS selector with a real mouse event (mousedown/pointerdown/focus). id defaults to the active tab.',
       parameters: Type.Object({
-        id: Type.String(),
+        id: Type.Optional(Type.String()),
         selector: Type.String(),
       }),
       execute: async (_id, input) => {
-        await tools.browserClick(workspaceId, input.id, input.selector);
-        return text(`clicked: ${input.selector}`);
+        const result = await tools.browserClick(
+          workspaceId,
+          input.id,
+          input.selector,
+        );
+        const note = result.occluded
+          ? `\n注意：落点被 ${result.occluded} 遮挡，点击落在它上面`
+          : '';
+        return text(
+          `clicked: ${input.selector} at (${result.x}, ${result.y})${note}`,
+          result,
+        );
       },
     }),
     defineTool({
       name: 'browser_type',
       label: '输入网页文本',
-      description: 'Type text into a web element.',
+      description:
+        'Type text into a web element with real keyboard input; existing text is replaced. id defaults to the active tab.',
       parameters: Type.Object({
-        id: Type.String(),
+        id: Type.Optional(Type.String()),
         selector: Type.String(),
         text: Type.String(),
       }),
@@ -198,20 +241,44 @@ export function createAgentToolsExtension(
       },
     }),
     defineTool({
+      name: 'browser_upload',
+      label: '上传文件',
+      description:
+        'Set local file(s) on a file input (<input type="file">) through the browser protocol, as if the user picked them. Use this for upload buttons instead of clicking into the native file dialog. selector defaults to input[type="file"]; id defaults to the active tab. Paths may be absolute, ~/, file:// URLs, or relative to the workspace.',
+      parameters: Type.Object({
+        id: Type.Optional(Type.String()),
+        selector: Type.Optional(Type.String()),
+        files: Type.Array(Type.String()),
+      }),
+      execute: async (_id, input) => {
+        const result = await tools.browserUpload(
+          workspaceId,
+          input.id,
+          input.selector ?? 'input[type="file"]',
+          input.files,
+        );
+        return text(
+          `uploaded ${result.files.length} file(s) → ${result.selector}\n${result.files.join('\n')}`,
+          result,
+        );
+      },
+    }),
+    defineTool({
       name: 'browser_screenshot',
       label: '网页截图',
-      description: 'Capture the current browser view as a PNG image.',
-      parameters: Type.Object({ id: Type.String() }),
+      description:
+        'Capture the current browser view as a PNG image. id defaults to the active tab.',
+      parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input, _signal, _update, ctx) => {
-        const bytes = await browser.screenshotIn(workspaceId, input.id);
+        const shot = await tools.browserScreenshot(workspaceId, input.id);
         return withImages(
           [
             {
-              locator: `browser:${input.id}`,
+              locator: `browser:${shot.id}`,
               mimeType: 'image/png',
-              bytes: bytes.byteLength,
+              bytes: shot.bytes.byteLength,
               image: {
-                data: Buffer.from(bytes).toString('base64'),
+                data: Buffer.from(shot.bytes).toString('base64'),
                 mimeType: 'image/png',
               },
             },
@@ -226,7 +293,7 @@ export function createAgentToolsExtension(
       description:
         'Extract image candidates from the open page: src, alt, size, and the article URL as provenance. Use it instead of guessing image URLs.',
       parameters: Type.Object({
-        id: Type.String(),
+        id: Type.Optional(Type.String()),
         limit: Type.Optional(Type.Number()),
         minSide: Type.Optional(Type.Number()),
       }),
@@ -335,6 +402,17 @@ export function createAgentToolsExtension(
     });
     for (const tool of definitions) pi.registerTool(tool);
   };
+}
+
+/** 标签列表的可读投影：★ 标活动标签，其余字段照实列。 */
+function formatTabs(view: BrowserTabsView): string {
+  if (view.tabs.length === 0) return '(没有打开的网页)';
+  return view.tabs
+    .map(
+      (tab) =>
+        `${tab.active ? '★' : ' '} ${tab.id} · ${tab.title} · ${tab.url}`,
+    )
+    .join('\n');
 }
 
 function text(value: unknown, details?: unknown) {
