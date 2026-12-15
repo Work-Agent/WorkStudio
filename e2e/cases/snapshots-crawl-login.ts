@@ -30,32 +30,54 @@ export default defineCase({
     let origin = '';
     const server = createServer((req, res) => {
       const path = (req.url ?? '/').split('?')[0] ?? '/';
-      // 种子页重定向到登录页：真实后台的「未登录就跳登录」就是这样。
+      // 种子页重定向到壳页：壳页本身是空壳，登录表单在 iframe 里
+      // （金蝶云星空 SCPIndex.aspx → scpiframe/index.aspx 的同款结构）。
       if (path === '/') {
-        res.writeHead(302, { location: '/login' }).end();
+        res.writeHead(302, { location: '/shell' }).end();
         return;
       }
-      const login = path === '/login';
-      const title = login ? '登录' : path === '/home' ? '工作台' : '列表';
-      // 登录表单晚一步渲染：和客户端渲染的后台一样，采集要等它落定再判定。
-      const lateForm = [
-        '<div id="form"></div>',
-        '<script>',
-        'setTimeout(() => {',
-        '  document.getElementById("form").innerHTML =',
-        `'<form><input name="user" /><input name="password" type="password" /><button>登录</button></form>';`,
-        '}, 500)',
-        '</script>',
-      ].join('');
-      const body = login
-        ? lateForm
-        : '<p>正文内容。</p><a href="/list">列表</a>';
-
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(
-        `<!doctype html><html><head><title>${title}</title></head><body>` +
-          `<article><h1>${title}</h1>${body}</article></body></html>`,
-      );
+      const page = (title: string, body: string): void => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(
+          `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`,
+        );
+      };
+      if (path === '/shell') {
+        page(
+          '壳页面',
+          '<iframe src="/login" style="width:100%;height:600px;border:0"></iframe>',
+        );
+        return;
+      }
+      if (path === '/login') {
+        // 登录表单晚一步渲染：和客户端渲染的后台一样，采集要等它落定再判定。
+        page(
+          '登录',
+          [
+            '<div id="form"></div>',
+            '<script>',
+            'setTimeout(() => {',
+            '  document.getElementById("form").innerHTML =',
+            `'<form><input name="user" /><input name="password" type="password" /><button>登录</button></form>';`,
+            '}, 5000)',
+            '</script>',
+          ].join(''),
+        );
+        return;
+      }
+      if (path === '/frame-content') {
+        page('子帧正文', '<article><p>iframe 正文。</p></article>');
+        return;
+      }
+      if (path === '/home') {
+        page(
+          '工作台',
+          '<article><h1>工作台</h1><p>主页正文。</p></article>' +
+            '<iframe src="/frame-content" style="width:100%;height:200px;border:0"></iframe>',
+        );
+        return;
+      }
+      page('列表', '<article><h1>列表</h1><p>正文内容。</p></article>');
     });
     await new Promise<void>((resolve) =>
       server.listen(0, '127.0.0.1', resolve),
@@ -66,6 +88,7 @@ export default defineCase({
       throw new Error('no address');
     }
     origin = `http://127.0.0.1:${address.port}`;
+    const site = new URL(origin).host;
 
     const crawlState = async (): Promise<CrawlState | null> =>
       ctx.evaluate(async () => {
@@ -189,7 +212,12 @@ export default defineCase({
           }),
         '采集停在登录页时面板没有进入等待登录状态',
       );
-      if ((await snapshots()).some((url) => url === `${origin}/login`)) {
+      const paused = await snapshots();
+      if (
+        paused.some(
+          (url) => url === `${origin}/login` || url === `${origin}/shell`,
+        )
+      ) {
         throw new Error('登录页被存成了快照');
       }
 
@@ -211,7 +239,7 @@ export default defineCase({
       const beforeLogin = await ctx.legacyBridge.peek<TabInfo[]>('/views');
       if (
         beforeLogin?.some(
-          (item) => item.active && item.url === `${origin}/login`,
+          (item) => item.active && item.url === `${origin}/shell`,
         )
       ) {
         throw new Error('采集等待登录时抢占了当前标签');
@@ -224,7 +252,7 @@ export default defineCase({
         )) as { tabs?: TabInfo[] } | null;
         return (snapshot?.tabs ?? []).find((item) => item.active) ?? null;
       })) as TabInfo | null;
-      if (tab?.url !== `${origin}/login`) throw new Error('没有激活采集登录页');
+      if (tab?.url !== `${origin}/shell`) throw new Error('没有激活采集登录页');
       await run('browser', 'navigate', { id: tab.id, url: `${origin}/home` });
       const home = await ctx.waitForPage(/\/home/, { text: '工作台' });
       await home.expect.text('h1', '工作台');
@@ -239,21 +267,36 @@ export default defineCase({
       if (!list.includes(`${origin}/home`)) {
         throw new Error('登录后的页面没有进快照');
       }
-      if (list.includes(`${origin}/login`)) {
+      if (
+        list.some(
+          (url) => url === `${origin}/login` || url === `${origin}/shell`,
+        )
+      ) {
         throw new Error('登录页被存成了快照');
+      }
+      // iframe 里的正文也要进快照（壳页面本身只有 iframe 标签）。
+      const doc = await ctx.evaluate(async (target) => {
+        const result = await window.workStudio.command('web', 'web', 'doc', {
+          url: target as string,
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.data as { markdown?: string };
+      }, `${origin}/home`);
+      if (!doc.markdown?.includes('iframe 正文')) {
+        throw new Error('快照没有收录 iframe 里的正文');
       }
     } finally {
       server.close();
       await ctx
-        .evaluate(async () => {
+        .evaluate(async (host) => {
           const result = await window.workStudio.command(
             'web',
             'web',
             'removeSite',
-            { domain: '127.0.0.1' },
+            { domain: String(host) },
           );
           if (!result.ok) throw new Error(result.error.message);
-        })
+        }, site)
         .catch(() => undefined);
       // 只关这次开的网页，不动别的用例留下的视图。
       const open =

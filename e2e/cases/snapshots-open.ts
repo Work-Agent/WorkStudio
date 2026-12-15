@@ -99,6 +99,7 @@ export const captureCase = defineCase({
       throw new Error('no address');
     }
     const url = `http://127.0.0.1:${address.port}/report`;
+    const site = new URL(url).host;
 
     try {
       await ctx.evaluate(async (input) => {
@@ -143,15 +144,15 @@ export const captureCase = defineCase({
       }
 
       // 助手通道：sites:// 就是取数面，ls 能逐级看到域与页。
-      const listing = await ctx.evaluate(async () => {
+      const listing = await ctx.evaluate(async (host) => {
         const domains = await window.workStudio.ls('sites://');
-        const pages = await window.workStudio.ls('sites://127.0.0.1');
+        const pages = await window.workStudio.ls(`sites://${String(host)}`);
         return {
           domains: domains.map((entry) => entry.name),
           pages: pages.map((entry) => entry.ref),
         };
-      });
-      if (!listing.domains.includes('127.0.0.1')) {
+      }, site);
+      if (!listing.domains.includes(site)) {
         throw new Error(`sites:// 根没有域名：${listing.domains.join(',')}`);
       }
       if (!listing.pages.includes(captured.ref)) {
@@ -189,13 +190,15 @@ export const captureCase = defineCase({
 
       await ctx.expect.poll(
         async () =>
-          ctx.evaluate(() =>
-            Boolean(
-              document.querySelector(
-                '[data-testid="snapshots-domain"][data-domain="127.0.0.1"]',
-              ) && document.querySelector('[data-testid="snapshots-row-menu"]'),
-            ),
-          ),
+          ctx.evaluate((host) => {
+            const domain = document.querySelector(
+              `[data-testid="snapshots-domain"][data-domain="${String(host)}"]`,
+            );
+            return Boolean(
+              domain &&
+              document.querySelector('[data-testid="snapshots-row-menu"]'),
+            );
+          }, site),
         '面板没有按域名分组或缺少行操作',
       );
       await ctx.expect.poll(
@@ -205,11 +208,18 @@ export const captureCase = defineCase({
           ),
         '面板里没有快照条目',
       );
-      await ctx.evaluate(() => {
-        document
-          .querySelector<HTMLButtonElement>('[data-testid="snapshots-row"]')
-          ?.click();
-      });
+      await ctx.evaluate((target) => {
+        const rows = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[data-testid="snapshots-row"]',
+          ),
+        );
+        const row =
+          rows.find((item) =>
+            (item.getAttribute('title') ?? '').includes(String(target)),
+          ) ?? rows[0];
+        row?.click();
+      }, url);
       // 快照文件是 .md：条目打开后由 markdown 编辑器承接。
       const editorPage = await ctx.waitForPage(
         /^plugin:\/\/markdown-editor\/content/,
@@ -343,18 +353,18 @@ export const captureCase = defineCase({
       );
 
       // 删除整个站点：清单与文件一起清空。
-      await ctx.evaluate(async () => {
+      await ctx.evaluate(async (host) => {
         const result = await window.workStudio.command(
           'web',
           'web',
           'removeSite',
-          { domain: '127.0.0.1' },
+          { domain: String(host) },
         );
         if (!result.ok) throw new Error(result.error.message);
-      });
+      }, site);
       await ctx.expect.poll(
         async () =>
-          ctx.evaluate(async () => {
+          ctx.evaluate(async (host) => {
             const result = await window.workStudio.command(
               'web',
               'web',
@@ -364,9 +374,9 @@ export const captureCase = defineCase({
             if (!result.ok) return false;
             const items = result.data as Array<{ url: string }>;
             return !items.some((item) =>
-              item.url.startsWith('http://127.0.0.1'),
+              item.url.startsWith(`http://${String(host)}`),
             );
-          }),
+          }, site),
         '删除站点后清单里仍有快照',
       );
       await ctx.expect.poll(

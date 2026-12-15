@@ -5,6 +5,11 @@
  * 工具面只在有网页视图时使用这里的自动化能力。
  */
 
+import {
+  snapshotDomain,
+  snapshotSiteDir,
+  snapshotIdentity,
+} from '../../../shared/snapshots.ts';
 import type { ViewRecord } from '../shell/domains.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import type { WebCache } from '../../transport/web-cache.ts';
@@ -83,7 +88,8 @@ export class BrowserModule implements DomainModule {
       registry,
       this.cache,
       this.capability,
-      (url, ref, workspaceId) => this.saveSnapshot(url, ref, workspaceId),
+      (url, ref, workspaceId, route) =>
+        this.saveSnapshot(url, ref, workspaceId, route),
       (domain) => this.removeSite(domain),
     );
   }
@@ -209,21 +215,26 @@ export class BrowserModule implements DomainModule {
     const page = await this.capability.captureIn(windowId, viewId);
     let host: string;
     try {
-      host = new URL(page.url).hostname;
+      host = snapshotDomain(page.url);
     } catch {
       return;
     }
     const cached = this.cache.list();
     const hostOf = (value: string): string => {
       try {
-        return new URL(value).hostname;
+        return snapshotDomain(value);
       } catch {
         return '';
       }
     };
     // 白名单就是「这个域已经有快照」：没有就什么都不做。
     if (!cached.some((doc) => hostOf(doc.url) === host)) return;
-    if (cached.some((doc) => doc.url === page.url)) return;
+    const identity = snapshotIdentity(page.url);
+    if (
+      cached.some((doc) => snapshotIdentity(doc.url, doc.route) === identity)
+    ) {
+      return;
+    }
     await this.cache.save({
       url: page.url,
       title: page.title,
@@ -241,8 +252,9 @@ export class BrowserModule implements DomainModule {
     url: string,
     ref?: string,
     fromWorkspaceId?: string,
+    route?: readonly string[],
   ): Promise<{ ref: string }> {
-    const doc = await this.cache.get(url);
+    const doc = await this.cache.get(url, route);
     if (!doc) throw new Error(`没有网页快照：${url}`);
     const snapshot = this.registry?.snapshot({
       domain: 'workspace',
@@ -256,7 +268,7 @@ export class BrowserModule implements DomainModule {
       ref ??
       `file://${join(
         this.layout.sitesDir(workspaceId),
-        snapshotFileName(url),
+        snapshotFileName(url, route),
       )}`;
     const path = target.startsWith('file://') ? fileURLToPath(target) : target;
     await mkdir(dirname(path), { recursive: true });
@@ -277,7 +289,7 @@ export class BrowserModule implements DomainModule {
       (snapshot?.workspaces ?? []).map((workspace) => workspace.id),
     );
     for (const id of ids) {
-      await rm(join(layout.sitesDir(id), domain), {
+      await rm(join(layout.sitesDir(id), snapshotSiteDir(domain)), {
         recursive: true,
         force: true,
       });

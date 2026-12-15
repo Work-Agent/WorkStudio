@@ -22,9 +22,10 @@ const BIND =
   '  toggle.setAttribute("aria-expanded", "true");' +
   '  sub.style.display = "block";' +
   '};' +
+  // 菜单在 iframe 里：点菜单换的是顶层页面的地址（和真实后台的外壳同构）。
   'const go = (id, url) => {' +
   '  const el = document.getElementById(id);' +
-  '  if (el) el.onclick = () => { location.href = url };' +
+  '  if (el) el.onclick = () => { window.top.location.href = url };' +
   '};' +
   'go("a", "/p/a");' +
   'go("b", "/p/b");' +
@@ -58,6 +59,16 @@ export default defineCase({
                 : path === '/detail'
                   ? '详情'
                   : '站点首页';
+      if (path === '/menu') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(
+          `<!doctype html><html><head><title>菜单</title></head><body>` +
+            MENU +
+            BIND +
+            '</body></html>',
+        );
+        return;
+      }
       const content =
         path === '/'
           ? '<button id="row">详情</button>'
@@ -65,9 +76,9 @@ export default defineCase({
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(
         `<!doctype html><html><head><title>${title}</title></head><body>` +
-          MENU +
+          // 侧栏菜单在 iframe 里：和壳页面后台一样，菜单项不在顶层文档。
+          '<iframe src="/menu" style="width:280px;height:320px;border:0"></iframe>' +
           `<article><h1>${title}</h1>${content}</article>` +
-          BIND +
           '</body></html>',
       );
     });
@@ -80,6 +91,7 @@ export default defineCase({
       throw new Error('no address');
     }
     origin = `http://127.0.0.1:${address.port}`;
+    const site = new URL(origin).host;
 
     const crawlState = async (): Promise<{
       status: string;
@@ -106,11 +118,11 @@ export default defineCase({
 
     try {
       // 持久化的 dev 窗口会带着上一次的快照：先清掉，用例才能重复跑。
-      await ctx.evaluate(async () => {
+      await ctx.evaluate(async (host) => {
         await window.workStudio.command('web', 'web', 'removeSite', {
-          domain: '127.0.0.1',
+          domain: String(host),
         });
-      });
+      }, site);
       await ctx.evaluate(async (seed) => {
         const result = await window.workStudio.command('web', 'web', 'crawl', {
           url: seed as string,
@@ -146,11 +158,11 @@ export default defineCase({
     } finally {
       server.close();
       await ctx
-        .evaluate(async () => {
+        .evaluate(async (host) => {
           await window.workStudio.command('web', 'web', 'removeSite', {
-            domain: '127.0.0.1',
+            domain: String(host),
           });
-        })
+        }, site)
         .catch(() => undefined);
       const open =
         (await ctx.legacyBridge.peek<Array<{ id: string; url?: string }>>(

@@ -74,6 +74,7 @@ export default defineCase({
       throw new Error('no address');
     }
     origin = `http://127.0.0.1:${address.port}`;
+    const site = new URL(origin).host;
 
     /** 采集是后台会话：命令只负责发起，进度从 `web/web` 的 crawl 字段读。 */
     const startCrawl = async (max: number): Promise<void> => {
@@ -210,11 +211,11 @@ export default defineCase({
       }
 
       // 清空后再用较小的上限采一次：证明「最多页数」真的截断。
-      await ctx.evaluate(async () => {
+      await ctx.evaluate(async (host) => {
         await window.workStudio.command('web', 'web', 'removeSite', {
-          domain: '127.0.0.1',
+          domain: String(host),
         });
-      });
+      }, site);
       // 页数上限 2：种子页之后先走菜单页，而不是 DOM 里更早出现的正文链接。
       await startCrawl(2);
       await ctx.expect.poll(

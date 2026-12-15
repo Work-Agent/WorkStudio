@@ -1,11 +1,13 @@
 /**
- * SnapshotsPanel —— 资料栏里的已保存网页（域 → 页两层树）。
+ * SnapshotsPanel —— 资料栏里的已保存网页（域 → 逻辑路径目录 → 页）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   ArrowUpRight,
   ChevronRight,
   Clock,
+  Folder,
   Globe,
   Loader2,
   MoreHorizontal,
@@ -17,7 +19,9 @@ import {
 } from 'lucide-react';
 import {
   groupSnapshots,
+  isVirtualRoute,
   type SnapshotEntry,
+  type SnapshotTreeNode,
 } from '../../../../../shared/snapshots.ts';
 import {
   command,
@@ -37,7 +41,7 @@ const DOMAIN_MENU_SOURCE = 'snapshots-domain';
 
 function hostOf(url: string): string {
   try {
-    return new URL(url).hostname;
+    return new URL(url).host;
   } catch {
     return url;
   }
@@ -69,6 +73,22 @@ function normalizeUrl(input: string): string | null {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 站点整站重采的种子：优先非虚拟 URL 页，取路径最短的那个。 */
+function recrawlSeed(items: readonly SnapshotEntry[]): string | null {
+  const urlItems = items.filter((item) => !isVirtualRoute(item));
+  const pool = [
+    ...new Set((urlItems.length ? urlItems : items).map((item) => item.url)),
+  ];
+  const lengthOf = (url: string): number => {
+    try {
+      return new URL(url).pathname.length;
+    } catch {
+      return url.length;
+    }
+  };
+  return pool.sort((a, b) => lengthOf(a) - lengthOf(b))[0] ?? null;
 }
 
 /** 页面图标：快照自带的 favicon；加载失败回落到内置地球。 */
@@ -114,6 +134,9 @@ export function SnapshotsPanel() {
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(
     new Set(),
   );
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(
+    new Set(),
+  );
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [value, setValue] = useState('');
@@ -121,7 +144,10 @@ export function SnapshotsPanel() {
   const [busy, setBusy] = useState<'open' | 'capture' | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const menuItem = useRef<SnapshotEntry | null>(null);
-  const menuDomain = useRef<string | null>(null);
+  const menuDomain = useRef<{
+    domain: string;
+    items: SnapshotEntry[];
+  } | null>(null);
   const groups = useMemo(() => groupSnapshots(items), [items]);
   const webState = useResource<{
     crawl?: {
@@ -258,12 +284,52 @@ export function SnapshotsPanel() {
     }).catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'));
   };
 
+  const maxForRecrawl = (): number =>
+    Math.max(1, Math.min(Number(maxPages) || 50, 200));
+
+  /** 重新采集单条快照：删掉这条旧快照，再按同一地址重采。 */
+  const recrawlSnapshot = (item: SnapshotEntry): void => {
+    setBusy('capture');
+    void command('web', 'web', 'recrawl', {
+      url: item.url,
+      ref: item.ref,
+      max: maxForRecrawl(),
+    })
+      .then(() => setExpanded(true))
+      .catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'))
+      .finally(() => setBusy(null));
+  };
+
+  /** 整站重新采集：清空该域名的旧快照，从种子地址重新走一遍。 */
+  const recrawlSite = (
+    domain: string,
+    siteItems: readonly SnapshotEntry[],
+  ): void => {
+    const seed = recrawlSeed(siteItems);
+    if (!seed) {
+      notifyError(`没有可重新采集的地址：${domain}`, 'snapshots');
+      return;
+    }
+    setBusy('capture');
+    void command('web', 'web', 'recrawl', {
+      url: seed,
+      reset: true,
+      max: maxForRecrawl(),
+    })
+      .then(() => setExpanded(true))
+      .catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'))
+      .finally(() => setBusy(null));
+  };
+
   const removeSnapshot = async (item: SnapshotEntry): Promise<void> => {
     if (!window.confirm(`删除快照「${item.title || hostOf(item.url)}」？`)) {
       return;
     }
     try {
-      await command('web', 'web', 'remove', { url: item.url });
+      await command('web', 'web', 'remove', {
+        url: item.url,
+        ref: item.ref,
+      });
       reload();
     } catch (reason) {
       notifyError(errorText(reason), 'snapshots');
@@ -274,12 +340,14 @@ export function SnapshotsPanel() {
   const actions = useRef({
     open: openSnapshot,
     live: openLive,
+    recrawl: recrawlSnapshot,
     remove: removeSnapshot,
   });
   useEffect(() => {
     actions.current = {
       open: openSnapshot,
       live: openLive,
+      recrawl: recrawlSnapshot,
       remove: removeSnapshot,
     };
   });
@@ -292,6 +360,7 @@ export function SnapshotsPanel() {
       if (!item) return;
       if (event.actionId === 'open') actions.current.open(item);
       if (event.actionId === 'live') actions.current.live(item);
+      if (event.actionId === 'recrawl') actions.current.recrawl(item);
       if (event.actionId === 'remove') void actions.current.remove(item);
     });
   }, []);
@@ -312,12 +381,12 @@ export function SnapshotsPanel() {
     }
   };
 
-  const showDomainMenu = (domain: string): void => {
-    menuDomain.current = domain;
+  const showDomainMenu = (domain: string, siteItems: SnapshotEntry[]): void => {
+    menuDomain.current = { domain, items: siteItems };
     void popupMenu.show({
       source: DOMAIN_MENU_SOURCE,
       items: [
-        { id: 'capture', label: '采集此站点' },
+        { id: 'recrawl', label: '重新采集站点' },
         { id: 'remove', label: '删除站点' },
       ],
     });
@@ -326,14 +395,13 @@ export function SnapshotsPanel() {
   useEffect(() => {
     return popupMenu.onSelect((event) => {
       if (event.source !== DOMAIN_MENU_SOURCE) return;
-      const domain = menuDomain.current;
+      const target = menuDomain.current;
       menuDomain.current = null;
-      if (!domain) return;
-      if (event.actionId === 'capture') {
-        setValue(`https://${domain}/`);
-        setAdding(true);
+      if (!target) return;
+      if (event.actionId === 'recrawl') {
+        recrawlSite(target.domain, target.items);
       }
-      if (event.actionId === 'remove') void removeSite(domain);
+      if (event.actionId === 'remove') void removeSite(target.domain);
     });
   }, [wsId]);
 
@@ -344,6 +412,7 @@ export function SnapshotsPanel() {
       items: [
         { id: 'open', label: '打开快照' },
         { id: 'live', label: '打开实时网页' },
+        { id: 'recrawl', label: '重新采集此页' },
         { id: 'remove', label: '删除快照' },
       ],
     });
@@ -411,6 +480,96 @@ export function SnapshotsPanel() {
       return next;
     });
   };
+
+  const toggleFolder = (key: string): void => {
+    setCollapsedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const renderTree = (
+    domain: string,
+    nodes: readonly SnapshotTreeNode[],
+    depth: number,
+  ): ReactNode =>
+    nodes.map((node) => {
+      if (node.kind === 'folder') {
+        const key = `${domain}\u0000${node.key}`;
+        const open = !collapsedFolders.has(key);
+        return (
+          <div key={`folder:${key}`}>
+            <button
+              type="button"
+              data-testid="snapshots-folder"
+              aria-expanded={open}
+              onClick={() => toggleFolder(key)}
+              style={{ paddingLeft: 26 + depth * 14 }}
+              className="flex w-full min-w-0 items-center gap-1 py-1 pr-1 text-left"
+            >
+              <ChevronRight
+                className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform dark:text-zinc-500 ${
+                  open ? 'rotate-90' : ''
+                }`}
+              />
+              <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-600 dark:text-zinc-300">
+                {node.label}
+              </span>
+            </button>
+            {open &&
+              node.children &&
+              renderTree(domain, node.children, depth + 1)}
+          </div>
+        );
+      }
+      const item = node.entry;
+      if (!item) return null;
+      return (
+        <div
+          key={`page:${item.ref}`}
+          className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
+        >
+          <button
+            type="button"
+            data-testid="snapshots-row"
+            onClick={() => openSnapshot(item)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              showMenu(item);
+            }}
+            title={`${item.title || item.url}\n${item.url}`}
+            style={{ paddingLeft: 26 + depth * 14 }}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <PageFavicon icon={item.icon} />
+              <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-700 dark:text-zinc-200">
+                {item.title || hostOf(item.url)}
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-zinc-500">
+              <Clock className="h-2.5 w-2.5" />
+              {timeOf(item.capturedAt)}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="snapshots-row-menu"
+            title="快照操作"
+            onClick={(event) => {
+              event.stopPropagation();
+              showMenu(item);
+            }}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      );
+    });
 
   return (
     <section>
@@ -484,7 +643,7 @@ export function SnapshotsPanel() {
                         onClick={() => toggleDomain(group.domain)}
                         onContextMenu={(event) => {
                           event.preventDefault();
-                          showDomainMenu(group.domain);
+                          showDomainMenu(group.domain, group.items);
                         }}
                         className="flex min-w-0 flex-1 items-center gap-1 py-1 pl-1 text-left"
                       >
@@ -509,55 +668,14 @@ export function SnapshotsPanel() {
                         title="站点操作"
                         onClick={(event) => {
                           event.stopPropagation();
-                          showDomainMenu(group.domain);
+                          showDomainMenu(group.domain, group.items);
                         }}
                         className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
                       >
                         <MoreHorizontal className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    {open &&
-                      group.items.map((item) => (
-                        <div
-                          key={item.url}
-                          className="group flex w-full items-center rounded-md pr-0.5 transition-colors hover:bg-zinc-200/60 dark:hover:bg-[#2a2d2e]"
-                        >
-                          <button
-                            type="button"
-                            data-testid="snapshots-row"
-                            onClick={() => openSnapshot(item)}
-                            onContextMenu={(event) => {
-                              event.preventDefault();
-                              showMenu(item);
-                            }}
-                            title={`${item.title || item.url}\n${item.url}`}
-                            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-[26px] text-left"
-                          >
-                            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                              <PageFavicon icon={item.icon} />
-                              <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-700 dark:text-zinc-200">
-                                {item.title || hostOf(item.url)}
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-zinc-500">
-                              <Clock className="h-2.5 w-2.5" />
-                              {timeOf(item.capturedAt)}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="snapshots-row-menu"
-                            title="快照操作"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              showMenu(item);
-                            }}
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200"
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                    {open && renderTree(group.domain, group.tree, 0)}
                   </div>
                 );
               })}

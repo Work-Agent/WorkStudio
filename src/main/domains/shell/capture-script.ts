@@ -1,15 +1,47 @@
 /**
  * 等页面稳定：首屏完成且已经有标题或足够的正文（客户端渲染常在 load 之后）。
+ * 同源 iframe 一起看：壳页面本身可能什么都没有，正文与登录表单在子帧里。
  * 超时也返回，采集继续。
  */
 export function waitForPageReady(): Promise<boolean> {
   return new Promise((resolve) => {
     const started = Date.now();
+    const docs = (): Document[] => {
+      const out: Document[] = [];
+      const seen = new Set<Document>();
+      const collect = (doc: Document, depth: number): void => {
+        if (!doc || seen.has(doc) || depth > 5) return;
+        seen.add(doc);
+        out.push(doc);
+        let frames: Element[] = [];
+        try {
+          frames = Array.from(doc.querySelectorAll('iframe,frame'));
+        } catch {
+          frames = [];
+        }
+        for (const frame of frames) {
+          try {
+            const child = (frame as HTMLIFrameElement).contentDocument;
+            if (child) collect(child, depth + 1);
+          } catch {
+            /* 跨域子帧不可读 */
+          }
+        }
+      };
+      collect(document, 0);
+      return out;
+    };
     const done = (): boolean => {
-      if (document.readyState !== 'complete') return false;
-      const title = (document.title || '').trim();
-      const text = (document.body?.innerText || '').trim();
-      return title.length > 0 || text.length > 120;
+      const list = docs();
+      if (list.some((doc) => doc.readyState !== 'complete')) return false;
+      const title = list
+        .map((doc) => (doc.title || '').trim())
+        .find((value) => value.length > 0);
+      const text = list
+        .map((doc) => doc.body?.innerText || '')
+        .join('\n')
+        .trim();
+      return Boolean(title) || text.length > 120;
     };
     const tick = (): void => {
       if (done() || Date.now() - started > 2500) {
@@ -27,6 +59,7 @@ export function waitForPageReady(): Promise<boolean> {
  *
  * `waitForPageReady` 看到标题就收工，但客户端渲染的页面（尤其登录表单）常常
  * 在那之后才出现。采集逐页进行、不怕慢一点，所以多等一个安静窗口。
+ * 同源 iframe 一起看：壳页面正文在子帧里，子帧还在长就不能算稳定。
  */
 export function waitForContentSettled(
   quietMs = 400,
@@ -36,19 +69,50 @@ export function waitForContentSettled(
     const started = Date.now();
     let mark = '';
     let markAt = started;
-    const shape = (): string =>
-      `${document.body?.innerText.length ?? 0}|${
-        document.body?.querySelectorAll('*').length ?? 0
-      }`;
+    const docs = (): Document[] => {
+      const out: Document[] = [];
+      const seen = new Set<Document>();
+      const collect = (doc: Document, depth: number): void => {
+        if (!doc || seen.has(doc) || depth > 5) return;
+        seen.add(doc);
+        out.push(doc);
+        let frames: Element[] = [];
+        try {
+          frames = Array.from(doc.querySelectorAll('iframe,frame'));
+        } catch {
+          frames = [];
+        }
+        for (const frame of frames) {
+          try {
+            const child = (frame as HTMLIFrameElement).contentDocument;
+            if (child) collect(child, depth + 1);
+          } catch {
+            /* 跨域子帧不可读 */
+          }
+        }
+      };
+      collect(document, 0);
+      return out;
+    };
+    const shape = (list: Document[]): string =>
+      list
+        .map((doc) => {
+          const body = doc.body;
+          return `${doc.readyState}:${body?.innerText.length ?? 0}|${
+            body?.querySelectorAll('*').length ?? 0
+          }`;
+        })
+        .join(';');
     const tick = (): void => {
       const now = Date.now();
-      const current = shape();
+      const list = docs();
+      const current = `${list.length}:${shape(list)}`;
+      const complete = list.every((doc) => doc.readyState === 'complete');
       if (current !== mark) {
         mark = current;
         markAt = now;
       }
-      const ready =
-        document.readyState === 'complete' && now - markAt >= quietMs;
+      const ready = complete && now - markAt >= quietMs;
       if (ready || now - started >= capMs) {
         resolve(true);
         return;
@@ -58,7 +122,6 @@ export function waitForContentSettled(
     tick();
   });
 }
-
 /**
  * 采集脚本：在页面内把 DOM 读成 Markdown，和标题 / 地址一次取回。
  *
@@ -66,6 +129,9 @@ export function waitForContentSettled(
  * `(${capturePage.toString()})()` 注入，所以函数体内不能引用任何外部变量。
  * 提取规则是保守的：跳过导航 / 页脚 / 表单，正文按块输出，
  * 行内只保留强调、代码、链接与图片。
+ *
+ * 同源 iframe 递归合并：壳页面（aspx 后台常见）的正文、登录密码框都在子帧里；
+ * 跨域 frame 读不到 contentDocument，按不可见处理。
  */
 export function capturePage(): {
   url: string;
@@ -75,7 +141,43 @@ export function capturePage(): {
   text: string;
   markdown: string;
   icon: string;
+  /** 任一可读子帧里有可见的密码输入框：登录页判据。 */
+  login: boolean;
+  /** 同源子帧（不含主文档）的地址与 HTML：链接发现用各自 base 解析。 */
+  frames: Array<{ url: string; html: string }>;
 } {
+  const allDocs: Document[] = [];
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || allDocs.includes(doc) || depth > 5) return;
+    allDocs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const urlOf = (doc: Document): string => {
+    try {
+      return doc.location?.href || doc.URL || location.href;
+    } catch {
+      return doc.URL || location.href;
+    }
+  };
+  const styleOf = (element: Element): CSSStyleDeclaration | null => {
+    const win = element.ownerDocument?.defaultView;
+    return win ? win.getComputedStyle(element) : null;
+  };
+
   const SKIP = new Set([
     'SCRIPT',
     'STYLE',
@@ -99,53 +201,6 @@ export function capturePage(): {
 
   const squash = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
-  const absolute = (value: string | null): string => {
-    if (!value) return '';
-    try {
-      return new URL(value, location.href).href;
-    } catch {
-      return '';
-    }
-  };
-
-  const inline = (node: Node): string => {
-    if (node.nodeType === 3) return squash(node.nodeValue ?? '');
-    if (node.nodeType !== 1) return '';
-    const element = node as Element;
-    const tag = element.tagName;
-    if (SKIP.has(tag)) return '';
-    if (tag === 'BR') return '\n';
-    const inner = Array.from(element.childNodes).map(inline).join(' ');
-    const text = squash(inner);
-    if (!text) return '';
-    switch (tag) {
-      case 'STRONG':
-      case 'B':
-        return `**${text}**`;
-      case 'EM':
-      case 'I':
-        return `*${text}*`;
-      case 'DEL':
-      case 'S':
-        return `~~${text}~~`;
-      case 'CODE':
-        return `\`${text}\``;
-      case 'A': {
-        const href = absolute(element.getAttribute('href'));
-        return href ? `[${text}](${href})` : text;
-      }
-      case 'IMG': {
-        const src = absolute(element.getAttribute('src'));
-        if (!src) return '';
-        return `![${element.getAttribute('alt') ?? ''}](${src})`;
-      }
-      default:
-        return inner;
-    }
-  };
-
-  const blocks: string[] = [];
-
   const BLOCK = new Set([
     'P',
     'DIV',
@@ -160,131 +215,183 @@ export function capturePage(): {
     'DL',
   ]);
 
-  const listItem = (li: Element, depth: number): string[] => {
-    const parts: string[] = [];
-    const nested: Element[] = [];
-    const inlineParts: string[] = [];
-    for (const child of Array.from(li.childNodes)) {
-      if (child.nodeType === 1) {
-        const tag = (child as Element).tagName;
-        if (tag === 'UL' || tag === 'OL') {
-          nested.push(child as Element);
-          continue;
-        }
-        if (BLOCK.has(tag)) {
-          walk(child, depth + 1, parts);
-          continue;
-        }
+  /** 一份文档的正文 Markdown；链接用该文档自己的地址解析。 */
+  const markdownOf = (doc: Document): string => {
+    const base = urlOf(doc);
+    const absolute = (value: string | null): string => {
+      if (!value) return '';
+      try {
+        return new URL(value, base).href;
+      } catch {
+        return '';
       }
-      const text = squash(inline(child));
-      if (text) inlineParts.push(text);
+    };
+    const inline = (node: Node): string => {
+      if (node.nodeType === 3) return squash(node.nodeValue ?? '');
+      if (node.nodeType !== 1) return '';
+      const element = node as Element;
+      const tag = element.tagName;
+      if (SKIP.has(tag)) return '';
+      if (tag === 'BR') return '\n';
+      const inner = Array.from(element.childNodes).map(inline).join(' ');
+      const text = squash(inner);
+      if (!text) return '';
+      switch (tag) {
+        case 'STRONG':
+        case 'B':
+          return `**${text}**`;
+        case 'EM':
+        case 'I':
+          return `*${text}*`;
+        case 'DEL':
+        case 'S':
+          return `~~${text}~~`;
+        case 'CODE':
+          return `\`${text}\``;
+        case 'A': {
+          const href = absolute(element.getAttribute('href'));
+          return href ? `[${text}](${href})` : text;
+        }
+        case 'IMG': {
+          const src = absolute(element.getAttribute('src'));
+          if (!src) return '';
+          return `![${element.getAttribute('alt') ?? ''}](${src})`;
+        }
+        default:
+          return inner;
+      }
+    };
+
+    const blocks: string[] = [];
+
+    const listItem = (li: Element, depth: number): string[] => {
+      const parts: string[] = [];
+      const nested: Element[] = [];
+      const inlineParts: string[] = [];
+      for (const child of Array.from(li.childNodes)) {
+        if (child.nodeType === 1) {
+          const tag = (child as Element).tagName;
+          if (tag === 'UL' || tag === 'OL') {
+            nested.push(child as Element);
+            continue;
+          }
+          if (BLOCK.has(tag)) {
+            walk(child, depth + 1, parts);
+            continue;
+          }
+        }
+        const text = squash(inline(child));
+        if (text) inlineParts.push(text);
+      }
+      if (inlineParts.length) parts.unshift(squash(inlineParts.join(' ')));
+      const lines = parts.length ? parts : [''];
+      const out: string[] = [];
+      for (const element of nested) walk(element, depth + 1, out);
+      return [...lines, ...out];
+    };
+
+    function walk(node: Node, depth: number, out: string[]): void {
+      if (node.nodeType === 3) {
+        const text = squash(node.nodeValue ?? '');
+        if (text) out.push(text);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const element = node as Element;
+      const tag = element.tagName;
+      if (SKIP.has(tag)) return;
+
+      const heading = /^H([1-6])$/.exec(tag);
+      if (heading) {
+        const text = squash(inline(element));
+        if (text) out.push(`${'#'.repeat(Number(heading[1]))} ${text}`);
+        return;
+      }
+      if (tag === 'P') {
+        const text = squash(inline(element));
+        if (text) out.push(text);
+        return;
+      }
+      if (tag === 'PRE') {
+        const code = (element.textContent ?? '').replace(/^\n+|\s+$/g, '');
+        if (code) out.push(['```', code, '```'].join('\n'));
+        return;
+      }
+      if (tag === 'BLOCKQUOTE') {
+        const inner: string[] = [];
+        for (const child of Array.from(element.childNodes)) {
+          walk(child, depth + 1, inner);
+        }
+        if (inner.length) {
+          out.push(
+            inner
+              .join('\n\n')
+              .split('\n')
+              .map((line) => `> ${line}`)
+              .join('\n'),
+          );
+        }
+        return;
+      }
+      if (tag === 'UL' || tag === 'OL') {
+        let index = 1;
+        for (const item of Array.from(element.children)) {
+          if (item.tagName !== 'LI') continue;
+          const marker = tag === 'OL' ? `${index++}. ` : '- ';
+          const lines = listItem(item, depth);
+          out.push(
+            lines
+              .join('\n')
+              .split('\n')
+              .map((line, position) =>
+                position === 0 ? marker + line : `  ${line}`,
+              )
+              .join('\n'),
+          );
+        }
+        return;
+      }
+      if (tag === 'HR') {
+        out.push('---');
+        return;
+      }
+      if (tag === 'TABLE') {
+        const rows: string[][] = [];
+        for (const row of Array.from(element.querySelectorAll('tr'))) {
+          const cells = Array.from(row.querySelectorAll('th,td')).map((cell) =>
+            squash(inline(cell)).replace(/\|/g, '\\|'),
+          );
+          if (cells.length) rows.push(cells);
+        }
+        if (rows.length) {
+          const width = Math.max(...rows.map((row) => row.length));
+          const line = (row: string[]): string =>
+            `| ${row.concat(Array(width - row.length).fill('')).join(' | ')} |`;
+          out.push(
+            [line(rows[0]!), `| ${Array(width).fill('---').join(' | ')} |`]
+              .concat(rows.slice(1).map(line))
+              .join('\n'),
+          );
+        }
+        return;
+      }
+      for (const child of Array.from(element.childNodes)) {
+        walk(child, depth, out);
+      }
     }
-    if (inlineParts.length) parts.unshift(squash(inlineParts.join(' ')));
-    const lines = parts.length ? parts : [''];
-    const out: string[] = [];
-    for (const element of nested) walk(element, depth + 1, out);
-    return [...lines, ...out];
+
+    const root =
+      doc.querySelector('article') ?? doc.querySelector('main') ?? doc.body;
+    if (!root) return '';
+    walk(root, 0, blocks);
+    return blocks
+      .join('\n\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   };
 
-  function walk(node: Node, depth: number, out: string[]): void {
-    if (node.nodeType === 3) {
-      const text = squash(node.nodeValue ?? '');
-      if (text) out.push(text);
-      return;
-    }
-    if (node.nodeType !== 1) return;
-    const element = node as Element;
-    const tag = element.tagName;
-    if (SKIP.has(tag)) return;
-
-    const heading = /^H([1-6])$/.exec(tag);
-    if (heading) {
-      const text = squash(inline(element));
-      if (text) out.push(`${'#'.repeat(Number(heading[1]))} ${text}`);
-      return;
-    }
-    if (tag === 'P') {
-      const text = squash(inline(element));
-      if (text) out.push(text);
-      return;
-    }
-    if (tag === 'PRE') {
-      const code = (element.textContent ?? '').replace(/^\n+|\s+$/g, '');
-      if (code) out.push(['```', code, '```'].join('\n'));
-      return;
-    }
-    if (tag === 'BLOCKQUOTE') {
-      const inner: string[] = [];
-      for (const child of Array.from(element.childNodes)) {
-        walk(child, depth + 1, inner);
-      }
-      if (inner.length) {
-        out.push(
-          inner
-            .join('\n\n')
-            .split('\n')
-            .map((line) => `> ${line}`)
-            .join('\n'),
-        );
-      }
-      return;
-    }
-    if (tag === 'UL' || tag === 'OL') {
-      let index = 1;
-      for (const item of Array.from(element.children)) {
-        if (item.tagName !== 'LI') continue;
-        const marker = tag === 'OL' ? `${index++}. ` : '- ';
-        const lines = listItem(item, depth);
-        out.push(
-          lines
-            .join('\n')
-            .split('\n')
-            .map((line, position) =>
-              position === 0 ? marker + line : `  ${line}`,
-            )
-            .join('\n'),
-        );
-      }
-      return;
-    }
-    if (tag === 'HR') {
-      out.push('---');
-      return;
-    }
-    if (tag === 'TABLE') {
-      const rows: string[][] = [];
-      for (const row of Array.from(element.querySelectorAll('tr'))) {
-        const cells = Array.from(row.querySelectorAll('th,td')).map((cell) =>
-          squash(inline(cell)).replace(/\|/g, '\\|'),
-        );
-        if (cells.length) rows.push(cells);
-      }
-      if (rows.length) {
-        const width = Math.max(...rows.map((row) => row.length));
-        const line = (row: string[]): string =>
-          `| ${row.concat(Array(width - row.length).fill('')).join(' | ')} |`;
-        out.push(
-          [line(rows[0]!), `| ${Array(width).fill('---').join(' | ')} |`]
-            .concat(rows.slice(1).map(line))
-            .join('\n'),
-        );
-      }
-      return;
-    }
-    for (const child of Array.from(element.childNodes)) {
-      walk(child, depth, out);
-    }
-  }
-
-  const root =
-    document.querySelector('article') ??
-    document.querySelector('main') ??
-    document.body;
-  walk(root, 0, blocks);
-  const body = blocks
-    .join('\n\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const bodies = allDocs.map((doc) => markdownOf(doc)).filter(Boolean);
+  const body = bodies.join('\n\n').trim();
 
   const visible = (element: Element): boolean => {
     const rect = element.getBoundingClientRect();
@@ -343,24 +450,26 @@ export function capturePage(): {
     const name = squash(raw).slice(0, 60);
     structure.push(`${role}  "${name}"  ${selectorOf(element)}`);
   };
-  for (const element of Array.from(
-    document.querySelectorAll(
-      'main, nav, header, footer, aside, form, article, section[aria-label], [role]',
-    ),
-  )) {
-    push(element);
-  }
-  for (const element of Array.from(
-    document.querySelectorAll('h1, h2, h3, h4, h5, h6'),
-  )) {
-    push(element);
-  }
-  for (const element of Array.from(
-    document.querySelectorAll(
-      'a[href], button, input, select, textarea, [role="button"]',
-    ),
-  )) {
-    push(element);
+  for (const doc of allDocs) {
+    for (const element of Array.from(
+      doc.querySelectorAll(
+        'main, nav, header, footer, aside, form, article, section[aria-label], [role]',
+      ),
+    )) {
+      push(element);
+    }
+    for (const element of Array.from(
+      doc.querySelectorAll('h1, h2, h3, h4, h5, h6'),
+    )) {
+      push(element);
+    }
+    for (const element of Array.from(
+      doc.querySelectorAll(
+        'a[href], button, input, select, textarea, [role="button"]',
+      ),
+    )) {
+      push(element);
+    }
   }
 
   const withStructure = structure.length
@@ -369,12 +478,18 @@ export function capturePage(): {
 
   // 概述：页面声明的 description 优先，否则取正文第一段。
   const described =
-    document
-      .querySelector('meta[name="description"]')
-      ?.getAttribute('content') ||
-    document
-      .querySelector('meta[property="og:description"]')
-      ?.getAttribute('content') ||
+    allDocs
+      .map(
+        (doc) =>
+          doc
+            .querySelector('meta[name="description"]')
+            ?.getAttribute('content') ||
+          doc
+            .querySelector('meta[property="og:description"]')
+            ?.getAttribute('content') ||
+          '',
+      )
+      .find((value) => value.trim()) ||
     body
       .split('\n')
       .map((line) => line.trim())
@@ -384,12 +499,19 @@ export function capturePage(): {
 
   // 站点图标：页面声明的 icon 优先，缺省回落到站点根 favicon。
   const iconOf = (): string => {
-    const link = document.querySelector(
-      'link[rel~="icon"], link[rel="apple-touch-icon"]',
-    );
-    const href = link?.getAttribute('href');
+    for (const doc of allDocs) {
+      const link = doc.querySelector(
+        'link[rel~="icon"], link[rel="apple-touch-icon"]',
+      );
+      const href = link?.getAttribute('href');
+      if (!href) continue;
+      try {
+        return new URL(href, urlOf(doc)).href;
+      } catch {
+        /* 坏地址换下一个 */
+      }
+    }
     try {
-      if (href) return new URL(href, location.href).href;
       return new URL('/favicon.ico', location.href).href;
     } catch {
       return '';
@@ -398,28 +520,72 @@ export function capturePage(): {
 
   // 标题兜底：SPA 常常没有 document.title，用 og / 首个 h1 补上。
   const title = (() => {
-    const direct = (document.title || '').trim();
-    if (direct) return direct;
-    const meta =
-      document
-        .querySelector('meta[property="og:title"]')
-        ?.getAttribute('content') ||
-      document
-        .querySelector('meta[name="twitter:title"]')
-        ?.getAttribute('content') ||
-      '';
-    if (meta.trim()) return meta.trim();
-    return (document.querySelector('h1')?.textContent || '').trim();
+    for (const doc of allDocs) {
+      const direct = (doc.title || '').trim();
+      if (direct) return direct;
+      const meta =
+        doc
+          .querySelector('meta[property="og:title"]')
+          ?.getAttribute('content') ||
+        doc
+          .querySelector('meta[name="twitter:title"]')
+          ?.getAttribute('content') ||
+        '';
+      if (meta.trim()) return meta.trim();
+      const h1 = (doc.querySelector('h1')?.textContent || '').trim();
+      if (h1) return h1;
+    }
+    return '';
   })();
+
+  // 登录判据：任一可读文档里有「真正可见」的密码输入框。
+  // 隐藏的改密弹窗、浏览器自动填充诱饵框（金蝶页里 7x7、opacity 0.1 的
+  // 密码框）都不算：尺寸太小或任一祖先透明 / 隐藏的跳过。
+  const visiblePassword = (element: Element): boolean => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 16 || rect.height < 16) return false;
+    let node: Element | null = element;
+    let guard = 0;
+    while (node && node.nodeType === 1 && guard < 20) {
+      guard += 1;
+      const style = styleOf(node);
+      if (!style) return false;
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+      if (Number(style.opacity || '1') < 0.5) return false;
+      node = node.parentElement;
+    }
+    return true;
+  };
+  const login = allDocs.some((doc) => {
+    try {
+      return Array.from(doc.querySelectorAll('input[type="password"]')).some(
+        visiblePassword,
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const text = allDocs
+    .map((doc) => (doc.body?.innerText || '').trim())
+    .filter(Boolean)
+    .join('\n\n');
 
   return {
     url: location.href,
     title,
     excerpt,
     html: document.documentElement?.outerHTML ?? '',
-    text: document.body?.innerText ?? '',
+    text,
     markdown: withStructure,
     icon: iconOf(),
+    login,
+    frames: allDocs.slice(1).map((doc) => ({
+      url: urlOf(doc),
+      html: doc.documentElement?.outerHTML ?? '',
+    })),
   };
 }
 
@@ -430,6 +596,7 @@ export function capturePage(): {
  * 这里给出一份可点的清单，采集循环按条目依次点击、抓页面、返回。
  * 只收菜单 / 导航区：正文里的按钮（表格行操作、详情、提交）点了会把采集
  * 带进同一张详情页的不同 id，那不是站点的信息架构。
+ * 同源 iframe 一起收：壳页面里的菜单常常在子帧里。
  * 与 capturePage 一样只能自包含（宿主用 toString 注入）。
  */
 export function listInteractive(): Array<{
@@ -448,6 +615,30 @@ export function listInteractive(): Array<{
   const INTRINSIC = new Set(['menuitem', 'treeitem', 'tab']);
   const selector =
     'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
+  const docs: Document[] = [];
+  const seenDocs = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seenDocs.has(doc) || depth > 5) return;
+    seenDocs.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const styleOf = (node: HTMLElement): CSSStyleDeclaration | null =>
+    node.ownerDocument?.defaultView?.getComputedStyle(node) ?? null;
   // 离屏副本（侧栏抽屉常见）靠 right/bottom <= 0 挡掉；折叠在下面的项
   // 允许存在，定位时会 scrollIntoView 再取坐标。
   const visible = (rect: DOMRect): boolean =>
@@ -474,34 +665,42 @@ export function listInteractive(): Array<{
     out.push({ label, role, key, submenu });
   };
   // ① 带语义的菜单 / 标签 / 按钮（Ant / Element 的 role=menuitem 等）。
-  for (const element of Array.from(document.querySelectorAll(selector))) {
-    const node = element as HTMLElement;
-    // <a href> 交给链接采集，这里只负责「点了才知道」的菜单 / 标签 / 按钮。
-    if (node.tagName === 'A') continue;
-    const role = node.getAttribute('role') || node.tagName.toLowerCase();
-    if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
-    if (!visible(node.getBoundingClientRect())) continue;
-    const style = getComputedStyle(node);
-    if (style.visibility === 'hidden' || style.display === 'none') continue;
-    push(
-      node,
-      role,
-      node.hasAttribute('aria-expanded') || node.hasAttribute('aria-haspopup'),
-    );
-    if (out.length >= 200) return out;
+  for (const doc of docs) {
+    for (const element of Array.from(doc.querySelectorAll(selector))) {
+      const node = element as HTMLElement;
+      // <a href> 交给链接采集，这里只负责「点了才知道」的菜单 / 标签 / 按钮。
+      if (node.tagName === 'A') continue;
+      const role = node.getAttribute('role') || node.tagName.toLowerCase();
+      if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
+      if (!visible(node.getBoundingClientRect())) continue;
+      const style = styleOf(node);
+      if (!style || style.visibility === 'hidden' || style.display === 'none') {
+        continue;
+      }
+      push(
+        node,
+        role,
+        node.hasAttribute('aria-expanded') ||
+          node.hasAttribute('aria-haspopup'),
+      );
+      if (out.length >= 200) return out;
+    }
   }
   // ② 没有语义标记的自定义菜单：导航区里 cursor:pointer 的短文本行。
   //    很多后台把侧栏菜单渲染成普通 div（只有点击事件），只能按样式认。
   const scoped = NAV.split(',')
     .map((part) => `${part.trim()} *`)
     .join(',');
-  for (const element of Array.from(document.querySelectorAll(scoped))) {
-    const node = element as HTMLElement;
-    if (node.closest('a[href]')) continue;
-    if (!visible(node.getBoundingClientRect())) continue;
-    if (getComputedStyle(node).cursor !== 'pointer') continue;
-    push(node, 'item', false);
-    if (out.length >= 200) return out;
+  for (const doc of docs) {
+    for (const element of Array.from(doc.querySelectorAll(scoped))) {
+      const node = element as HTMLElement;
+      if (node.closest('a[href]')) continue;
+      if (!visible(node.getBoundingClientRect())) continue;
+      const style = styleOf(node);
+      if (!style || style.cursor !== 'pointer') continue;
+      push(node, 'item', false);
+      if (out.length >= 200) return out;
+    }
   }
   return out;
 }
@@ -511,6 +710,7 @@ export function listInteractive(): Array<{
  *
  * 探索不再合成事件：命中、hover、焦点都交给宿主的真实鼠标输入，
  * 这样 hover 展开类菜单、依赖 :hover / 命中测试的组件都能正常响应。
+ * 元素在 iframe 里时把各层 frame 的视口偏移累加到顶层坐标上。
  */
 export function locateInteractive(
   label: string,
@@ -521,46 +721,114 @@ export function locateInteractive(
   const INTRINSIC = new Set(['menuitem', 'treeitem', 'tab']);
   const selector =
     'a[href],[role="menuitem"],[role="treeitem"],[role="tab"],[role="button"],button';
+  const docs: Document[] = [];
+  const seenDocs = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seenDocs.has(doc) || depth > 5) return;
+    seenDocs.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const styleOf = (node: HTMLElement): CSSStyleDeclaration | null =>
+    node.ownerDocument?.defaultView?.getComputedStyle(node) ?? null;
   const labelOf = (node: HTMLElement): string =>
     (node.innerText || node.getAttribute('aria-label') || '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24);
+  const frameParent = (doc: Document): HTMLElement | null => {
+    try {
+      return (doc.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  /** 元素所在文档在顶层视口里的偏移（各层 frame 的 rect + client 累加）。 */
+  const offsetOf = (doc: Document): { x: number; y: number } | null => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = doc;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) return null;
+      const frame = frameParent(current);
+      if (!frame) return null;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return current === document ? { x, y } : null;
+  };
+  /** 先滚进自己文档的可见区，再把各层 frame 滚进父文档可见区。 */
+  const reveal = (node: HTMLElement): void => {
+    node.scrollIntoView({ block: 'center', inline: 'center' });
+    let frame = frameParent(node.ownerDocument ?? document);
+    let guard = 0;
+    while (frame && guard < 8) {
+      guard += 1;
+      frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      frame = frameParent(frame.ownerDocument);
+    }
+  };
   const pointOf = (node: HTMLElement): { x: number; y: number } | null => {
     // 侧栏 / 菜单常带滚动：先滚到可见位置再取坐标。
-    node.scrollIntoView({ block: 'center', inline: 'center' });
+    reveal(node);
+    const offset = offsetOf(node.ownerDocument ?? document);
+    if (!offset) return null;
     const rect = node.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return null;
-    if (rect.right <= 0 || rect.bottom <= 0) return null;
-    if (rect.left >= window.innerWidth || rect.top >= window.innerHeight) {
+    const x = offset.x + rect.left + rect.width / 2;
+    const y = offset.y + rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
       // 滚不动（不在滚动容器里）：点不到就不要。
       return null;
     }
-    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    return { x, y };
   };
   if (role === 'item') {
     // 与 listInteractive 同一套：导航区里 cursor:pointer 的短文本行。
     const scoped = NAV.split(',')
       .map((part) => `${part.trim()} *`)
       .join(',');
-    for (const element of Array.from(document.querySelectorAll(scoped))) {
-      const node = element as HTMLElement;
-      if (node.closest('a[href]')) continue;
-      if (labelOf(node) !== label) continue;
-      if (getComputedStyle(node).cursor !== 'pointer') continue;
-      const point = pointOf(node);
-      if (point) return point;
+    for (const doc of docs) {
+      for (const element of Array.from(doc.querySelectorAll(scoped))) {
+        const node = element as HTMLElement;
+        if (node.closest('a[href]')) continue;
+        if (labelOf(node) !== label) continue;
+        const style = styleOf(node);
+        if (!style || style.cursor !== 'pointer') continue;
+        const point = pointOf(node);
+        if (point) return point;
+      }
     }
     return null;
   }
-  for (const element of Array.from(document.querySelectorAll(selector))) {
-    const node = element as HTMLElement;
-    if (labelOf(node) !== label) continue;
-    const current = node.getAttribute('role') || node.tagName.toLowerCase();
-    if (current !== role) continue;
-    if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
-    const point = pointOf(node);
-    if (point) return point;
+  for (const doc of docs) {
+    for (const element of Array.from(doc.querySelectorAll(selector))) {
+      const node = element as HTMLElement;
+      if (labelOf(node) !== label) continue;
+      const current = node.getAttribute('role') || node.tagName.toLowerCase();
+      if (current !== role) continue;
+      if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
+      const point = pointOf(node);
+      if (point) return point;
+    }
   }
   return null;
 }

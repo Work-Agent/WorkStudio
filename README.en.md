@@ -276,29 +276,29 @@ Action (bypasses the pipeline):
 intent ─► automation click / type / submit ─► the site itself completes it
 
 Into the resource map (bypasses transport / codec):
-sites/<domain>/*.md (already Markdown) ─► site collection: domain → pages
+sites/<domain>/*.md (already Markdown) ─► site collection: domain → logical path folders → pages
                                          └─► resource map ─► sidecar (visible next turn)
 
 A person's entry (bypasses transport / codec):
 site entry (title + URL) ─► view host ─► WebContentsView navigation ─► live view (the real page)
 ```
 
-| Step      | Browser                             | Plugin pipeline                                                     |
-| --------- | ----------------------------------- | ------------------------------------------------------------------- |
-| Fetch     | Navigation                          | transport                                                           |
-| Interpret | The site itself (server + engine)   | codec                                                               |
-| Structure | Two-level collection: domain → page | store                                                               |
-| Selection | None: a single path                 | Two-level bindings `(transport, mime)` → `(transport, mime, codec)` |
-| Write     | Automation drives the site UI       | Write session: draft → encode → commit                              |
+| Step      | Browser                            | Plugin pipeline                                                     |
+| --------- | ---------------------------------- | ------------------------------------------------------------------- |
+| Fetch     | Navigation                         | transport                                                           |
+| Interpret | The site itself (server + engine)  | codec                                                               |
+| Structure | Tree: domain → path folders → page | store                                                               |
+| Selection | None: a single path                | Two-level bindings `(transport, mime)` → `(transport, mime, codec)` |
+| Write     | Automation drives the site UI      | Write session: draft → encode → commit                              |
 
 - **Shared session**: all web tabs share one browser session, so login state, cookies and cache stay consistent; temporary tabs and organised site content are the same origin.
 - **Direct navigation**: opening a page means the view host tells the WebContentsView to navigate; no prefetch, no decoding, no ref produced, no change subscription.
 - **Snapshots skip transport / codec**: what the browser hands over is already Markdown and is registered as a document directly, with no interpretation step of its own; searching and sidecar reads use the same path as local documents.
-- **People see the live page, the sidecar sees the projection**: a sidebar site entry shows the snapshot's page title and URL; opening it navigates the live view to that URL (activating the tab if it is already open). The Markdown snapshot (body + accessibility structure) serves only the sidecar and the resource map and is not a reading surface for people.
+- **People see the live page, the sidecar sees the projection**: a sidebar site entry shows the snapshot's page title and URL; a regular URL page opens in the live view at that URL (activating the tab if it is already open), while a same-URL SPA screen has no navigable address and opens its snapshot instead. The Markdown snapshot (body + accessibility structure) serves the sidecar and the resource map.
 - **Snapshots live in an app-managed space**: site content is written under the application-managed `sites/<domain>/`, written only by the browser; the user does not edit it, so there is no “external change” semantics and it does not enter the write queue.
-- **Layered into the map**: a domain is a collection group and a page is an entry; the resource map is injected as two levels — “site → page” — so the sidecar does not receive a flat list of refs.
+- **Page identity = real URL + logical route**: sites group by `host[:port]` (different ports on the same host are different sites); a regular page derives its route from URL pathname segments; a same-URL iframe SPA screen appends a logical route (click path) from menu navigation. Snapshots form a tree of “domain → logical path folders → pages”, and the resource map is injected along that tree.
 - **Allowlisted domain = collected domain**: multiple pages under a domain are converted to Markdown by the render consumer and enter the collection; anything outside the list stays a temporary tab, is not written and never enters the resource map.
-- **Automation = CDP actions + injected extraction**: click / type / back go through `webContents.debugger` `Input.*`, screenshots through `Page.captureScreenshot`; body text (Readability), accessibility structure and interactivity markers come from injected traversal — all built-in modules of the browser capability, shipped with the app, requiring no cooperation from the page.
+- **Automation = CDP actions + injected extraction**: click / type / back go through `webContents.debugger` `Input.*`, screenshots through `Page.captureScreenshot`; body text (Readability), accessibility structure and interactivity markers come from injected traversal that also walks same-origin iframes (login forms and shell pages keep their content in child frames) — all built-in modules of the browser capability, shipped with the app, requiring no cooperation from the page.
 - **Injection does not alter the site**: extraction and marker layers take effect inside the page and are reverted on close, leaving no persistent side effect; the page still has no bridge and no Node.
 - **Automation is sidecar-only**: `browser_*` is the only entry; pages, plugins and commands do not expose this layer. People operate the live view directly, and the tool layer depends only on the action contract.
 - **No edit**: a web page has no draft or encoding step; writes happen only inside the site.
@@ -312,6 +312,7 @@ One site page maps to one Markdown file, written in three parts at once:
 ---
 url: https://example.com/reports/2026-q1
 title: Q1 2026 business review
+route: ["reports", "2026-q1"]        # only same-URL SPA screens need an explicit route
 excerpt: Revenue, cost and gross margin by quarter……
 domain: example.com
 capturedAt: 2026-04-02T09:31:00Z
@@ -326,13 +327,13 @@ button "Export"            button.export
 table  "Quarterly compare" table:nth-of-type(1)
 ```
 
-| Part          | Content                                                                     | Used by                                            |
-| ------------- | --------------------------------------------------------------------------- | -------------------------------------------------- |
-| Front matter  | `url` · Readability `title` / `excerpt` · `domain` · `capturedAt`           | Collection rows (title + URL), open target, dedupe |
-| Body          | Markdown body extracted by Readability                                      | Sidecar context, search                            |
-| Accessibility | role · name · selector of landmarks / heading levels / interactive elements | Automation targeting, structure verification       |
+| Part          | Content                                                                                   | Used by                                                     |
+| ------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Front matter  | `url` · Readability `title` / `excerpt` · `route` (SPA screens) · `domain` · `capturedAt` | Collection rows (title + URL), open target, identity dedupe |
+| Body          | Markdown body extracted by Readability                                                    | Sidecar context, search                                     |
+| Accessibility | role · name · selector of landmarks / heading levels / interactive elements               | Automation targeting, structure verification                |
 
-- **File name = path slug + URL hash**: re-capturing the same URL overwrites the same file, no copies.
+- **File name = last path/route segment slug + identity hash**: regular pages dedupe by URL + pathname (re-capturing the same URL overwrites the same file); SPA screens with a logical route dedupe by full route and never overwrite each other.
 - **The body is a projection, not the source**: it is never used for write-back and is not a reading surface for people; site content is changed only on the site, and people look at the live page.
 - **The accessibility section is an index**: the sidecar takes only the body by default and reads the tail when it needs to target or verify structure.
 - **Each part has an owner**: `url` is the only proof for returning to the online page; Readability provides readable body and summary; the accessibility structure lets automation avoid guessing positions visually.

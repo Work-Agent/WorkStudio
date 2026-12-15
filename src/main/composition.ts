@@ -188,7 +188,7 @@ export function registerSystemModules(
         options.cache.list().map((doc) => ({
           ...doc,
           title: snapshotTitle(doc),
-          ref: doc.fileRef ?? options.cache.refOf(doc.url),
+          ref: doc.fileRef ?? options.cache.refOf(doc.url, doc.route),
         })),
       pluginIconFor,
     ),

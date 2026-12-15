@@ -6,6 +6,7 @@
  */
 
 import { net } from 'electron';
+import { snapshotIdentity, urlRouteOf } from '../../../shared/snapshots.ts';
 import { notImplemented } from '../../contract.ts';
 import {
   discoverPages,
@@ -50,8 +51,15 @@ export interface BrowserCaptureView {
   title: string;
   excerpt: string;
   html: string;
+  text: string;
   markdown: string;
   icon: string;
+  /** 任一可读子帧里有可见密码框：登录页判据，跨 iframe 壳页面也认得出。 */
+  login: boolean;
+  /** 同源子帧的地址与 HTML：链接按各自 base 解析。 */
+  frames: Array<{ url: string; html: string }>;
+  /** 逻辑路由：缺省 = URL pathname 分段；同 URL 的 SPA 屏带菜单路径后缀。 */
+  route?: string[];
 }
 
 /** 页面上的一个图片候选：`pageUrl` 是出处，`alt` 常可当图注。 */
@@ -95,8 +103,8 @@ export type CrawlPageHandler = (
 export interface CrawlOptions {
   workspaceId?: string;
   report?: (progress: CrawlProgress) => void;
-  /** 快照库里已经收录的页面：开始采集时就并进「已见」集合，不再排队。 */
-  collected?: Iterable<string>;
+  /** 快照库里已经收录的页面（含 SPA 屏的 route）：开始采集时就并进「已见」集合。 */
+  collected?: Iterable<{ url: string; route?: string[] }>;
 }
 
 interface CrawlSession {
@@ -132,12 +140,6 @@ interface CrawlSession {
 }
 
 /**
- * 登录页判据：页面里有密码输入框。这是采集自己的能力——登录页没有内容可采，
- * 只能停下来等人；搜索 / 筛选这类普通表单不算。
- */
-const LOGIN_FORM = /<input[^>]+type=["']password["']/i;
-
-/**
  * 采集进入一个页面的结果。login 表示停在登录页等人：页面不采集，队列不动。
  */
 type PageEntry =
@@ -151,6 +153,11 @@ type PageEntry =
  */
 const EXPLORE_CLICKS = 200;
 const EXPLORE_TOTAL = 400;
+
+/** 空壳页最多等多久再判定：壳页面 / 慢登录页的正文常晚于 load 几秒才出现。 */
+const SPARSE_PAGE_WAIT_MS = 10_000;
+/** 少于这个字数算「空壳」：短标题（如「登录」）不算正文，要等表单/内容挂出来。 */
+const SPARSE_TEXT_LENGTH = 5;
 
 /** 页面上的一个菜单候选：见 `listInteractive`。 */
 interface NavCandidate {
@@ -520,8 +527,11 @@ export class BrowserCapability {
       title: page.title,
       excerpt: page.excerpt,
       html: page.html,
+      text: page.text,
       markdown: page.markdown,
       icon: page.icon,
+      login: page.login,
+      frames: page.frames,
     };
   }
 
@@ -566,8 +576,8 @@ export class BrowserCapability {
     // 已收录的页面先进「已见」集合：入队时同一个 set 就顺带挡掉了重复采集。
     const seen = new Set<string>();
     const captured = new Set<string>();
-    for (const url of options.collected ?? []) {
-      const key = pageKeyOf(url) ?? url;
+    for (const item of options.collected ?? []) {
+      const key = snapshotIdentity(item.url, item.route);
       seen.add(key);
       captured.add(key);
     }
@@ -704,7 +714,7 @@ export class BrowserCapability {
       }
       // 站点把这一页重定向回了已经采过的页面（典型：详情页换个 ?id=… 还是同一张页）：
       // 不重复收录，也不占页数。
-      const key = pageKeyOf(entry.page.url) ?? entry.page.url;
+      const key = snapshotIdentity(entry.page.url, entry.page.route);
       if (session.captured.has(key)) {
         this.skipPage(session, loaded.url, '重定向到已采过的页面');
         continue;
@@ -738,12 +748,43 @@ export class BrowserCapability {
    * 采集进入页面：先认这一页是什么，再决定采还是等人。每个页面都走这里，
    * 所以采集途中任何一次跳登录页都会停下来。
    */
+  /**
+   * 抓当前页并等它「有内容」：壳页面 / 晚渲染的 SPA（登录页、控制台）常在
+   * load 之后几秒才挂出来；几乎没有正文时别急着定论，有限窗口内继续等。
+   */
+  private async captureSettled(
+    session: CrawlSession,
+  ): Promise<BrowserCaptureView> {
+    let page = await this.captureIn(session.windowId, session.tabId);
+    if (!page.login && page.text.trim().length < SPARSE_TEXT_LENGTH) {
+      const deadline = Date.now() + SPARSE_PAGE_WAIT_MS;
+      while (
+        !session.stopped &&
+        !page.login &&
+        page.text.trim().length < SPARSE_TEXT_LENGTH &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        page = await this.captureIn(session.windowId, session.tabId).catch(
+          () => page,
+        );
+      }
+      if (!session.stopped) {
+        await this.host?.waitForRender(session.windowId, session.tabId);
+        page = await this.captureIn(session.windowId, session.tabId).catch(
+          () => page,
+        );
+      }
+    }
+    return page;
+  }
+
   private async enterPage(session: CrawlSession): Promise<PageEntry> {
-    const page = await this.captureIn(session.windowId, session.tabId);
+    const page = await this.captureSettled(session);
     const origin = originOf(page.url);
     // 错误页 / chrome-error：没有可采的东西，也没法判定归属。
     if (!origin) return { type: 'skipped', reason: '页面没有加载出来' };
-    if (LOGIN_FORM.test(page.html)) {
+    if (page.login) {
       session.paused = true;
       this.emitCrawl(session, 'paused', '登录完成后点「继续采集」', 'login');
       return { type: 'login' };
@@ -760,8 +801,9 @@ export class BrowserCapability {
     session: CrawlSession,
     page: BrowserCaptureView,
   ): Promise<void> {
-    // 队列按页面身份记：同一路径的 query 变体不会再排进来。
-    const key = pageKeyOf(page.url) ?? page.url;
+    // 队列按页面身份记：同一路径的 query 变体不会再排进来；
+    // 同 URL 的 SPA 屏按 route 区分身份。
+    const key = snapshotIdentity(page.url, page.route);
     session.seen.add(key);
     session.captured.add(key);
     session.done += 1;
@@ -770,9 +812,17 @@ export class BrowserCapability {
       session.done,
       session.done + this.pendingOf(session),
     );
-    for (const link of linksOf(page.html, page.url)) {
-      this.enqueue(session, link.url, link.nav);
-    }
+    // 主文档 + 同源子帧各自按自己的地址解析链接，合并去重后入队。
+    const seen = new Set<string>();
+    const collectLinks = (html: string, base: string): void => {
+      for (const link of linksOf(html, base)) {
+        if (seen.has(link.url)) continue;
+        seen.add(link.url);
+        this.enqueue(session, link.url, link.nav);
+      }
+    };
+    collectLinks(page.html, page.url);
+    for (const frame of page.frames) collectLinks(frame.html, frame.url);
   }
 
   /**
@@ -816,7 +866,7 @@ export class BrowserCapability {
     }
     const page = entry.page;
     // 登录前这一页可能已经排过（停在登录态）：删掉身份，允许重新排队。
-    const key = pageKeyOf(page.url) ?? page.url;
+    const key = snapshotIdentity(page.url, page.route);
     session.seen.delete(key);
     if (!session.captured.has(key)) this.enqueue(session, page.url, true);
     // 登录之后的菜单是一个新的信息架构：允许重新点一遍。
@@ -872,7 +922,11 @@ export class BrowserCapability {
         session.clicks += 1;
         const point = await this.locate(session, leaf);
         if (!point) continue;
-        const before = await this.currentUrl(session);
+        const beforeUrl = await this.currentUrl(session);
+        const beforePage = await this.captureIn(
+          session.windowId,
+          session.tabId,
+        ).catch(() => null);
         await host.clickViewAt(
           session.windowId,
           session.tabId,
@@ -880,14 +934,87 @@ export class BrowserCapability {
           point.y,
         );
         await host.waitForRender(session.windowId, session.tabId);
-        const after = await this.currentUrl(session);
-        if (!after || after === before) continue;
         if (session.stopped) return found;
+        let afterUrl = await this.currentUrl(session);
+        let afterPage = await this.captureIn(
+          session.windowId,
+          session.tabId,
+        ).catch(() => null);
+        if (
+          beforePage !== null &&
+          afterUrl === beforeUrl &&
+          (afterPage === null ||
+            this.pageSignature(beforePage) === this.pageSignature(afterPage))
+        ) {
+          // 同 URL 的延迟换屏：有些 SPA 点击后先在原地等接口再换内容，
+          // 继续观察一个短窗口，别把还没渲染完的菜单当成没反应。
+          const deadline = Date.now() + 2000;
+          while (!session.stopped && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const nextUrl = await this.currentUrl(session);
+            const nextPage = await this.captureIn(
+              session.windowId,
+              session.tabId,
+            ).catch(() => null);
+            if (
+              nextPage !== null &&
+              this.pageSignature(beforePage) !== this.pageSignature(nextPage)
+            ) {
+              afterPage = nextPage;
+              afterUrl = nextUrl;
+              break;
+            }
+            if (nextUrl && nextUrl !== beforeUrl) {
+              afterUrl = nextUrl;
+              if (nextPage !== null) afterPage = nextPage;
+              break;
+            }
+          }
+        }
+        const urlChanged = Boolean(afterUrl) && afterUrl !== beforeUrl;
+        const contentChanged =
+          beforePage !== null &&
+          afterPage !== null &&
+          this.pageSignature(beforePage) !== this.pageSignature(afterPage);
+        if (!urlChanged && !contentChanged) continue;
         const entry = await this.enterPage(session);
         if (entry.type === 'login') return found;
         if (entry.type !== 'page') continue;
-        this.enqueue(session, entry.page.url, true);
-        found = true;
+        if (urlChanged) {
+          this.enqueue(session, entry.page.url, true);
+          found = true;
+          continue;
+        }
+        // 同一个 URL 下的 SPA 换屏（iframe 壳里的菜单）：没有新地址可导航，
+        // 按「URL 路径 + 点击的菜单标签」挂成一页虚拟路由，直接记录。
+        // 虚拟屏挂在真实 URL 所在目录下（与壳页面同级），菜单标签做叶子路由。
+        const route = [...urlRouteOf(entry.page.url).slice(0, -1), leaf.label];
+        const page: BrowserCaptureView = {
+          ...entry.page,
+          route,
+          title: leaf.label || entry.page.title,
+        };
+        const key = snapshotIdentity(page.url, page.route);
+        if (!session.seen.has(key) && !session.captured.has(key)) {
+          await this.recordPage(session, page);
+          found = true;
+        }
+        // 金蝶这类点开菜单后原菜单会消失：回种子页恢复菜单树再点下一项。
+        if (
+          !session.stopped &&
+          !session.paused &&
+          session.done + this.pendingOf(session) < session.max
+        ) {
+          await this.navigateIn(session.windowId, session.tabId, session.seed);
+          await host.waitForLoad(
+            session.windowId,
+            session.tabId,
+            session.seed,
+            8000,
+          );
+          await host.waitForRender(session.windowId, session.tabId);
+          await this.captureSettled(session);
+        }
         continue;
       }
       // 没有可点的叶子：展开下一个子菜单。
@@ -930,6 +1057,11 @@ export class BrowserCapability {
       if (revealed.length === 0) finished.add(parent.key);
     }
     return found;
+  }
+
+  /** 页面内容签名：判断同 URL 点击后界面是否真的换了。 */
+  private pageSignature(page: BrowserCaptureView): string {
+    return `${page.url}\u0000${page.title}\u0000${page.text}\u0000${page.markdown}`;
   }
 
   /** 元素中心的视口坐标：页面只负责定位，输入交给宿主。 */

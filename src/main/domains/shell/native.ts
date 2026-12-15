@@ -1281,6 +1281,8 @@ export class ShellHost {
     text: string;
     markdown: string;
     icon: string;
+    login: boolean;
+    frames: Array<{ url: string; html: string }>;
   }> {
     // 提取脚本跑在页面里：DOM、可见文本与 Markdown 一次取回。
     return this.evaluateView(windowId, id, `(${capturePage.toString()})()`);

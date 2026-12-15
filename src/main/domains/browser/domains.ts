@@ -254,7 +254,7 @@ export function defineCaptureResources(
 
 function hostOfUrl(value: string): string {
   try {
-    return new URL(value).hostname;
+    return new URL(value).host;
   } catch {
     return value;
   }
@@ -271,6 +271,7 @@ export function defineWebResource(
     ref?: string,
     /** 发起方窗口的工作区；缺省（助手 / 服务发起）由调用方落默认工作区。 */
     workspaceId?: string,
+    route?: readonly string[],
   ) => Promise<{ ref: string }>,
   removeSite?: (domain: string) => Promise<void>,
 ): void {
@@ -299,6 +300,70 @@ export function defineWebResource(
     cache: cache.directory,
     ...(crawl ? { crawl } : {}),
   }));
+
+  /** 启动一次站点采集：命令立刻返回，进度靠 `web/web` 快照跟着看。 */
+  const startCrawl = (
+    rawUrl: string,
+    rawMax: unknown,
+    ctx: CommandContext,
+  ): { started: boolean } => {
+    if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
+    if (!save) throw new CallFailure('failed', '工作区写入未接入');
+    if (crawl?.status === 'running' || crawl?.status === 'paused') {
+      throw new CallFailure('failed', '已有采集任务在运行');
+    }
+    const writer = writerOf(ctx);
+    const url = rawUrl;
+    const max = Math.min(Math.max(Number(rawMax) || 50, 1), 200);
+    // 已经有快照的页面不再抓：再次采集就是接着上次继续。
+    // 采集侧按页面身份（不看 query；同 URL 的 SPA 屏看路由）并进「已见」集合。
+    const collected = cache.list().map((doc) => ({
+      url: doc.url,
+      ...(doc.route ? { route: doc.route } : {}),
+    }));
+    // 采集是持续过程：命令立刻返回，进度靠 `web/web` 快照跟着看，
+    // 否则卡在登录页时会连调用方的 Promise 一起挂住。
+    void browser
+      .crawl(
+        url,
+        max,
+        async (page, done, total) => {
+          await cache.save({
+            url: page.url,
+            title: page.title,
+            markdown: page.markdown,
+            ...(page.excerpt ? { excerpt: page.excerpt } : {}),
+            capturedAt: Date.now(),
+            ...(page.icon ? { icon: page.icon } : {}),
+            ...(page.route ? { route: page.route } : {}),
+          });
+          const file = await save(page.url, undefined, writer, page.route);
+          cache.attachFile(page.url, file.ref, page.route);
+          if (crawl) crawl = { ...crawl, done, total };
+          resource.publish();
+        },
+        {
+          workspaceId: writer,
+          report: (progress) => {
+            crawl = progress;
+            resource.publish();
+          },
+          collected,
+        },
+      )
+      .catch((error: unknown) => {
+        crawl = {
+          url,
+          domain: hostOfUrl(url),
+          done: crawl?.done ?? 0,
+          total: crawl?.total ?? max,
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        };
+        resource.publish();
+      });
+    return { started: true };
+  };
   resource.command('list', {
     summary: '列出网页快照缓存',
     args: {},
@@ -308,8 +373,13 @@ export function defineWebResource(
         for (const doc of cache.list()) {
           if (doc.fileRef) continue;
           try {
-            const file = await save(doc.url, undefined, writerOf(ctx));
-            cache.attachFile(doc.url, file.ref);
+            const file = await save(
+              doc.url,
+              undefined,
+              writerOf(ctx),
+              doc.route,
+            );
+            cache.attachFile(doc.url, file.ref, doc.route);
           } catch {
             /* 写不进去就保留旧地址，读取不受影响 */
           }
@@ -319,25 +389,40 @@ export function defineWebResource(
         url: doc.url,
         title: snapshotTitle(doc),
         capturedAt: doc.capturedAt,
-        ref: doc.fileRef ?? cache.refOf(doc.url),
+        ref: doc.fileRef ?? cache.refOf(doc.url, doc.route),
         ...(doc.icon ? { icon: doc.icon } : {}),
+        ...(doc.route ? { route: doc.route } : {}),
       }));
     },
   });
   resource.command('doc', {
     summary: '读取一份快照的正文',
-    args: { url: { type: 'string', required: true } },
+    args: {
+      url: { type: 'string' },
+      ref: { type: 'string' },
+    },
     run: async (input) => {
-      const doc = await cache.get(String(input.url));
+      const ref = typeof input.ref === 'string' ? input.ref : '';
+      const doc = ref
+        ? cache.docByRef(ref)
+        : typeof input.url === 'string'
+          ? await cache.get(input.url)
+          : null;
       if (!doc) throw new CallFailure('not_found', '没有网页快照');
       return doc;
     },
   });
   resource.command('remove', {
     summary: '删除网页快照',
-    args: { url: { type: 'string', required: true } },
+    args: {
+      url: { type: 'string' },
+      ref: { type: 'string' },
+    },
     run: (input) => {
-      cache.remove(String(input.url));
+      const ref = typeof input.ref === 'string' ? input.ref : '';
+      const doc = ref ? cache.docByRef(ref) : null;
+      if (doc) cache.removeDoc(doc);
+      else if (typeof input.url === 'string') cache.remove(input.url);
       resource.publish();
       return null;
     },
@@ -348,59 +433,40 @@ export function defineWebResource(
       url: { type: 'string', required: true },
       max: { type: 'number' },
     },
-    run: (input, ctx) => {
+    run: (input, ctx) => startCrawl(String(input.url), input.max, ctx),
+  });
+  /**
+   * 重新采集：先清掉要刷新的旧快照，再按同一地址重跑采集。
+   *   - 传 ref：只刷新这一条（虚拟 SPA 屏按 route 身份单独重抓）；
+   *   - 传 reset: true：清空该域名全部快照后整站重采。
+   */
+  resource.command('recrawl', {
+    summary: '重新采集快照 / 站点（忽略已收录状态）',
+    args: {
+      url: { type: 'string', required: true },
+      ref: { type: 'string' },
+      reset: { type: 'boolean' },
+      max: { type: 'number' },
+    },
+    run: async (input, ctx) => {
       if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
       if (!save) throw new CallFailure('failed', '工作区写入未接入');
       if (crawl?.status === 'running' || crawl?.status === 'paused') {
         throw new CallFailure('failed', '已有采集任务在运行');
       }
-      const writer = writerOf(ctx);
       const url = String(input.url);
-      const max = Math.min(Math.max(Number(input.max) || 50, 1), 200);
-      // 已经有快照的页面不再抓：再次采集就是接着上次继续。
-      // 采集侧按页面身份（不看 query）并进自己的「已见」集合。
-      const collected = cache.list().map((doc) => doc.url);
-      // 采集是持续过程：命令立刻返回，进度靠 `web/web` 快照跟着看，
-      // 否则卡在登录页时会连调用方的 Promise 一起挂住。
-      void browser
-        .crawl(
-          url,
-          max,
-          async (page, done, total) => {
-            await cache.save({
-              url: page.url,
-              title: page.title,
-              markdown: page.markdown,
-              ...(page.excerpt ? { excerpt: page.excerpt } : {}),
-              capturedAt: Date.now(),
-              ...(page.icon ? { icon: page.icon } : {}),
-            });
-            const file = await save(page.url, undefined, writer);
-            cache.attachFile(page.url, file.ref);
-            if (crawl) crawl = { ...crawl, done, total };
-            resource.publish();
-          },
-          {
-            workspaceId: writer,
-            report: (progress) => {
-              crawl = progress;
-              resource.publish();
-            },
-            collected,
-          },
-        )
-        .catch((error: unknown) => {
-          crawl = {
-            url,
-            domain: hostOfUrl(url),
-            done: crawl?.done ?? 0,
-            total: crawl?.total ?? max,
-            status: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          };
-          resource.publish();
-        });
-      return { started: true };
+      if (input.reset === true) {
+        const domain = hostOfUrl(url);
+        cache.removeDomain(domain);
+        await removeSite?.(domain);
+      } else if (typeof input.ref === 'string') {
+        const ref = input.ref;
+        const doc = cache.docByRef(ref);
+        if (!doc) throw new CallFailure('not_found', `没有这条快照：${ref}`);
+        cache.removeDoc(doc);
+      }
+      resource.publish();
+      return startCrawl(url, input.max, ctx);
     },
   });
   resource.command('crawlResume', {
@@ -448,6 +514,7 @@ export function defineWebResource(
     const page = workspaceId
       ? await browser.captureIn(workspaceId, tabId)
       : await browser.capture(tabId);
+    const route = page.route;
     const saved = await cache.save({
       url: page.url,
       title: page.title,
@@ -455,12 +522,13 @@ export function defineWebResource(
       ...(page.excerpt ? { excerpt: page.excerpt } : {}),
       capturedAt: Date.now(),
       ...(page.icon ? { icon: page.icon } : {}),
+      ...(route ? { route } : {}),
     });
     if (save) {
-      const file = await save(page.url, undefined, workspaceId);
-      cache.attachFile(page.url, file.ref);
+      const file = await save(page.url, undefined, workspaceId, route);
+      cache.attachFile(page.url, file.ref, route);
       resource.publish();
-      const doc = await cache.get(page.url);
+      const doc = await cache.get(page.url, route);
       return { ref: doc ? cache.refOfDoc(doc) : file.ref };
     }
     resource.publish();

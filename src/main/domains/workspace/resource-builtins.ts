@@ -18,8 +18,11 @@ import {
   fileRef,
   makeResourceGroup,
 } from './resource-tree.ts';
-import type { SnapshotEntry } from '../../../shared/snapshots.ts';
-import { groupSnapshots } from '../../../shared/snapshots.ts';
+import type {
+  SnapshotEntry,
+  SnapshotTreeNode,
+} from '../../../shared/snapshots.ts';
+import { groupSnapshots, isVirtualRoute } from '../../../shared/snapshots.ts';
 import type { ResourceContext, ResourceGroupRegistry } from './resources.ts';
 
 export interface SystemResourceDeps {
@@ -144,19 +147,37 @@ export function registerSystemResources(
   resources.register(settingsDefinition, () => settingsGroup(deps), 'system');
 }
 
-/** 每采集过一个站点就是一棵根树：域名做组名与图标，页面直接挂在下面。 */
+function snapshotNode(node: SnapshotTreeNode): ResourceNode {
+  if (node.kind === 'folder') {
+    return {
+      key: `web-dir:${node.key}`,
+      type: 'dir',
+      title: node.label,
+      meta: { folder: node.key },
+      children: (node.children ?? []).map(snapshotNode),
+    };
+  }
+  const item = node.entry;
+  if (!item) throw new Error(`快照节点缺少条目：${node.key}`);
+  return {
+    key: `web:${item.ref}`,
+    type: 'item',
+    title: item.title || item.url,
+    subtitle: item.url,
+    ...(item.icon ? { icon: item.icon } : {}),
+    // 普通 URL 页点开实时网页；同 URL 的 SPA 屏没有可导航地址，点开它的快照。
+    meta: isVirtualRoute(item)
+      ? { ref: item.ref, url: item.url }
+      : { url: item.url },
+    actions: ['open'],
+  };
+}
+
+/** 每采集过一个站点就是一棵树：域名做组名与图标，页面按逻辑路由挂在下面。 */
 async function sitesGroup(deps: SystemResourceDeps): Promise<ResourceGroup[]> {
   const entries = deps.snapshots?.() ?? [];
   return groupSnapshots(entries).map((group) => {
-    const roots: ResourceNode[] = group.items.map((item) => ({
-      key: `web:${item.url}`,
-      type: 'item',
-      title: item.title || item.url,
-      subtitle: item.url,
-      ...(item.icon ? { icon: item.icon } : {}),
-      meta: { url: item.url },
-      actions: ['open'],
-    }));
+    const roots: ResourceNode[] = group.tree.map(snapshotNode);
     const icon = group.items.find((item) => item.icon)?.icon ?? 'globe';
     return {
       id: `sites:${group.domain}`,
