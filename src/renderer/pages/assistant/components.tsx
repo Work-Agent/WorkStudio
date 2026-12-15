@@ -11,6 +11,7 @@ import {
   MoveDiagonal2,
 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
+import { assessmentBubble } from './assessment-prompt.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
 import { WebSteps } from './web-steps.tsx';
@@ -236,7 +237,11 @@ export function MessageRow({
               ))}
             </div>
           )}
-          {body && <div className="whitespace-pre-wrap">{body}</div>}
+          {body && (
+            <div className="whitespace-pre-wrap break-words">
+              {assessmentBubble(body)}
+            </div>
+          )}
         </div>
       </div>
     );

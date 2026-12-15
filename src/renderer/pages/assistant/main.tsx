@@ -8,6 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { AssessmentRequest } from './AssessmentRequest.tsx';
 import { createRoot } from 'react-dom/client';
 import {
   BookOpen,
@@ -1392,6 +1393,16 @@ function Assistant() {
         </div>
       )}
 
+      <AssessmentRequest
+        available={skills.some((skill) => skill.name === 'ledger-today')}
+        busy={
+          streaming ||
+          Boolean(agent?.isStreaming) ||
+          !agent?.configured ||
+          loginRequired
+        }
+        skills={selectedSkills}
+      />
       {/* 输入区：单卡片（textarea + 工具栏） */}
       <div
         className={`shrink-0 px-4 pb-4 pt-1 flex flex-col ${

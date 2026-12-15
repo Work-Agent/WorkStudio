@@ -7,6 +7,7 @@ export const todosRef = 'dingtalk-oa://ledger/todos';
 const groups = [
   ['approval', '钉钉审批'],
   ['finance', '财务报销'],
+  ['assessment', '智能考核'],
   ['attendance', '考勤事项'],
   ['other', '其他待办'],
 ] as const;
@@ -14,7 +15,12 @@ type Category = (typeof groups)[number][0];
 type Summary =
   | {
       state: 'ready' | 'partial';
-      counts: Record<Category | 'today' | 'overdue', number>;
+      counts: Record<
+        Exclude<Category, 'assessment'> | 'today' | 'overdue',
+        number
+      > & {
+        assessment?: number;
+      };
     }
   | { state: 'loading' | 'disconnected' | 'unavailable' };
 
@@ -106,7 +112,8 @@ export function DingTodos({
   const summary = useSummary();
   const counts = 'counts' in summary ? summary.counts : undefined;
   const disconnected = summary.state === 'disconnected';
-  const total = counts && groups.reduce((sum, [key]) => sum + counts[key], 0);
+  const total =
+    counts && groups.reduce((sum, [key]) => sum + (counts[key] ?? 0), 0);
   const status = disconnected
     ? '连接钉钉'
     : summary.state === 'loading'
@@ -165,10 +172,17 @@ export function DingTodos({
         <div className="ding-groups">
           {groups.map(
             ([key, label]) =>
-              counts[key] > 0 && (
+              (counts[key] ?? 0) > 0 && (
                 <button
                   key={key}
-                  onClick={() => open(todosRef + '/' + key, label)}
+                  onClick={() =>
+                    open(
+                      key === 'assessment'
+                        ? 'dingtalk-oa://ledger/assessments'
+                        : todosRef + '/' + key,
+                      label,
+                    )
+                  }
                 >
                   {label} <b>{counts[key]}</b>
                 </button>
