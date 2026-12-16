@@ -10,6 +10,7 @@
 import type { Log } from './context.ts';
 import type { PluginCredentials } from './credentials.ts';
 import type { PluginPages } from './pages.ts';
+import type { PluginViews } from './views.ts';
 
 export interface SecretsAvailability {
   available: boolean;
@@ -62,5 +63,7 @@ export interface PluginScope {
   readonly files: PluginFiles;
   /** 打开插件自己的页面；不能打开其他插件或宿主页面。 */
   readonly pages: PluginPages;
+  /** 本插件标签的列表与生命周期事件；看不到其他插件与宿主的标签。 */
+  readonly views: PluginViews;
   readonly log: Log;
 }

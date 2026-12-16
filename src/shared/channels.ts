@@ -6,6 +6,8 @@ export const BRIDGE_CHANNELS = {
   notify: 'workstudio:notify',
   update: 'workstudio:update',
   fileToken: 'workstudio:file-token',
+  /** 页面钩子：登记 onClose、上报收尾完成，以及宿主下发的关闭 / 可见性通知。 */
+  viewHook: 'workstudio:view-hook',
 } as const;
 
 /** 窗口 → 渲染层的工作区绑定；窗口与工作区 1:1，值即该窗口的 wsId。 */

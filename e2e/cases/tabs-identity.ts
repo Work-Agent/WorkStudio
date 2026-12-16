@@ -107,7 +107,7 @@ export default defineCase({
             'shell',
             resource,
             'close',
-            { id },
+            { id, reason: 'user' },
           );
           if (!closed.ok) throw new Error(closed.error.message);
           await window.workStudio.subscribe('shell', resource);

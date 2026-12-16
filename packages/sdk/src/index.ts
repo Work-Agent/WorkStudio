@@ -88,5 +88,13 @@ export type {
   PluginPageSurface,
   PluginPages,
 } from './pages.ts';
+export type {
+  PluginView,
+  PluginViewChange,
+  PluginViewCloseReason,
+  PluginViewEvent,
+  PluginViews,
+  PluginViewType,
+} from './views.ts';
 export { locator } from './command.ts';
 export { definePlugin } from './contribution.ts';

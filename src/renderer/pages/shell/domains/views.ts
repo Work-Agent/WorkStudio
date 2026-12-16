@@ -72,7 +72,7 @@ export function useViewCommands(): (
         case 'views.activate':
           return send('activate', { id });
         case 'views.close':
-          return send('close', { id });
+          return send('close', { id, reason: 'user' });
         case 'views.togglePin':
           return send('pin', { id });
         case 'views.move':
@@ -86,13 +86,13 @@ export function useViewCommands(): (
           );
           return;
         case 'views.closeOthers':
-          return send('closeOthers', { id });
+          return send('closeOthers', { id, reason: 'user' });
         case 'views.closeToLeft':
-          return send('closeLeft', { id });
+          return send('closeLeft', { id, reason: 'user' });
         case 'views.closeToRight':
-          return send('closeRight', { id });
+          return send('closeRight', { id, reason: 'user' });
         case 'views.closeAll':
-          return send('closeAll');
+          return send('closeAll', { reason: 'user' });
         case 'views.goBack':
           return send('goBack', { id });
         case 'views.goForward':

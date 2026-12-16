@@ -12,6 +12,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { AskAnswer, AskRequest } from '../../../../shared/types.ts';
+import type { PluginView } from '@work-studio/sdk';
 import type { BrowserTabsView } from '../../browser/capability.ts';
 import type { ToolSurface } from '../tools.ts';
 
@@ -165,6 +166,17 @@ export function createAgentToolsExtension(
       execute: async (_id, input) => {
         const answer = await ask(input as AskRequest);
         return text(answer, answer);
+      },
+    }),
+    defineTool({
+      name: 'tabs',
+      label: '列出标签',
+      description:
+        'List every tab open in this window: id, type, title, address and which one is active. Web pages, plugin pages and system pages are all included. Use it to see what the user has open; read a page with the tool that matches its type.',
+      parameters: Type.Object({}),
+      execute: async () => {
+        const views = tools.tabs(workspaceId);
+        return text(formatViews(views), views);
       },
     }),
     defineTool({
@@ -470,8 +482,30 @@ export function createAgentToolsExtension(
       )
         event.headers['X-Titan-Client'] = 'desktop';
     });
+    // 请求级标签快照：只随这一次调用发出，不进 transcript，也不触发回合。
+    pi.on('context_with_system', (event) => ({
+      messages: [
+        ...event.messages,
+        {
+          role: 'system' as const,
+          content: `当前窗口打开的标签（★ 为活动标签；仅本次请求的快照）：\n${formatViews(tools.tabs(workspaceId))}`,
+          timestamp: Date.now(),
+        },
+      ],
+    }));
     for (const tool of definitions) pi.registerTool(tool);
   };
+}
+
+/** 窗口标签的可读投影：★ 标活动标签，类型与地址照实列。 */
+function formatViews(views: readonly PluginView[]): string {
+  if (views.length === 0) return '(没有打开的标签)';
+  return views
+    .map(
+      (view) =>
+        `${view.active ? '★' : ' '} ${view.id} · ${view.viewType} · ${view.title}${view.url ? ` · ${view.url}` : ''}`,
+    )
+    .join('\n');
 }
 
 /** 标签列表的可读投影：★ 标活动标签，其余字段照实列。 */

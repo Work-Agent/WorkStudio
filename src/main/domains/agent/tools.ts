@@ -6,7 +6,7 @@
  * 没有 write / edit / open / command：写走命令，导航归页面。
  */
 
-import type { ResourceAccess } from '@work-studio/sdk';
+import type { PluginView, ResourceAccess } from '@work-studio/sdk';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, resolve } from 'node:path';
@@ -110,6 +110,11 @@ const TOOLS: readonly ToolInfo[] = [
     write: false,
   },
   {
+    name: 'tabs',
+    summary: '列出当前窗口的全部标签（含插件页与系统页）',
+    write: false,
+  },
+  {
     name: 'browser_open',
     summary: '打开网页（或按快照步骤重放已保存的操作屏）',
     write: false,
@@ -138,6 +143,8 @@ export class ToolSurface implements ResourceAccess {
   private skillOwners: () => readonly string[] = () => [];
   /** 授权卡：组合根在 agent 模块装配完成后回填。 */
   private permission: PermissionPort | null = null;
+  /** 壳层标签投影：组合根在 shell 模块就绪后回填。 */
+  private viewPort: (() => PluginView[]) | null = null;
   /** 取数面：与页面 bridge、插件上下文同一份实现。 */
   private readonly access: TransportAccess;
 
@@ -166,6 +173,18 @@ export class ToolSurface implements ResourceAccess {
   /** 授权卡由 agent 模块持有：工具面只发起请求，不管理卡片状态。 */
   bindPermission(permission: PermissionPort | null): void {
     this.permission = permission;
+  }
+
+  /** 标签状态归壳层：工具面只读这一份投影，不自己解释视图。 */
+  bindViews(list: () => PluginView[]): void {
+    this.viewPort = list;
+  }
+
+  /** 会话所在窗口的全部标签：网页、插件内容页与系统页都在。 */
+  tabs(workspaceId: string): PluginView[] {
+    return (this.viewPort?.() ?? []).filter(
+      (view) => view.windowId === workspaceId,
+    );
   }
 
   list(): readonly ToolInfo[] {

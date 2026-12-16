@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url';
 import { CallFailure } from '../../contract.ts';
 import { MAX_IMAGE_BYTES, imageMimeOf } from '../../transport/image-bytes.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
-import { AgentContext } from './context.ts';
 import type { ToolSurface } from './tools.ts';
 import type { SessionAgent } from './runtime/session-agent.ts';
 import type {
@@ -2153,69 +2152,4 @@ export function defineExtensionsResource(
       return result;
     },
   });
-}
-
-// ─── context ─────────────────────────────────────────────────
-
-export function contextResourceName(workspaceId: string): string {
-  return `${workspaceId}/context`;
-}
-
-/** 「助手看到什么」按工作区一份：cwd、打开的资源与当前选择。 */
-export function defineContextResources(
-  registry: DomainRegistry,
-  contexts: Map<string, AgentContext>,
-): {
-  ensure: (workspaceId: string) => void;
-  remove: (workspaceId: string) => void;
-} {
-  const define = (workspaceId: string): void => {
-    const domain = registry.define('agent');
-    const name = contextResourceName(workspaceId);
-    if (domain.resourceOf(name)) return;
-    let context = contexts.get(workspaceId);
-    if (!context) {
-      context = new AgentContext();
-      contexts.set(workspaceId, context);
-    }
-    const resource = domain.resource(name);
-    resource.snapshot(() => context.snapshot());
-    resource.command('opened', {
-      summary: '登记打开的资源',
-      args: { ref: { type: 'string', required: true } },
-      run: (input) => {
-        context.opened(String(input.ref));
-        resource.publish();
-        return context.snapshot();
-      },
-    });
-    resource.command('closed', {
-      summary: '移除打开的资源',
-      args: { ref: { type: 'string', required: true } },
-      run: (input) => {
-        context.closed(String(input.ref));
-        resource.publish();
-        return context.snapshot();
-      },
-    });
-    resource.command('select', {
-      summary: '设置当前选择',
-      args: { ref: { type: 'string' } },
-      run: (input) => {
-        context.select(
-          typeof input.ref === 'string' && input.ref ? input.ref : null,
-        );
-        resource.publish();
-        return context.snapshot();
-      },
-    });
-  };
-
-  return {
-    ensure: (workspaceId: string) => define(workspaceId),
-    remove: (workspaceId: string) => {
-      contexts.delete(workspaceId);
-      registry.define('agent').remove(contextResourceName(workspaceId));
-    },
-  };
 }

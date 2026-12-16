@@ -2,7 +2,7 @@
  * agent 模块：生命周期与依赖。
  *
  * 对外只暴露 `agent` 一个 Domain；sessions / skills / models / tools /
- * prompts / themes / thinking / extensions / context 都是该服务的 resource。
+ * prompts / themes / thinking / extensions 都是该服务的 resource。
  */
 
 import { app as electronApp, webContents, type WebContents } from 'electron';
@@ -44,7 +44,6 @@ import {
 import { SessionAgent } from './runtime/session-agent.ts';
 import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
-import { AgentContext } from './context.ts';
 import {
   applyActiveSkills,
   createExtensionsState,
@@ -60,7 +59,6 @@ import {
   defineSessionsResources,
   defineSkillsResource,
   defineThemesResource,
-  defineContextResources,
   defineToolsResource,
   reduceSessionFrame,
   sessionEntryOf,
@@ -115,11 +113,6 @@ export class AgentModule implements DomainModule {
   private pluginReloadTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly handledDialogs = new Set<string>();
   private readonly agents: SessionAgents;
-  private readonly contexts = new Map<string, AgentContext>();
-  private contextResources: {
-    ensure: (workspaceId: string) => void;
-    remove: (workspaceId: string) => void;
-  } | null = null;
   private app: AgentApp | null = null;
   private readonly reports: TitanReports;
   private readonly onCrash = (
@@ -431,7 +424,6 @@ export class AgentModule implements DomainModule {
       () => this.host(),
       () => this.packages,
     );
-    this.contextResources = defineContextResources(registry, this.contexts);
   }
 
   async start(): Promise<void> {
@@ -687,17 +679,11 @@ export class AgentModule implements DomainModule {
       this.registeredWorkspaces.delete(workspaceId);
       void this.agents.disposeWorkspace(workspaceId);
       resources.remove(workspaceId);
-      this.contextResources?.remove(workspaceId);
     }
     for (const meta of workspaces) {
       this.registeredWorkspaces.add(meta.id);
       this.restoreAttachments(meta.id);
       resources.ensure(meta.id);
-      this.contextResources?.ensure(meta.id);
-      const context = this.contexts.get(meta.id);
-      if (context && context.snapshot().cwd !== meta.path) {
-        context.setWorkspace(meta.path);
-      }
     }
     // 新窗口会立即订阅任务列表，先注册全部会话资源，再读取磁盘历史。
     for (const meta of workspaces) {
@@ -882,11 +868,6 @@ export class AgentModule implements DomainModule {
     this.thinking.levels = [];
     this.extensions.list = [];
     this.extensions.errors = [];
-    for (const workspaceId of Array.from(this.contexts.keys())) {
-      this.contextResources?.remove(workspaceId);
-    }
-    this.contexts.clear();
-    this.contextResources = null;
     this.restoredAttachments.clear();
     void this.agents.disposeAll();
     this.currentWorkspaceId = null;

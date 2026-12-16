@@ -133,7 +133,10 @@ test('同一插件在标签栏和收起的侧栏分组，列表选择和关闭�
       .getAttribute('data-tab');
     await shell.evaluate(async (id) => {
       const w = window.workStudio;
-      await w.command('shell', w.workspaceId + '/views', 'closeRight', { id });
+      await w.command('shell', w.workspaceId + '/views', 'closeRight', {
+        id,
+        reason: 'user',
+      });
     }, anchor);
     await expect(tabs.locator('[data-tab]')).toHaveCount(2);
     await expect

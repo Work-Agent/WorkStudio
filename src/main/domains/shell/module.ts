@@ -10,6 +10,7 @@ import {
  */
 
 import { readScenes, writeScene } from '../../platform/ui-state.ts';
+import type { PluginView } from '@work-studio/sdk';
 import type { StorageLayout } from '../../platform/paths.ts';
 import type { AppearanceStore } from '../../platform/appearance.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
@@ -39,10 +40,12 @@ import {
   defineNativeResource,
   definePagesResource,
   defineViewsResources,
+  summarizeView,
   viewResourceName,
   type SceneState,
   defineWindowsResource,
 } from './domains.ts';
+import { createViewEvents } from './view-events.ts';
 
 export interface ShellModuleOptions {
   protocols: Protocols;
@@ -56,6 +59,8 @@ export interface ShellModuleOptions {
 export class ShellModule implements DomainModule {
   readonly id = 'shell';
 
+  /** 标签生命周期事件的唯一出口：壳层收尾处产生，插件引擎与助手订阅。 */
+  readonly viewEvents = createViewEvents();
   private readonly windows = createWindowState();
   private readonly views = createViewState();
   private readonly layouts = createLayoutState();
@@ -96,6 +101,13 @@ export class ShellModule implements DomainModule {
     );
   }
 
+  /** 全部标签的摘要投影。 */
+  listViews(): PluginView[] {
+    return [...this.views.records].flatMap(([windowId, records]) =>
+      [...records.values()].map((record) => summarizeView(windowId, record)),
+    );
+  }
+
   attach(registry: DomainRegistry): void {
     this.registry = registry;
     defineWindowsResource(
@@ -113,6 +125,7 @@ export class ShellModule implements DomainModule {
       registry,
       this.views,
       this.options.host,
+      this.viewEvents,
       (windowId) => this.layoutResources?.refreshResourceLayout(windowId),
     );
     const storage = this.options.storage;
@@ -180,6 +193,19 @@ export class ShellModule implements DomainModule {
     if (!host || !registry) return;
     this.offs.push(
       host.onWindowClosed((id) => {
+        // 整窗关闭：标签随之消失，只发一次，不逐条发 closed。
+        const records = this.views.records.get(id);
+        if (records?.size) {
+          this.viewEvents.emit([
+            {
+              type: 'windowClosed',
+              windowId: id,
+              views: [...records.values()].map((record) =>
+                summarizeView(id, record),
+              ),
+            },
+          ]);
+        }
         this.windows.records.delete(id);
         this.layoutResources?.remove(id);
         this.viewResources?.remove(id);
@@ -223,7 +249,8 @@ export class ShellModule implements DomainModule {
         const records = this.views.records.get(windowId);
         const record = records?.get(viewId);
         if (!records || !record || record.url === url) return;
-        records.set(viewId, { ...record, url });
+        const next = { ...record, url };
+        records.set(viewId, next);
         this.registry
           ?.define('shell')
           .resourceOf(viewResourceName(windowId, viewId))
@@ -232,6 +259,13 @@ export class ShellModule implements DomainModule {
           ?.define('shell')
           .resourceOf(viewsResourceName(windowId))
           ?.publish();
+        this.viewEvents.emit([
+          {
+            type: 'updated',
+            view: summarizeView(windowId, next),
+            changed: ['address'],
+          },
+        ]);
       }),
       // 跟随系统时 state.theme 只能由平台事件刷新；显式 light/dark 忽略系统变化。
       host.onSystemThemeChanged((theme) => {

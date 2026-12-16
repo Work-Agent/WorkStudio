@@ -78,7 +78,7 @@ export default defineCase({
             'shell',
             `${String(window.workStudio.workspaceId)}/views`,
             'close',
-            { id },
+            { id, reason: 'user' },
           );
         }, viewId);
       }

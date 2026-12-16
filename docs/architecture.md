@@ -159,6 +159,12 @@ interface WorkStudioBridge {
     value?: unknown,
   ): void;
   onUpdate(listener: (update: DomainUpdate) => void): () => void;
+  /** 宿主回调：标签即将关闭，reason 为发起方；收尾跑完或到时限后销毁。 */
+  onClose(
+    handler: (reason: PluginViewCloseReason) => void | Promise<void>,
+  ): () => void;
+  /** 宿主回调：本标签的活动状态翻转。 */
+  onVisibilityChange(handler: (visible: boolean) => void): () => void;
 }
 ```
 
@@ -171,6 +177,8 @@ interface WorkStudioBridge {
 | `onUpdate`    | 推送        | 接收 snapshot / patch / event 帧                                |
 
 页面只能发 `(domain, resource, action)`，不能指定目标：`origin` 由主进程按发送方判定，页面无法冒充其它视图。
+
+两个页面钩子是宿主回调，不是订阅：页面不需要自己的 viewId，也拿不到标签列表。`onClose` 是通知而非拦截——宿主先通知页面收尾，收尾完成或到 1 秒时限后照常销毁。
 
 ### 3.2 地址空间
 
@@ -242,15 +250,15 @@ web ────────→ transport / cache（由 browser 模块承载）
 
 箭头表示“依赖谁”，只表达启动顺序与调用方向；跨服务不注入对方对象，只通过资源地址、命令或端口。
 
-| Domain（服务） | 聚合根 / 主要 resource                                                        | 读模型                                                                                                                                                                                                          |
-| -------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shell`        | `windows` · `appearance`                                                      | `<wsId>/layout` · `<wsId>/views` · `<wsId>/view/<id>` · `<wsId>/dialogs` · `<wsId>/notices` · `pages` · `menu` · `interaction` · `native`                                                                       |
-| `workspace`    | `registry`                                                                    | `<wsId>/resources` · `<wsId>/search` · `<wsId>/<ref>`                                                                                                                                                           |
-| `plugin`       | `installed` · `task`                                                          | `catalog`                                                                                                                                                                                                       |
-| `settings`     | `preferences` · `updates`                                                     | `pages` · `storage`                                                                                                                                                                                             |
-| `browser`      | `policy`                                                                      | `<wsId>/tabs` · `<wsId>/automation` · `<wsId>/capture`                                                                                                                                                          |
-| `web`          | `web`（快照资源）                                                             | —                                                                                                                                                                                                               |
-| `agent`        | `skills` · `provider/<id>` · `provider/<id>/models` · `model/<provider>/<id>` | `<wsId>/sessions`（`current` / `active` / `items` / `task` / `opened` / `thinking` / `citations`） · `<wsId>/context` · `providers` · `models` · `modelsConfig` · `tools` · `prompts` · `themes` · `extensions` |
+| Domain（服务） | 聚合根 / 主要 resource                                                        | 读模型                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shell`        | `windows` · `appearance`                                                      | `<wsId>/layout` · `<wsId>/views` · `<wsId>/view/<id>` · `<wsId>/dialogs` · `<wsId>/notices` · `pages` · `menu` · `interaction` · `native`                                                    |
+| `workspace`    | `registry`                                                                    | `<wsId>/resources` · `<wsId>/search` · `<wsId>/<ref>`                                                                                                                                        |
+| `plugin`       | `installed` · `task`                                                          | `catalog`                                                                                                                                                                                    |
+| `settings`     | `preferences` · `updates`                                                     | `pages` · `storage`                                                                                                                                                                          |
+| `browser`      | `policy`                                                                      | `<wsId>/tabs` · `<wsId>/automation` · `<wsId>/capture`                                                                                                                                       |
+| `web`          | `web`（快照资源）                                                             | —                                                                                                                                                                                            |
+| `agent`        | `skills` · `provider/<id>` · `provider/<id>/models` · `model/<provider>/<id>` | `<wsId>/sessions`（`current` / `active` / `items` / `task` / `opened` / `thinking` / `citations`） · `providers` · `models` · `modelsConfig` · `tools` · `prompts` · `themes` · `extensions` |
 
 聚合根是一致性边界：例如 `agent/skills` 管激活与禁用，`agent/<wsId>/session/<sessionId>` 管单个会话的消息、轮次、队列和 thinking，`agent/<wsId>/sessions` 是集合投影与当前会话入口；`agent/provider/<id>` 管供应商配置与认证，`agent/model/<provider>/<id>` 管模型条目。`agent/tools`、`agent/prompts` 这类只读投影不承载命令，不强行做聚合根。`agent/<wsId>/sessions` 每个工作区一份：首次使用时按需创建该工作区的 pi runtime，未创建时给只读投影。模型、凭证、设置与技能是 App 级共享（AgentApp），会话与扩展上下文按工作区绑定。
 
@@ -509,20 +517,23 @@ export interface AskAnswer {
 
 ### 7.1 AgentHarness
 
-三块职责：上下文（工作目录、打开的资源、当前选择）、工具面（取数与执行）、会话（模型、轮次、队列）。
+三块职责：上下文（工作目录、当前窗口的标签快照）、工具面（取数与执行）、会话（模型、轮次、队列）。
 
 ### 7.2 工具面
 
 基础工具只有下面这些，其余能力属于独立通道（浏览器工具、对话控制等）：
 
-| 工具   | 取数路径                 | 约束                                                       |
-| ------ | ------------------------ | ---------------------------------------------------------- |
-| `ls`   | 传输层聚合的结构接口     | 只给结构与 `ref`，不给绝对路径                             |
-| `find` | 同上，按名字过滤         | 结果有界                                                   |
-| `read` | 适配器的内容接口         | 返回条目列表，每条带 locator                               |
-| `grep` | 同上，按查询匹配         | 默认跨域，带预算                                           |
-| `bash` | 命令表 `domain/resource` | 行式地址；技能门与授权卡；未列出的地址回同域可用命令，不猜 |
-| `ask`  | 人（选项式提问）         | 内嵌在对话流；受技能「提问建议」与一次一卡限制             |
+| 工具   | 取数路径                 | 约束                                                                     |
+| ------ | ------------------------ | ------------------------------------------------------------------------ |
+| `ls`   | 传输层聚合的结构接口     | 只给结构与 `ref`，不给绝对路径                                           |
+| `find` | 同上，按名字过滤         | 结果有界                                                                 |
+| `read` | 适配器的内容接口         | 返回条目列表，每条带 locator                                             |
+| `grep` | 同上，按查询匹配         | 默认跨域，带预算                                                         |
+| `bash` | 命令表 `domain/resource` | 行式地址；技能门与授权卡；未列出的地址回同域可用命令，不猜               |
+| `ask`  | 人（选项式提问）         | 内嵌在对话流；受技能「提问建议」与一次一卡限制                           |
+| `tabs` | 壳层标签投影             | 当前窗口的全部标签（网页、插件页、系统页）；只给身份、标题、地址与标志位 |
+
+标签快照按请求附加：每次模型调用在请求末尾补一条系统消息，列出当前窗口的标签。它不作为会话消息、不写入记录、不触发回合；标签可见不等于内容可读，正文仍由对应工具按需读取。
 
 没有 `write` / `edit` / `command` / `command_list`：写与改落到命令表，而「有哪些命令、怎么调」由当前激活的技能说明。`open` 不是导航控制，而是「把这一页摆到人眼前」——助手与侧栏共用一个打开入口，这是两种交互之间唯一的连接点。
 
@@ -684,6 +695,7 @@ interface PluginScope {
   events: PluginEvents;
   files: PluginFiles;
   pages: PluginPages;
+  views: PluginViews;
   log: Log;
 }
 ```
@@ -696,6 +708,7 @@ interface PluginScope {
 | events      | 向 `<pluginId>/events` 发布事件，不携带正文、凭证或路径                        |
 | files       | 解析页面导入的 `in:` token 与另存为签发的 `save:` token                        |
 | pages       | 打开插件自己的页面入口；目标插件由宿主固定为调用方，参数只含入口、ref 与 query |
+| views       | 本插件页面的只读投影与生命周期事件（跨窗口，带 `windowId`）；不给正文          |
 | dataDir     | 库、缓存、设置与密钥密文的家；卸载时整目录删除                                 |
 | tempDir     | 导入复制件、导出附件与内联图片；与数据目录分开、随插件清理                     |
 
@@ -781,6 +794,22 @@ URA 与 v1 入口一起退役：`exports['./ura']` 不再装载。插件必须�
 - 资源标签以归一后的资源地址为身份，同一个文件用裸 UTF-8 或百分号编码打开都复用同一标签。再次打开时保留页面状态，显式定位请求可更新页面地址。
 - 每个工作区只激活一个标签。异步打开遵循最近一次前台选择。后台检索和站点采集不切换标签，采集遇到登录时由用户选择进入登录页。网页请求新窗口时由宿主管理新标签。
 - 关闭当前页时优先返回最近访问且仍打开的标签，其次选择右邻、左邻。关闭后台页保留当前选择，批量关闭只发布最终结果。所有标签关闭后恢复「我的工作」。单个和批量关闭都释放对应资源订阅。
+
+**生命周期裁决权在壳层。** 标签只有标题、地址与四个布尔标志（`active` / `dirty` / `pinned` / `loading`），不合成状态枚举。关闭命令族（`close` / `closeOthers` / `closeLeft` / `closeRight` / `closeAll`）必须显式声明发起方 `reason`（`user` / `agent` / `plugin`），页面自关固定为 `page`，宿主销毁固定为 `host`；发起方不从来源反推。
+
+生命周期事件由壳层单点产生，关闭只在唯一的收尾处结算；插件与助手拿受限投影，不各自维护状态：
+
+| 事件                        | 语义                                                                   |
+| --------------------------- | ---------------------------------------------------------------------- |
+| `opened`                    | 新标签建立                                                             |
+| `activated` / `deactivated` | 活动标签翻转                                                           |
+| `updated`                   | `changed` 列出变化项：标题、地址、脏态、固定、加载；导航与重载折叠进来 |
+| `closed`                    | 标签关闭，携带 `reason`                                                |
+| `windowClosed`              | 整窗关闭，一次给出该窗全部标签，不逐条发 `closed`                      |
+
+- 事件按批投递：一次批量关闭在同一次投递里发完。
+- 命中已有 id 的 `open` 不产生 `opened`，只产生 `activated` / `updated`。
+- 插件引擎按 `pluginId` 过滤，只看得到自己的页面；订阅先给全量快照再给增量。
 
 ### 9.5 资源森林与插件注册表
 

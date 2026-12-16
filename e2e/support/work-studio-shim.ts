@@ -118,7 +118,7 @@ export function installWorkStudioBridgeShim(): void {
           'shell',
           `${String(window.workStudio.workspaceId)}/views`,
           'close',
-          { id },
+          { id, reason: 'user' },
         );
       if (view[2] === 'activate')
         return next.command(

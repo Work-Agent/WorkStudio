@@ -14,6 +14,9 @@ import type {
   PluginScope,
   PluginSecrets,
   PluginSettings,
+  PluginView,
+  PluginViewEvent,
+  PluginViews,
   ProviderCredentialInput,
 } from '@work-studio/sdk';
 import type { CallResult, ChangeType } from '../contract.ts';
@@ -33,8 +36,10 @@ import {
 import type { DomainRegistry, Target } from '../registry/registry.ts';
 import type { Resource } from '../registry/resource.ts';
 import type { ResourceForestService } from '../domains/workspace/resources.ts';
+import type { ViewEvents } from '../domains/shell/view-events.ts';
 import { resolvePluginResourceGroup } from '../domains/workspace/resource-tree.ts';
 import { matchesClaim } from '../transport/resource.ts';
+import { parsePluginUrl } from '../../shared/pages.ts';
 import type { PluginPackage } from './manifest.ts';
 import type { PluginFiles } from './files.ts';
 import type { SecretVault } from '../platform/vault.ts';
@@ -83,14 +88,23 @@ function exposureOf(
   return 'default';
 }
 
+/** 壳层标签投影的只读端口：插件订阅事件，但拿不到发射口。 */
+type ViewProjection = Pick<ViewEvents, 'on'> & { list(): PluginView[] };
+
 export class PluginManager {
   private credentialPort: ProviderCredentialPort | null = null;
+  private viewPort: ViewProjection | null = null;
   /** 插件上下文的取数面：与助手 / 页面同源。 */
   private readonly access: TransportAccess;
 
   /** 组合根绑定凭证端口；未绑定或未声明时插件调用一律拒绝。 */
   bindCredentials(port: ProviderCredentialPort | null): void {
     this.credentialPort = port;
+  }
+
+  /** 组合根绑定壳层标签端口；未绑定时插件看不到任何标签。 */
+  bindViews(port: ViewProjection | null): void {
+    this.viewPort = port;
   }
 
   /** 插件密钥域：API 只认 `plugin:<id>`，插件拿不到别人的域。 */
@@ -482,6 +496,42 @@ export class PluginManager {
     };
   }
 
+  /**
+   * 插件自己的标签投影：列表与事件都按 pluginId 过滤，别的插件与系统页不可见。
+   * 订阅先给全量快照再给增量，处理器永远从完整状态起步。
+   */
+  private viewsFor(pluginId: string): PluginViews {
+    const port = this.viewPort;
+    const mine = (view: PluginView): boolean =>
+      parsePluginUrl(view.url ?? '')?.id === pluginId;
+    return {
+      list: () => (port?.list() ?? []).filter(mine),
+      onEvent: (handler) => {
+        if (!port) return () => undefined;
+        // 先订阅再取快照：两步之间没有让出事件循环，不会漏事件也不会重复。
+        const off = port.on((events) => {
+          const batch: PluginViewEvent[] = [];
+          for (const event of events) {
+            if (event.type === 'windowClosed') {
+              // 整窗关闭只给本插件留下的标签：别人的标签不外泄。
+              const own = event.views.filter(mine);
+              if (own.length) batch.push({ ...event, views: own });
+            } else if (mine(event.view)) {
+              batch.push(event);
+            }
+          }
+          if (batch.length) handler(batch);
+        });
+        const opened: PluginViewEvent[] = port
+          .list()
+          .filter(mine)
+          .map((view) => ({ type: 'opened', view }));
+        if (opened.length) handler(opened);
+        return off;
+      },
+    };
+  }
+
   /** 激活期作用域：跨命令、跨后台任务的全局上下文。 */
   private createScope(pkg: PluginPackage): PluginScope {
     const id = pkg.manifest.id;
@@ -532,6 +582,7 @@ export class PluginManager {
           await port(id, input);
         },
       },
+      views: this.viewsFor(id),
       log,
     };
   }

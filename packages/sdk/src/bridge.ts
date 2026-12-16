@@ -7,6 +7,7 @@
 
 import type { ResourceAccess } from './access.ts';
 import type { GrantScope } from './grant.ts';
+import type { PluginViewCloseReason } from './views.ts';
 
 export type CallErrorCode =
   | 'unknown'
@@ -99,4 +100,13 @@ export interface WorkStudioBridge extends ResourceAccess {
     value?: unknown,
   ): void;
   onUpdate(listener: (update: DomainUpdate) => void): () => void;
+  /**
+   * 标签关闭前的宿主回调：页面在这里收尾，返回后（或到时限）宿主才销毁页面。
+   * 页面不需要自己的 viewId，也拿不到别的标签。
+   */
+  onClose(
+    handler: (reason: PluginViewCloseReason) => void | Promise<void>,
+  ): () => void;
+  /** 标签被激活或切到后台。 */
+  onVisibilityChange(handler: (visible: boolean) => void): () => void;
 }

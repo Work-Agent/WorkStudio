@@ -8,6 +8,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   CallResult,
   DomainUpdate,
+  PluginViewCloseReason,
   WorkStudioBridge,
 } from '@work-studio/sdk';
 import {
@@ -48,6 +49,44 @@ function access<T>(action: string, input: unknown): Promise<T> {
       return result.data;
     });
 }
+
+const closeHandlers = new Set<
+  (reason: PluginViewCloseReason) => void | Promise<void>
+>();
+const visibilityHandlers = new Set<(visible: boolean) => void>();
+
+ipcRenderer.on(
+  BRIDGE_CHANNELS.viewHook,
+  (_event: unknown, message: unknown) => {
+    if (typeof message !== 'object' || message === null) return;
+    const hook = message as {
+      type?: unknown;
+      reason?: unknown;
+      visible?: unknown;
+    };
+    if (hook.type === 'closing') {
+      // 收尾跑完才放行宿主销毁；处理器出错也放行，关闭不能被页面卡住。
+      // 包一层 async：处理器同步抛出也算失败，不能连累后面的处理器与放行。
+      void Promise.allSettled(
+        [...closeHandlers].map(async (handler) =>
+          handler(hook.reason as PluginViewCloseReason),
+        ),
+      ).then(() => {
+        ipcRenderer.send(BRIDGE_CHANNELS.viewHook, { type: 'closed' });
+      });
+      return;
+    }
+    if (hook.type === 'visibility') {
+      for (const handler of visibilityHandlers) {
+        try {
+          handler(hook.visible === true);
+        } catch {
+          // 可见性只是通知：一个处理器出错不影响别人，也不影响标签切换。
+        }
+      }
+    }
+  },
+);
 
 const bridge: WorkStudioBridge = {
   workspaceId,
@@ -96,6 +135,22 @@ const bridge: WorkStudioBridge = {
     };
     ipcRenderer.on(BRIDGE_CHANNELS.update, handler);
     return () => ipcRenderer.removeListener(BRIDGE_CHANNELS.update, handler);
+  },
+
+  onClose: (handler) => {
+    closeHandlers.add(handler);
+    // 登记即告诉宿主：这个页面关闭前要先跑收尾。
+    ipcRenderer.send(BRIDGE_CHANNELS.viewHook, { type: 'close' });
+    return () => {
+      closeHandlers.delete(handler);
+    };
+  },
+
+  onVisibilityChange: (handler) => {
+    visibilityHandlers.add(handler);
+    return () => {
+      visibilityHandlers.delete(handler);
+    };
   },
 };
 

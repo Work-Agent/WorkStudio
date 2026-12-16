@@ -529,7 +529,7 @@ async function closePluginViews(
       await registry.dispatchCommand(
         { domain: 'shell', resource: `${window.id}/views` },
         'close',
-        { id: view.id },
+        { id: view.id, reason: 'plugin' },
         serviceContext(registry),
       );
     }

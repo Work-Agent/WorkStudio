@@ -483,6 +483,7 @@ export default defineCase({
             const ws = window.workStudio;
             await ws.command('shell', ws.workspaceId + '/views', 'close', {
               id: String(id),
+              reason: 'user',
             });
           }, view.id);
           continue;

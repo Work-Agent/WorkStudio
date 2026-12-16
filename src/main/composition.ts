@@ -139,15 +139,21 @@ export function registerSystemModules(
   );
   const repo = new WorkspaceRepository(options.storage, options.workspaceRoot);
 
-  registry.registerModule(
-    new ShellModule({
-      protocols: options.protocols,
-      appearance: options.appearance,
-      storage: options.storage,
-      files: options.pluginFiles,
-      ...(options.shellHost ? { host: options.shellHost } : {}),
-    }),
-  );
+  const shell = new ShellModule({
+    protocols: options.protocols,
+    appearance: options.appearance,
+    storage: options.storage,
+    files: options.pluginFiles,
+    ...(options.shellHost ? { host: options.shellHost } : {}),
+  });
+  registry.registerModule(shell);
+  // 插件引擎的标签投影：壳层是唯一事件源，插件只拿自己页面的那部分。
+  options.plugins.bindViews({
+    list: () => shell.listViews(),
+    on: (listener) => shell.viewEvents.on(listener),
+  });
+  // 助手工具面与请求级快照读同一份投影：标签可见，内容仍按需读取。
+  tools.bindViews(() => shell.listViews());
   // 本地文件列表：按扩展名找认领插件的 icon.svg（短缓存，安装/卸载后 2s 内生效）。
   let iconCache: { at: number; map: Map<string, string> } | null = null;
   const pluginIconsByExtension = (): Map<string, string> => {
@@ -284,7 +290,12 @@ function createPageOpener(
     if (options.closeOnCallback) shellHost.closeOnOAuthCallback(windowId, id);
     return {
       closed: closed.signal,
-      close: () => shellHost.closeView(windowId, id),
+      // 关闭走视图命令：标签生命周期只在壳层收尾处结算，发起方记为助手。
+      close: () => {
+        void registry
+          .dispatchCommand(address, 'close', { id, reason: 'agent' }, context)
+          .catch((error: unknown) => createLog('agent').warn(String(error)));
+      },
       activate: async () => {
         if (closed.signal.aborted) return;
         shellHost.focusWindow(windowId);

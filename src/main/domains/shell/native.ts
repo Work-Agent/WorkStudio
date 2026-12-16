@@ -5,7 +5,11 @@
  * 不持有业务状态，窗口/视图投影仍由 shell 聚合状态维护。
  */
 
-import { FOCUS_WORKSPACE_SEARCH } from '../../../shared/channels.ts';
+import type { PluginViewCloseReason } from '@work-studio/sdk';
+import {
+  BRIDGE_CHANNELS,
+  FOCUS_WORKSPACE_SEARCH,
+} from '../../../shared/channels.ts';
 import {
   BrowserWindow,
   Menu,
@@ -135,6 +139,9 @@ type Rect = { x: number; y: number; width: number; height: number };
 /** 首屏结束后再观望一会儿：SPA 常在首屏之后才跳去统一登录页。 */
 const REDIRECT_GRACE_MS = 600;
 
+/** 页面 onClose 收尾的时限：到点就销毁，不让一个卡住的页面拖住关闭。 */
+const CLOSE_HOOK_TIMEOUT_MS = 1000;
+
 /** Chromium 的失败码 → 一句能看懂的原因；不认识的直接给原始描述。 */
 function describeLoadFailure(code: number, description: string): string {
   switch (code) {
@@ -190,6 +197,10 @@ export class ShellHost {
   /** key = `${windowId}\u0000${viewId}`：同一 contentPath 可在不同窗口各自成页。 */
   private readonly views = new Map<string, ViewEntry>();
   private readonly replacingPlugins = new Set<string>();
+  /** 登记了 onClose 钩子的视图：key = viewKey。 */
+  private readonly closeHooked = new Set<string>();
+  /** 正在等页面收尾的关闭：webContents.id → 放行。 */
+  private readonly pendingClose = new Map<number, () => void>();
   private readonly windowClosedListeners = new Set<(id: string) => void>();
   private readonly viewClosedListeners = new Set<
     (windowId: string, viewId: string) => void
@@ -581,7 +592,9 @@ export class ShellHost {
       (_event: unknown, url: string) => {
         if (!isLoopbackCallback(url)) return;
         setTimeout(() => {
-          if (this.viewOf(windowId, id) === entry) this.closeView(windowId, id);
+          if (this.viewOf(windowId, id) === entry) {
+            this.closeView(windowId, id, 'host');
+          }
         }, 800);
       },
     );
@@ -757,6 +770,7 @@ export class ShellHost {
       // 关闭后立刻用同一 id 重开时，新视图已经登记；迟到的 destroyed 不能删掉新条目。
       if (this.views.get(key) !== entry) return;
       this.views.delete(key);
+      this.closeHooked.delete(key);
       for (const listener of this.viewClosedListeners) listener(windowId, id);
     });
     if (!entry.ready) {
@@ -924,21 +938,67 @@ export class ShellHost {
     if (this.activeWorkspaceId === windowId) entry.view.webContents.focus();
   }
 
-  closeView(windowId: string, id: string): void {
+  closeView(windowId: string, id: string, reason: PluginViewCloseReason): void {
     const key = ShellHost.viewKey(windowId, id);
     const entry = this.views.get(key);
     if (!entry) return;
     // 先从映射移除，避免关闭事件异步到达时覆盖紧随其后的同 id 新视图。
     this.views.delete(key);
-    this.options.origins.remove(entry.senderId);
     entry.parent.removeChildView(entry.view);
     this.cdp.detach(entry.view.webContents);
-    entry.view.webContents.close();
     // `webContents.close()` 的 destroyed 事件是异步到的，那时条目已被上面摘掉，
     // destroyed 里的「是否被同 id 新视图取代」守卫会认为是被取代而不再通知，
     // 于是订阅方（壳层的标签表）永远收不到关闭事件、标签留在标签栏里点不动。
     // 关闭动作由这里负责通知一次；自发销毁（崩溃 / 页面自己关）仍走 destroyed。
     for (const listener of this.viewClosedListeners) listener(windowId, id);
+    if (entry.view.webContents.isDestroyed()) {
+      this.options.origins.remove(entry.senderId);
+      return;
+    }
+    // 页面登记了 onClose：先让页面收尾再销毁。裁决权仍在壳层，到时限就放行。
+    if (!this.closeHooked.delete(key)) {
+      this.options.origins.remove(entry.senderId);
+      entry.view.webContents.close();
+      return;
+    }
+    const senderId = entry.view.webContents.id;
+    const timer = setTimeout(
+      () => this.pendingClose.get(senderId)?.(),
+      CLOSE_HOOK_TIMEOUT_MS,
+    );
+    this.pendingClose.set(senderId, () => {
+      clearTimeout(timer);
+      this.pendingClose.delete(senderId);
+      this.options.origins.remove(entry.senderId);
+      if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+    });
+    // 收尾期间来源保留：页面要能用自己的身份把状态写回去。
+    entry.view.webContents.send(BRIDGE_CHANNELS.viewHook, {
+      type: 'closing',
+      reason,
+    });
+  }
+
+  /** 页面登记了 onClose 钩子：关闭时先让页面收尾，再销毁。 */
+  registerViewCloseHook(windowId: string, id: string): void {
+    if (this.viewOf(windowId, id)) {
+      this.closeHooked.add(ShellHost.viewKey(windowId, id));
+    }
+  }
+
+  /** 页面收尾完成：放行等待中的关闭。 */
+  ackViewClose(webContentsId: number): void {
+    this.pendingClose.get(webContentsId)?.();
+  }
+
+  /** 页面钩子：标签激活状态翻转时告诉页面自己。 */
+  notifyViewVisibility(windowId: string, id: string, visible: boolean): void {
+    const entry = this.viewOf(windowId, id);
+    if (!entry || entry.view.webContents.isDestroyed()) return;
+    entry.view.webContents.send(BRIDGE_CHANNELS.viewHook, {
+      type: 'visibility',
+      visible,
+    });
   }
 
   /** 平台当前生效的亮 / 暗：跟随系统时由系统决定，否则等于 themeSource。 */
@@ -1475,6 +1535,8 @@ export class ShellHost {
     for (const [key, view] of this.views) {
       if (view.windowId !== id) continue;
       this.views.delete(key);
+      // 整窗关闭不走页面收尾：钩子登记要跟着视图一起清掉。
+      this.closeHooked.delete(key);
       // 窗口没了，WebContentsView 的 webContents 不会自己结束：不显式关掉就留下
       // 还在跑、还在订阅资源的僵尸渲染进程。
       this.options.origins.remove(view.senderId);

@@ -51,6 +51,7 @@ export default defineCase({
         'closeOthers',
         {
           id: 'missing-anchor',
+          reason: 'user',
         },
       );
       const afterUnknown = (await bridge.subscribe(
@@ -67,6 +68,7 @@ export default defineCase({
         'closeOthers',
         {
           id: anchor.id,
+          reason: 'user',
         },
       );
       const after = (await bridge.subscribe(

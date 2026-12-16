@@ -240,7 +240,7 @@ export type BrowserOpenView = (
 export type BrowserViewControl = (
   windowId: string,
   action: 'activate' | 'close',
-  input: { id: string },
+  input: { id: string; reason?: 'agent' },
 ) => Promise<unknown>;
 
 interface WindowTabs {
@@ -368,7 +368,7 @@ export class BrowserCapability {
       throw new Error(`网页标签不存在：${id}`);
     }
     if (!this.controlView) notImplemented('browser/close');
-    await this.controlView(windowId, 'close', { id });
+    await this.controlView(windowId, 'close', { id, reason: 'agent' });
   }
 
   snapshot(windowId: string): BrowserSnapshotView {

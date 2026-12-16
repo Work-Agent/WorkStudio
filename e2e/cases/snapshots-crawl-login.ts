@@ -305,7 +305,9 @@ export default defineCase({
         )) ?? [];
       for (const view of open) {
         if (!view.url?.startsWith(origin)) continue;
-        await run('shell', 'close', { id: view.id }).catch(() => undefined);
+        await run('shell', 'close', { id: view.id, reason: 'user' }).catch(
+          () => undefined,
+        );
       }
     }
   },

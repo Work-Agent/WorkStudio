@@ -238,7 +238,12 @@ export class NextApp {
         options.sendUpdate ??
         ((senderId, update) => ipc?.sendUpdate(senderId, update)),
     });
-    ipc = new IpcChannel(this.dispatcher, this.origins, pluginFiles);
+    ipc = new IpcChannel(
+      this.dispatcher,
+      this.origins,
+      pluginFiles,
+      this.shellHost,
+    );
     this.ipc = ipc;
   }
 

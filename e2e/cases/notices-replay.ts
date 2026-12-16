@@ -54,7 +54,7 @@ export default defineCase({
         'shell',
         `${String(window.workStudio.workspaceId)}/views`,
         'close',
-        { id: 'settings' },
+        { id: 'settings', reason: 'user' },
       );
     }, notices);
   },

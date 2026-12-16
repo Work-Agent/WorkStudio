@@ -69,13 +69,13 @@ export default defineCase({
         'shell',
         `${String(window.workStudio.workspaceId)}/views`,
         'closeLeft',
-        { id },
+        { id, reason: 'user' },
       );
       await window.workStudio.command(
         'shell',
         `${String(window.workStudio.workspaceId)}/views`,
         'closeRight',
-        { id },
+        { id, reason: 'user' },
       );
     }, web.id);
     await ctx.expect.poll(async () => {
@@ -93,6 +93,7 @@ export default defineCase({
         'shell',
         `${String(window.workStudio.workspaceId)}/views`,
         'closeAll',
+        { reason: 'user' },
       );
     });
     await ctx.expect.poll(

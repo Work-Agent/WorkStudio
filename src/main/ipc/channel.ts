@@ -8,6 +8,7 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import type { DomainUpdate } from '../contract.ts';
 import { BRIDGE_CHANNELS } from '../../shared/channels.ts';
+import type { ShellHost } from '../domains/shell/native.ts';
 import type { PluginFiles } from '../plugin/files.ts';
 import type { Dispatcher } from './dispatcher.ts';
 import type { Origins } from './origins.ts';
@@ -20,6 +21,7 @@ export class IpcChannel {
     private readonly dispatcher: Dispatcher,
     private readonly origins: Origins,
     private readonly files: PluginFiles,
+    private readonly host: ShellHost | null,
   ) {}
 
   attach(): void {
@@ -96,6 +98,22 @@ export class IpcChannel {
       },
     );
 
+    // 页面钩子：登记 onClose 与上报收尾完成。关闭通知与可见性由宿主直接下发给页面。
+    ipcMain.on(BRIDGE_CHANNELS.viewHook, (event, message: unknown) => {
+      const host = this.host;
+      if (!host || typeof message !== 'object' || message === null) return;
+      const hook = message as { type?: unknown };
+      if (hook.type === 'closed') {
+        host.ackViewClose(event.sender.id);
+        return;
+      }
+      if (hook.type !== 'close') return;
+      // 页面只能为自己登记：身份取自来源表，不采信页面自报。
+      const origin = this.origins.of(String(event.sender.id));
+      if (origin?.type !== 'view' || !origin.workspaceId) return;
+      host.registerViewCloseHook(origin.workspaceId, origin.viewId);
+    });
+
     // 页面销毁后它的订阅还留在资源里：不摘掉的话，资源每次发布都要白算一遍
     // 快照并投递给一个不存在的连接。
     const track = (contents: WebContents): void => {
@@ -122,6 +140,7 @@ export class IpcChannel {
     ipcMain.removeHandler(BRIDGE_CHANNELS.command);
     ipcMain.removeAllListeners(BRIDGE_CHANNELS.notify);
     ipcMain.removeHandler(BRIDGE_CHANNELS.fileToken);
+    ipcMain.removeAllListeners(BRIDGE_CHANNELS.viewHook);
   }
 
   /** Dispatcher 的投递出口：发送方标识对应的 webContents。 */

@@ -76,9 +76,10 @@ function openNode(node: ResourceNode): void {
 function closeNode(node: ResourceNode, wsId: string | null): void {
   const viewId = node.meta?.['viewId'];
   if (typeof viewId === 'string' && wsId) {
-    void command('shell', `${wsId}/views`, 'close', { id: viewId }).catch(
-      () => undefined,
-    );
+    void command('shell', `${wsId}/views`, 'close', {
+      id: viewId,
+      reason: 'user',
+    }).catch(() => undefined);
   }
 }
 

@@ -8,6 +8,11 @@
  */
 
 import { isAbsolute } from 'node:path';
+import type {
+  PluginView,
+  PluginViewCloseReason,
+  PluginViewEvent,
+} from '@work-studio/sdk';
 import { isSplitMode } from '../../../shared/layout.ts';
 import type { AppearanceSettings } from '../../../shared/appearance.ts';
 import { resolveAppearance } from '../../../shared/appearance.ts';
@@ -23,6 +28,7 @@ import type { Protocols } from '../../protocols.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
 import { logBus } from '../../log.ts';
 import type { ShellHost, ViewOpenInput } from './native.ts';
+import type { ViewEvents } from './view-events.ts';
 import type {
   InteractionPreview,
   LayoutSnapshot,
@@ -38,6 +44,7 @@ import {
 } from './interaction.ts';
 import { DEFAULT_UI } from './layout.ts';
 import type { Origin } from '../../contract.ts';
+import type { CommandInput } from '../../registry/command.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 
 // ─── window ──────────────────────────────────────────────────
@@ -203,6 +210,42 @@ export function createViewState(): ViewState {
   return { records: new Map() };
 }
 
+/** 标签摘要：生命周期事件与标签列表共用的最小投影。 */
+export function summarizeView(
+  windowId: string,
+  record: ViewRecord,
+): PluginView {
+  return {
+    id: record.id,
+    windowId,
+    viewType: record.type,
+    title: record.title,
+    ...(record.url ? { url: record.url } : {}),
+    active: record.active,
+    dirty: record.dirty,
+    pinned: record.pinned,
+    loading: record.loading === true,
+  };
+}
+
+/**
+ * 关闭命令可声明的发起方。
+ *
+ * 原因由调用方显式给出，不由请求来源反推：浏览器能力以服务身份代发视图命令，
+ * 标签栏本身也是视图。页面关自己是 `page`，宿主销毁是 `host`，都不走命令参数。
+ */
+const CLOSE_REASONS = ['user', 'agent', 'plugin'] as const;
+
+function closeReasonOf(input: CommandInput): PluginViewCloseReason {
+  const reason = input.reason;
+  if (reason !== 'user' && reason !== 'agent' && reason !== 'plugin') {
+    throw new CallFailure('invalid', '关闭视图必须声明发起方 reason');
+  }
+  return reason;
+}
+
+const closeReasonArg = { enum: CLOSE_REASONS };
+
 export function viewsResourceName(windowId: string): string {
   return `${windowId}/views`;
 }
@@ -214,7 +257,8 @@ export function viewResourceName(windowId: string, viewId: string): string {
 export function defineViewsResources(
   registry: DomainRegistry,
   state: ViewState,
-  host?: ShellHost,
+  host: ShellHost | undefined,
+  events: ViewEvents,
   onActiveViewChanged?: (windowId: string) => void,
 ): { ensure: (windowId: string) => void; remove: (windowId: string) => void } {
   const recordsOf = (windowId: string): Map<string, ViewRecord> => {
@@ -266,6 +310,15 @@ export function defineViewsResources(
         recordsOf(windowId).set(viewId, next);
         resource.patch({ dirty: next.dirty });
         domain.resourceOf(viewsResourceName(windowId))?.publish();
+        if (record.dirty !== dirty) {
+          events.emit([
+            {
+              type: 'updated',
+              view: summarizeView(windowId, next),
+              changed: ['dirty'],
+            },
+          ]);
+        }
         return next;
       },
     });
@@ -282,6 +335,15 @@ export function defineViewsResources(
         const next = { ...record, url };
         recordsOf(windowId).set(viewId, next);
         resource.patch({ url: next.url });
+        if (record.url !== url) {
+          events.emit([
+            {
+              type: 'updated',
+              view: summarizeView(windowId, next),
+              changed: ['address'],
+            },
+          ]);
+        }
         return next;
       },
     });
@@ -311,6 +373,11 @@ export function defineViewsResources(
     };
     // 每个窗口独立维护访问顺序，末尾是最近访问的标签。
     const recent = new Set<string>();
+    // 一次命令里的变更合成一批投递：批量关闭在同一次投递里发完。
+    const pending: PluginViewEvent[] = [];
+    const flush = (): void => {
+      events.emit(pending.splice(0));
+    };
     const activate = (id: string): void => {
       const target = records.get(id);
       if (!target) return;
@@ -320,8 +387,14 @@ export function defineViewsResources(
         for (const [key, record] of records) {
           const active = key === id;
           if (record.active === active) continue;
-          records.set(key, { ...record, active });
+          const next = { ...record, active };
+          records.set(key, next);
           publishViewResource(windowId, key);
+          host?.notifyViewVisibility(windowId, key, active);
+          pending.push({
+            type: active ? 'activated' : 'deactivated',
+            view: summarizeView(windowId, next),
+          });
         }
       }
       // 连点当前页也代表一次新的选择，迟到的打开请求不能覆盖它。
@@ -350,7 +423,8 @@ export function defineViewsResources(
     };
 
     // 手动、批量、页面自关共用一次收尾。先摘掉记录，原生关闭通知不会重复选页。
-    const closeViews = (ids: string[]): void => {
+    // 关闭事件只在这里产生：发起方由入口显式给出，不由请求来源反推。
+    const closeViews = (ids: string[], reason: PluginViewCloseReason): void => {
       const order = [...records.keys()];
       const current = order.find((id) => records.get(id)?.active);
       for (const id of ids) {
@@ -359,7 +433,12 @@ export function defineViewsResources(
         records.delete(id);
         recent.delete(id);
         domain.remove(viewResourceName(windowId, id));
-        host?.closeView(windowId, id);
+        pending.push({
+          type: 'closed',
+          view: summarizeView(windowId, record),
+          reason,
+        });
+        host?.closeView(windowId, id, reason);
         releaseRef(record.url, windowId);
       }
       if (!records.size) {
@@ -367,6 +446,10 @@ export function defineViewsResources(
         if (welcome) {
           records.set(welcome.id, welcome);
           ensureViewResource(windowId, welcome.id);
+          pending.push({
+            type: 'opened',
+            view: summarizeView(windowId, welcome),
+          });
           activate(welcome.id);
         }
       } else if (!current || !records.has(current)) {
@@ -381,12 +464,15 @@ export function defineViewsResources(
         if (next) activate(next);
       }
       list.publish();
+      flush();
     };
     if (host) {
       closedOffs.set(
         windowId,
         host.onViewClosed((closedWindow, id) => {
-          if (closedWindow === windowId && records.has(id)) closeViews([id]);
+          if (closedWindow === windowId && records.has(id)) {
+            closeViews([id], 'host');
+          }
         }),
       );
     }
@@ -423,15 +509,26 @@ export function defineViewsResources(
           const renames = title !== undefined && title !== existing.title;
           if (navigates || renames) {
             if (navigates) host?.navigateView(windowId, id, url);
-            records.set(id, {
+            const next: ViewRecord = {
               ...existing,
               ...(navigates ? { url } : {}),
               ...(renames ? { title } : {}),
-            });
+            };
+            records.set(id, next);
             publishViewResource(windowId, id);
+            // 标签已存在：只报告变了什么，不重发 opened。
+            pending.push({
+              type: 'updated',
+              view: summarizeView(windowId, next),
+              changed: [
+                ...(navigates ? (['address'] as const) : []),
+                ...(renames ? (['title'] as const) : []),
+              ],
+            });
           }
           if (foreground) activate(id);
           list.publish();
+          flush();
           return records.get(id) ?? existing;
         }
         const openInput: ViewOpenInput = {
@@ -439,9 +536,17 @@ export function defineViewsResources(
           onLoading: (loading) => {
             const record = records.get(id);
             if (!record || Boolean(record.loading) === loading) return;
-            records.set(id, { ...record, loading });
+            const next = { ...record, loading };
+            records.set(id, next);
             publishViewResource(windowId, id);
             list.publish();
+            events.emit([
+              {
+                type: 'updated',
+                view: summarizeView(windowId, next),
+                changed: ['loading'],
+              },
+            ]);
           },
           type: input.type as ViewType,
           title: typeof input.title === 'string' ? input.title : id,
@@ -463,9 +568,11 @@ export function defineViewsResources(
           applyOrder(groupViews(records.values()));
         // 先登记快照与命令，再切激活：activate 只发布已有资源，不会建空资源。
         ensureViewResource(windowId, record.id);
+        pending.push({ type: 'opened', view: summarizeView(windowId, record) });
         if (foreground) activate(record.id);
         else publishViewResource(windowId, record.id);
         list.publish();
+        flush();
         return records.get(id);
       },
     });
@@ -495,6 +602,18 @@ export function defineViewsResources(
           .resourceOf(viewResourceName(windowId, id))
           ?.patch({ url: next.url, title: next.title });
         list.publish();
+        const changed = [
+          ...(next.url !== record.url ? (['address'] as const) : []),
+          ...(next.title !== record.title ? (['title'] as const) : []),
+        ];
+        if (changed.length) {
+          pending.push({
+            type: 'updated',
+            view: summarizeView(windowId, next),
+            changed,
+          });
+        }
+        flush();
         return next;
       },
     });
@@ -525,6 +644,14 @@ export function defineViewsResources(
           .resourceOf(viewResourceName(windowId, id))
           ?.patch({ title });
         list.publish();
+        if (next.title !== record.title) {
+          pending.push({
+            type: 'updated',
+            view: summarizeView(windowId, next),
+            changed: ['title'],
+          });
+        }
+        flush();
         return next;
       },
     });
@@ -538,15 +665,20 @@ export function defineViewsResources(
         }
         activate(target);
         list.publish();
+        flush();
         return [...records.values()];
       },
     });
     list.command('close', {
       summary: '关闭视图',
-      args: { id: { type: 'string', required: true } },
+      args: {
+        id: { type: 'string', required: true },
+        reason: closeReasonArg,
+      },
       run: (input) => {
         const id = String(input.id);
-        if (records.has(id)) closeViews([id]);
+        const reason = closeReasonOf(input);
+        if (records.has(id)) closeViews([id], reason);
         return null;
       },
     });
@@ -560,7 +692,7 @@ export function defineViewsResources(
         const id = ctx.origin.viewId;
         // 等命令响应先回到页面，再关闭它所在的视图。
         setTimeout(() => {
-          if (records.has(id)) closeViews([id]);
+          if (records.has(id)) closeViews([id], 'page');
         }, 0);
         return null;
       },
@@ -578,34 +710,45 @@ export function defineViewsResources(
         records.set(id, next);
         publishViewResource(windowId, id);
         list.publish();
+        pending.push({
+          type: 'updated',
+          view: summarizeView(windowId, next),
+          changed: ['pinned'],
+        });
+        flush();
         return next;
       },
     });
     list.command('closeOthers', {
       summary: '关闭其他视图',
-      args: { id: { type: 'string', required: true } },
+      args: { id: { type: 'string', required: true }, reason: closeReasonArg },
       run: (input) => {
         const keep = String(input.id);
+        const reason = closeReasonOf(input);
         if (!records.has(keep)) return [...records.values()];
-        closeViews([...records.keys()].filter((id) => id !== keep));
+        closeViews(
+          [...records.keys()].filter((id) => id !== keep),
+          reason,
+        );
         return [...records.values()];
       },
     });
     list.command('closeLeft', {
       summary: '关闭左侧视图',
-      args: { id: { type: 'string', required: true } },
-      run: (input) => closeSide(String(input.id), 'left'),
+      args: { id: { type: 'string', required: true }, reason: closeReasonArg },
+      run: (input) => closeSide(String(input.id), 'left', closeReasonOf(input)),
     });
     list.command('closeRight', {
       summary: '关闭右侧视图',
-      args: { id: { type: 'string', required: true } },
-      run: (input) => closeSide(String(input.id), 'right'),
+      args: { id: { type: 'string', required: true }, reason: closeReasonArg },
+      run: (input) =>
+        closeSide(String(input.id), 'right', closeReasonOf(input)),
     });
     list.command('closeAll', {
       summary: '关闭全部视图',
-      args: {},
-      run: () => {
-        closeViews([...records.keys()]);
+      args: { reason: closeReasonArg },
+      run: (input) => {
+        closeViews([...records.keys()], closeReasonOf(input));
         return [...records.values()];
       },
     });
@@ -668,13 +811,20 @@ export function defineViewsResources(
       run: () => null,
     });
 
-    function closeSide(id: string, side: 'left' | 'right'): ViewRecord[] {
+    function closeSide(
+      id: string,
+      side: 'left' | 'right',
+      reason: PluginViewCloseReason,
+    ): ViewRecord[] {
       const groups = groupViews(records.values());
       const index = groups.findIndex((group) => group.some((v) => v.id === id));
       if (index < 0) return [...records.values()];
       const closing =
         side === 'left' ? groups.slice(0, index) : groups.slice(index + 1);
-      closeViews(closing.flat().map((view) => view.id));
+      closeViews(
+        closing.flat().map((view) => view.id),
+        reason,
+      );
       return [...records.values()];
     }
   };
