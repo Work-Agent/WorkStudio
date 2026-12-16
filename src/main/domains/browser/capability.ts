@@ -5,8 +5,13 @@
  * 调用方沿用「活动窗口」的便捷方法，内部仍然落到具体窗口。
  */
 
+import { createHash } from 'node:crypto';
 import { net } from 'electron';
-import { snapshotIdentity, urlRouteOf } from '../../../shared/snapshots.ts';
+import {
+  snapshotIdentity,
+  urlRouteOf,
+  type SnapshotStep,
+} from '../../../shared/snapshots.ts';
 import { notImplemented } from '../../contract.ts';
 import {
   discoverPages,
@@ -14,7 +19,13 @@ import {
   normalizePageUrl,
   pageKeyOf,
 } from './crawl.ts';
-import { listInteractive, locateInteractive } from '../shell/capture-script.ts';
+import {
+  listInteractive,
+  locateInteractive,
+  locateSelector,
+  markActiveTab,
+  tabClickPoint,
+} from '../shell/capture-script.ts';
 import type { WebActionReview } from '../shell/web-action.ts';
 import type { ClickOutcome, ShellHost } from '../shell/native.ts';
 
@@ -61,6 +72,12 @@ export interface BrowserCaptureView {
   frames: Array<{ url: string; html: string }>;
   /** 逻辑路由：缺省 = URL pathname 分段；同 URL 的 SPA 屏带菜单路径后缀。 */
   route?: string[];
+  /** 操作序列起点（仅同 URL 的操作屏）。 */
+  entry?: string;
+  /** 从 entry 到达这一屏的操作序列（普通 URL 页缺省）。 */
+  steps?: SnapshotStep[];
+  /** 内容指纹：重放 / 更新时核对是否同一屏。 */
+  fingerprint?: string;
 }
 
 /** 页面上的一个图片候选：`pageUrl` 是出处，`alt` 常可当图注。 */
@@ -167,12 +184,35 @@ interface NavCandidate {
   key: string;
   /** 子菜单项：hover 展开，本身不换地址。 */
   submenu: boolean;
+  selector: string;
+  frameUrl?: string;
+}
+
+/** 操作屏在当前标签里的状态：browser_read / browser_save / 重放共用。 */
+interface TabScreenState {
+  url: string;
+  title?: string;
+  route?: string[];
+  entry?: string;
+  steps: SnapshotStep[];
 }
 
 /** 元素中心的视口坐标：宿主按这个位置发真实鼠标输入。 */
 interface Point {
   x: number;
   y: number;
+}
+
+/** 页面内容指纹：只看地址与正文，避免合成标题影响同一屏判定。 */
+function fingerprintOf(page: {
+  url: string;
+  text: string;
+  markdown: string;
+}): string {
+  return createHash('sha1')
+    .update(`${page.url}\u0000${page.text}\u0000${page.markdown}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 /** 文档的源（含端口）；非 http(s) 文档没有源。 */
@@ -211,6 +251,8 @@ interface WindowTabs {
 
 export class BrowserCapability {
   private readonly windows = new Map<string, WindowTabs>();
+  /** 通过参考快照打开（含重放步骤）的标签状态：按 window/tab 记录。 */
+  private readonly screenStates = new Map<string, TabScreenState>();
   private crawlSession: CrawlSession | null = null;
   private seq = 0;
 
@@ -218,6 +260,8 @@ export class BrowserCapability {
     private readonly host: ShellHost | undefined,
     private readonly openView: BrowserOpenView,
     private readonly controlView?: BrowserViewControl,
+    /** 当前窗口激活的内容视图 id：菜单探索要临时把采集标签切到前台才能发真实鼠标事件。 */
+    private readonly activeView?: (windowId: string) => string | null,
   ) {}
 
   /** 采集会话在跑：页面快照由它自己写，自动补采不参与。 */
@@ -267,6 +311,15 @@ export class BrowserCapability {
     }
     for (const [url, id] of state.byUrl) {
       if (!state.tabs.has(id)) state.byUrl.delete(url);
+    }
+    for (const [key, screen] of this.screenStates) {
+      const separator = key.indexOf('\u0000');
+      if (separator < 0 || key.slice(0, separator) !== windowId) continue;
+      const tabId = key.slice(separator + 1);
+      const tab = state.tabs.get(tabId);
+      if (!tab || (tab.url !== screen.url && tab.url !== screen.entry)) {
+        this.screenStates.delete(key);
+      }
     }
     const crawl = this.crawlSession;
     if (crawl?.windowId === windowId && !state.tabs.has(crawl.tabId))
@@ -360,6 +413,7 @@ export class BrowserCapability {
       background,
     };
     await this.openView(windowId, input);
+    this.screenStates.delete(`${windowId}\u0000${id}`);
     // open 命令同步发布壳层快照，异步返回时用户可能已经切换或关闭标签。
     const tab = state.tabs.get(id);
     if (!tab) throw new Error('网页标签已关闭');
@@ -386,9 +440,99 @@ export class BrowserCapability {
     return current;
   }
 
+  /**
+   * 打开一个已保存网页对应的实时状态：
+   *   - 普通 URL 页：直接打开 url；
+   *   - 操作序列屏：复用已打开的应用标签（不重载文档），或打开 entry 后
+   *     按 steps 用真实鼠标事件重放，最终停在目标屏并记下屏状态。
+   */
+  async openSavedIn(
+    windowId: string,
+    target: {
+      url: string;
+      title?: string;
+      route?: readonly string[];
+      entry?: string;
+      steps?: readonly SnapshotStep[];
+    },
+    options: { background?: boolean } = {},
+  ): Promise<BrowserTab> {
+    if (!this.host) notImplemented('browser/openSaved');
+    const steps = [...(target.steps ?? [])];
+    const entryUrl = target.entry ?? target.url;
+    let tab = this.list(windowId).find(
+      (item) => item.url === target.url || item.url === entryUrl,
+    );
+    if (!tab) {
+      tab = await this.openIn(windowId, entryUrl, target.title, {
+        background: options.background === true,
+      });
+      await this.waitForTabIn(windowId, tab);
+      await this.host.waitForRender(windowId, tab.id);
+    } else if (!options.background) {
+      await this.activateIn(windowId, tab.id).catch(() => undefined);
+      await this.host.waitForRender(windowId, tab.id);
+    }
+    if (steps.length === 0) return tab;
+    for (const step of steps) {
+      const point = await this.stepPoint(windowId, tab.id, step);
+      if (!point) {
+        throw new Error(
+          `无法重放操作步骤：${step.label || step.selector || step.role}`,
+        );
+      }
+      if (step.type === 'hover') {
+        await this.host.hoverView(windowId, tab.id, point.x, point.y);
+      } else {
+        await this.host.clickViewAt(windowId, tab.id, point.x, point.y);
+      }
+      await this.host.waitForRender(windowId, tab.id);
+    }
+    const page = await this.captureIn(windowId, tab.id).catch(() => null);
+    const current = this.tabsOf(windowId).tabs.get(tab.id) ?? tab;
+    this.screenStates.set(`${windowId}\u0000${tab.id}`, {
+      url: page?.url ?? current.url ?? target.url,
+      entry: entryUrl,
+      steps,
+      ...(target.title ? { title: target.title } : {}),
+      ...(target.route ? { route: [...target.route] } : {}),
+    });
+    return current;
+  }
+
+  private async stepPoint(
+    windowId: string,
+    tabId: string,
+    step: SnapshotStep,
+  ): Promise<Point | null> {
+    const host = this.host;
+    if (!host) return null;
+    if (step.selector) {
+      const point = await host
+        .evaluateView<Point | null>(
+          windowId,
+          tabId,
+          `(${locateSelector.toString()})(${JSON.stringify(step.selector)})`,
+        )
+        .catch(() => null);
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+        return point;
+      }
+    }
+    if (!step.label) return null;
+    return host
+      .evaluateView<Point | null>(
+        windowId,
+        tabId,
+        `(${locateInteractive.toString()})(${JSON.stringify(step.label)}, ${JSON.stringify(step.role)})`,
+      )
+      .catch(() => null);
+  }
+
   async navigateIn(windowId: string, id: string, url: string): Promise<void> {
     this.requireHost('browser/navigate');
     this.host!.navigateView(windowId, id, url);
+    this.screenStates.delete(`${windowId}\u0000${id}`);
     const state = this.tabsOf(windowId);
     const tab = state.tabs.get(id);
     if (tab) state.tabs.set(id, { ...tab, url });
@@ -567,9 +711,10 @@ export class BrowserCapability {
     const target = id ?? state.activeId;
     if (!target) throw new Error('没有活动网页');
     const page = await this.host!.captureView(windowId, target);
+    const screen = this.screenStateOf(windowId, target, page.url);
     return {
       url: page.url,
-      title: page.title,
+      title: screen?.title ?? page.title,
       excerpt: page.excerpt,
       html: page.html,
       text: page.text,
@@ -577,7 +722,21 @@ export class BrowserCapability {
       icon: page.icon,
       login: page.login,
       frames: page.frames,
+      fingerprint: fingerprintOf(page),
+      ...(screen?.route ? { route: screen.route } : {}),
+      ...(screen?.entry ? { entry: screen.entry } : {}),
+      ...(screen?.steps.length ? { steps: screen.steps } : {}),
     };
+  }
+
+  private screenStateOf(
+    windowId: string,
+    id: string,
+    url: string,
+  ): TabScreenState | null {
+    const state = this.screenStates.get(`${windowId}\u0000${id}`);
+    if (!state) return null;
+    return state.url === url || state.entry === url ? state : null;
   }
 
   /**
@@ -723,6 +882,8 @@ export class BrowserCapability {
         // 只能点开菜单拿地址——点一次、地址交给队列、由队列统一采集。
         if (session.done >= session.max) break;
         const discovered = await this.exploreIn(session);
+        // 探索途中遇到登录页：回到循环顶部进入暂停等待（登录后还能继续）。
+        if (session.paused) continue;
         if (!discovered || this.pendingOf(session) === 0) break;
         continue;
       }
@@ -931,6 +1092,40 @@ export class BrowserCapability {
    * 叶子项按「角色 + 标签」只点一次，换页也不重复。
    */
   private async exploreIn(session: CrawlSession): Promise<boolean> {
+    const previousActive = this.activeView?.(session.windowId) ?? null;
+    let shifted = false;
+    const focusCrawlTab = async (): Promise<void> => {
+      if (!this.activeView || !this.controlView) return;
+      if (this.activeView(session.windowId) === session.tabId) return;
+      try {
+        await this.controlView(session.windowId, 'activate', {
+          id: session.tabId,
+        });
+        shifted = true;
+      } catch {
+        /* 没有可切换的视图：直接尝试点击 */
+      }
+    };
+    try {
+      return await this.exploreInActive(session, focusCrawlTab);
+    } finally {
+      if (
+        shifted &&
+        previousActive &&
+        previousActive !== session.tabId &&
+        this.activeView?.(session.windowId) === session.tabId
+      ) {
+        await this.controlView?.(session.windowId, 'activate', {
+          id: previousActive,
+        }).catch(() => undefined);
+      }
+    }
+  }
+
+  private async exploreInActive(
+    session: CrawlSession,
+    focusCrawlTab: () => Promise<void>,
+  ): Promise<boolean> {
     const host = this.host;
     if (!host) return false;
     // 队列一开始就空的情况（种子页已收录）：标签刚打开，页面可能还没渲染，
@@ -942,12 +1137,43 @@ export class BrowserCapability {
       6000,
     );
     await host.waitForRender(session.windowId, session.tabId);
+    // 记下初始激活的自定义 tab（如金蝶的「主控台」）：点开同 URL 的 SPA 屏后
+    // 用真实鼠标点回这个 tab 恢复菜单；任何文档重载都会掉登录。
+    const restoreTab = await host
+      .evaluateView<{ selector: string; label: string; role: string } | null>(
+        session.windowId,
+        session.tabId,
+        `(${markActiveTab.toString()})()`,
+      )
+      .catch(() => null);
+    const baseSteps: SnapshotStep[] = restoreTab
+      ? [
+          {
+            type: 'click',
+            label: restoreTab.label || '初始标签',
+            role: restoreTab.role,
+            selector: restoreTab.selector,
+          },
+        ]
+      : [];
     let found = false;
     let used = 0;
     /** 每个子菜单父项展开后看到的叶子项。 */
     const children = new Map<string, Set<string>>();
     /** 子项已经全部点过的父项：不再 hover。 */
     const finished = new Set<string>();
+    /** 叶子项对应的前置操作（展开父菜单的 hover 等）。 */
+    const stepPrefixes = new Map<string, SnapshotStep[]>();
+    const stepOf = (
+      candidate: NavCandidate,
+      type: SnapshotStep['type'],
+    ): SnapshotStep => ({
+      type,
+      label: candidate.label,
+      role: candidate.role,
+      selector: candidate.selector,
+      ...(candidate.frameUrl ? { frameUrl: candidate.frameUrl } : {}),
+    });
     while (
       !session.stopped &&
       !session.paused &&
@@ -972,6 +1198,7 @@ export class BrowserCapability {
           session.windowId,
           session.tabId,
         ).catch(() => null);
+        await focusCrawlTab();
         await host.clickViewAt(
           session.windowId,
           session.tabId,
@@ -1034,31 +1261,76 @@ export class BrowserCapability {
         // 按「URL 路径 + 点击的菜单标签」挂成一页虚拟路由，直接记录。
         // 虚拟屏挂在真实 URL 所在目录下（与壳页面同级），菜单标签做叶子路由。
         const route = [...urlRouteOf(entry.page.url).slice(0, -1), leaf.label];
+        const steps: SnapshotStep[] = [
+          ...(stepPrefixes.get(leaf.key) ?? baseSteps),
+          stepOf(leaf, 'click'),
+        ];
         const page: BrowserCaptureView = {
           ...entry.page,
           route,
           title: leaf.label || entry.page.title,
+          entry: session.seed,
+          steps,
+          fingerprint: fingerprintOf(entry.page),
         };
         const key = snapshotIdentity(page.url, page.route);
         if (!session.seen.has(key) && !session.captured.has(key)) {
           await this.recordPage(session, page);
           found = true;
         }
-        // 金蝶这类点开菜单后原菜单会消失：回种子页恢复菜单树再点下一项。
+        // 金蝶这类点开菜单后初始屏会被自定义 tabs 切走：用真实鼠标点回
+        // 初始激活的 tab 恢复菜单，绝不重载任何文档。
         if (
           !session.stopped &&
           !session.paused &&
           session.done + this.pendingOf(session) < session.max
         ) {
-          await this.navigateIn(session.windowId, session.tabId, session.seed);
-          await host.waitForLoad(
+          if (!restoreTab) return found;
+          const beforeSig = this.pageSignature(entry.page);
+          const point = await host
+            .evaluateView<{ x: number; y: number } | null>(
+              session.windowId,
+              session.tabId,
+              `(${tabClickPoint.toString()})(${JSON.stringify(restoreTab.selector)})`,
+            )
+            .catch(() => null);
+          if (!point) return found;
+          await focusCrawlTab();
+          await host.clickViewAt(
             session.windowId,
             session.tabId,
-            session.seed,
-            8000,
+            point.x,
+            point.y,
           );
+          let restored = false;
+          const deadline = Date.now() + 10_000;
+          while (!session.stopped && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            const next = await this.captureIn(
+              session.windowId,
+              session.tabId,
+            ).catch(() => null);
+            if (!next) continue;
+            if (next.login) break;
+            if (this.pageSignature(next) !== beforeSig) {
+              restored = true;
+              break;
+            }
+          }
+          if (session.stopped) return found;
           await host.waitForRender(session.windowId, session.tabId);
-          await this.captureSettled(session);
+          const settled = await this.captureSettled(session);
+          if (settled.login) {
+            session.paused = true;
+            this.emitCrawl(
+              session,
+              'paused',
+              '登录完成后点「继续采集」',
+              'login',
+            );
+            return found;
+          }
+          if (!restored) return found;
         }
         continue;
       }
@@ -1084,6 +1356,7 @@ export class BrowserCapability {
         finished.add(parent.key);
         continue;
       }
+      await focusCrawlTab();
       await host.hoverView(
         session.windowId,
         session.tabId,
@@ -1098,6 +1371,11 @@ export class BrowserCapability {
         (item) => !item.submenu && !beforeKeys.has(item.key),
       );
       children.set(parent.key, new Set(revealed.map((item) => item.key)));
+      const parentSteps = [
+        ...(stepPrefixes.get(parent.key) ?? baseSteps),
+        stepOf(parent, 'hover'),
+      ];
+      for (const item of revealed) stepPrefixes.set(item.key, parentSteps);
       // 展开后什么都没有：不是可点的子菜单（或者 hover 没生效）。
       if (revealed.length === 0) finished.add(parent.key);
     }

@@ -648,21 +648,80 @@ export function listInteractive(): Array<{
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24);
+  const frameUrlOf = (doc: Document): string | undefined => {
+    if (doc === document) return undefined;
+    try {
+      return doc.location?.href || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // 元素在自身文档内的唯一 CSS 选择器（id 优先，其次 nth-of-type 路径）。
+  const selectorOf = (node: HTMLElement): string => {
+    const doc = node.ownerDocument ?? document;
+    const unique = (candidate: string): boolean => {
+      try {
+        return doc.querySelectorAll(candidate).length === 1;
+      } catch {
+        return false;
+      }
+    };
+    const id = node.getAttribute('id');
+    if (id) {
+      const candidate = `[id="${id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+      if (unique(candidate)) return candidate;
+    }
+    const parts: string[] = [];
+    let current: Element | null = node;
+    while (
+      current &&
+      current.nodeType === 1 &&
+      current !== doc.documentElement
+    ) {
+      const tag = current.tagName.toLowerCase();
+      let index = 1;
+      let previous = current.previousElementSibling;
+      while (previous) {
+        if (previous.tagName === current.tagName) index += 1;
+        previous = previous.previousElementSibling;
+      }
+      parts.unshift(`${tag}:nth-of-type(${index})`);
+      const candidate = parts.join(' > ');
+      if (unique(candidate)) return candidate;
+      current = current.parentElement;
+    }
+    return parts.join(' > ');
+  };
   const out: Array<{
     label: string;
     role: string;
     key: string;
     submenu: boolean;
+    selector: string;
+    frameUrl?: string;
   }> = [];
   const seen = new Set<string>();
-  const push = (node: HTMLElement, role: string, submenu: boolean): void => {
+  const push = (
+    node: HTMLElement,
+    role: string,
+    submenu: boolean,
+    doc: Document,
+  ): void => {
     const label = labelOf(node);
     if (!label || label.length > 24) return;
     if (DANGER.test(label)) return;
     const key = `${role}\u0000${label}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ label, role, key, submenu });
+    const frameUrl = frameUrlOf(doc);
+    out.push({
+      label,
+      role,
+      key,
+      submenu,
+      selector: selectorOf(node),
+      ...(frameUrl ? { frameUrl } : {}),
+    });
   };
   // ① 带语义的菜单 / 标签 / 按钮（Ant / Element 的 role=menuitem 等）。
   for (const doc of docs) {
@@ -670,6 +729,7 @@ export function listInteractive(): Array<{
       const node = element as HTMLElement;
       // <a href> 交给链接采集，这里只负责「点了才知道」的菜单 / 标签 / 按钮。
       if (node.tagName === 'A') continue;
+      if (node.closest('[data-ws-skip-explore]')) continue;
       const role = node.getAttribute('role') || node.tagName.toLowerCase();
       if (!INTRINSIC.has(role) && !node.closest(NAV)) continue;
       if (!visible(node.getBoundingClientRect())) continue;
@@ -682,6 +742,7 @@ export function listInteractive(): Array<{
         role,
         node.hasAttribute('aria-expanded') ||
           node.hasAttribute('aria-haspopup'),
+        doc,
       );
       if (out.length >= 200) return out;
     }
@@ -695,10 +756,11 @@ export function listInteractive(): Array<{
     for (const element of Array.from(doc.querySelectorAll(scoped))) {
       const node = element as HTMLElement;
       if (node.closest('a[href]')) continue;
+      if (node.closest('[data-ws-skip-explore]')) continue;
       if (!visible(node.getBoundingClientRect())) continue;
       const style = styleOf(node);
       if (!style || style.cursor !== 'pointer') continue;
-      push(node, 'item', false);
+      push(node, 'item', false, doc);
       if (out.length >= 200) return out;
     }
   }
@@ -810,6 +872,7 @@ export function locateInteractive(
       for (const element of Array.from(doc.querySelectorAll(scoped))) {
         const node = element as HTMLElement;
         if (node.closest('a[href]')) continue;
+        if (node.closest('[data-ws-skip-explore]')) continue;
         if (labelOf(node) !== label) continue;
         const style = styleOf(node);
         if (!style || style.cursor !== 'pointer') continue;
@@ -822,6 +885,7 @@ export function locateInteractive(
   for (const doc of docs) {
     for (const element of Array.from(doc.querySelectorAll(selector))) {
       const node = element as HTMLElement;
+      if (node.closest('[data-ws-skip-explore]')) continue;
       if (labelOf(node) !== label) continue;
       const current = node.getAttribute('role') || node.tagName.toLowerCase();
       if (current !== role) continue;
@@ -829,6 +893,270 @@ export function locateInteractive(
       const point = pointOf(node);
       if (point) return point;
     }
+  }
+  return null;
+}
+
+/**
+ * 记录当前自定义 tabs 里处于激活态的 tab：给它的节点/子节点一个可恢复选择器。
+ *
+ * 同 URL 的 SPA 点开菜单后，初始屏（主控台）通常还留在 tab strip 里；
+ * 恢复菜单只要用真实鼠标点回这个 tab，不能重载任何文档（会掉登录）。
+ */
+export function markActiveTab(): {
+  selector: string;
+  label: string;
+  role: string;
+} | null {
+  const docs: Document[] = [];
+  const seen = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seen.has(doc) || depth > 5) return;
+    seen.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const selectors = [
+    '.k-tabstrip-items > li.k-state-active',
+    '[role="tab"][aria-selected="true"]',
+    '.k-tabstrip-items > li.k-tab-on-top',
+    '.k-tabstrip > ul > li.k-state-active',
+  ];
+  for (const doc of docs) {
+    for (const selector of selectors) {
+      let element: Element | null = null;
+      try {
+        element = doc.querySelector(selector);
+      } catch {
+        element = null;
+      }
+      if (!element) continue;
+      // 标为「恢复入口」：菜单探索不能再把它当菜单项点（否则会误触/提前恢复）。
+      element.setAttribute('data-ws-skip-explore', '1');
+      const label = (
+        (element as HTMLElement).innerText ||
+        element.getAttribute('aria-label') ||
+        element.getAttribute('title') ||
+        ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 24);
+      const role = element.getAttribute('role') || 'tab';
+      const id = element.getAttribute('id');
+      if (id) {
+        return {
+          selector: `[id="${id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`,
+          label,
+          role,
+        };
+      }
+      element.setAttribute('data-ws-restore-tab', '1');
+      return { selector: '[data-ws-restore-tab="1"]', label, role };
+    }
+  }
+  return null;
+}
+
+/**
+ * 算出「激活 tab」可点击子节点的顶层视口坐标：
+ * tab 本身可能宽度为 0（只有图标/内部 span 可见），优先取第一个可见子节点。
+ */
+export function tabClickPoint(
+  selector: string,
+): { x: number; y: number } | null {
+  const docs: Document[] = [];
+  const seen = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seen.has(doc) || depth > 5) return;
+    seen.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const frameParent = (doc: Document): HTMLElement | null => {
+    try {
+      return (doc.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const offsetOf = (doc: Document): { x: number; y: number } | null => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = doc;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) return null;
+      const frame = frameParent(current);
+      if (!frame) return null;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return current === document ? { x, y } : null;
+  };
+  for (const doc of docs) {
+    let element: Element | null = null;
+    try {
+      element = doc.querySelector(selector);
+    } catch {
+      continue;
+    }
+    if (!element) continue;
+    const nodes: Element[] = [
+      ...Array.from(element.querySelectorAll('*')),
+      element,
+    ];
+    let picked: Element | null = null;
+    for (const node of nodes) {
+      const win = node.ownerDocument?.defaultView;
+      const style = win?.getComputedStyle(node);
+      if (!style || style.display === 'none' || style.visibility === 'hidden') {
+        continue;
+      }
+      const rect = node.getBoundingClientRect();
+      if (rect.width >= 4 && rect.height >= 4) {
+        picked = node;
+        break;
+      }
+    }
+    if (!picked) continue;
+    const offset = offsetOf(doc);
+    if (!offset) return null;
+    const rect = picked.getBoundingClientRect();
+    const x = offset.x + rect.left + rect.width / 2;
+    const y = offset.y + rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+      return null;
+    }
+    return { x, y };
+  }
+  return null;
+}
+
+/**
+ * 按 CSS 选择器在同源文档（含子帧）里定位元素并返回顶层视口坐标。
+ * 供快照操作步骤重放使用：步骤里记录了元素选择器，点回目标屏不必重载文档。
+ */
+export function locateSelector(
+  selector: string,
+): { x: number; y: number } | null {
+  const docs: Document[] = [];
+  const seen = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seen.has(doc) || depth > 5) return;
+    seen.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const frameParent = (doc: Document): HTMLElement | null => {
+    try {
+      return (doc.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const offsetOf = (doc: Document): { x: number; y: number } | null => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = doc;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) return null;
+      const frame = frameParent(current);
+      if (!frame) return null;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return current === document ? { x, y } : null;
+  };
+  const reveal = (node: HTMLElement): void => {
+    node.scrollIntoView({ block: 'center', inline: 'center' });
+    let frame = frameParent(node.ownerDocument ?? document);
+    let guard = 0;
+    while (frame && guard < 8) {
+      guard += 1;
+      frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      frame = frameParent(frame.ownerDocument);
+    }
+  };
+  for (const doc of docs) {
+    let element: Element | null = null;
+    try {
+      element = doc.querySelector(selector);
+    } catch {
+      continue;
+    }
+    if (!element) continue;
+    const node = element as HTMLElement;
+    const win = node.ownerDocument?.defaultView;
+    const style = win?.getComputedStyle(node);
+    if (
+      !style ||
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number(style.opacity) === 0
+    ) {
+      continue;
+    }
+    reveal(node);
+    const offset = offsetOf(doc);
+    if (!offset) return null;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    const x = offset.x + rect.left + rect.width / 2;
+    const y = offset.y + rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+      continue;
+    }
+    return { x, y };
   }
   return null;
 }

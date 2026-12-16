@@ -105,6 +105,13 @@ export function registerSystemModules(
       await viewCommand(windowId, 'open', { ...input });
     },
     (windowId, action, input) => viewCommand(windowId, action, input),
+    (windowId) => {
+      const views = registry.snapshot({
+        domain: 'shell',
+        resource: `${windowId}/views`,
+      }) as Array<{ id: string; active: boolean }> | null;
+      return views?.find((view) => view.active)?.id ?? null;
+    },
   );
   // 检索配置跟着用户偏好走：换搜索引擎/改上限不用改代码（settings.json 的 webSearch）。
   configureWebSearch(() => readUserPreferences(options.storage).webSearch);

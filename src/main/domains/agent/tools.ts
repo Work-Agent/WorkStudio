@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PermissionDecision } from '../../../shared/types.ts';
+import type { SnapshotStep } from '../../../shared/snapshots.ts';
 import {
   CallFailure,
   exitCodeOf,
@@ -108,7 +109,11 @@ const TOOLS: readonly ToolInfo[] = [
     summary: '选项式提问：按技能「提问建议」向人取参数',
     write: false,
   },
-  { name: 'browser_open', summary: '打开网页', write: false },
+  {
+    name: 'browser_open',
+    summary: '打开网页（或按快照步骤重放已保存的操作屏）',
+    write: false,
+  },
   { name: 'browser_tabs', summary: '列出网页标签', write: false },
   { name: 'browser_activate', summary: '切换到指定网页标签', write: true },
   { name: 'browser_close', summary: '关闭网页标签', write: true },
@@ -493,6 +498,43 @@ export class ToolSurface implements ResourceAccess {
     const tab = await this.browser.openIn(workspaceId, url);
     call.target(tab.id, '');
     return this.browser.waitForTabIn(workspaceId, tab, call.signal);
+  }
+
+  /**
+   * 按已保存网页的 ref 打开实时页面：普通页直达 URL，操作屏按 entry + steps
+   * 重放（复用已打开的应用标签，不重载文档），停在快照对应的那一屏。
+   */
+  async browserOpenSaved(
+    workspaceId: string,
+    ref: string,
+    call: WebToolCall,
+  ): Promise<BrowserTab> {
+    call.signal?.throwIfAborted();
+    const outcome = await this.dispatch(
+      { domain: 'web', resource: 'web' },
+      'doc',
+      { ref },
+      'bash',
+      workspaceId,
+    );
+    if (outcome.exitCode !== 0) throw new Error(outcome.stdout);
+    const doc = outcome.data as {
+      url?: string;
+      title?: string;
+      route?: string[];
+      entry?: string;
+      steps?: SnapshotStep[];
+    } | null;
+    if (!doc?.url) throw new Error(`没有网页快照：${ref}`);
+    const tab = await this.browser.openSavedIn(workspaceId, {
+      url: doc.url,
+      ...(doc.title ? { title: doc.title } : {}),
+      ...(doc.route ? { route: doc.route } : {}),
+      ...(doc.entry ? { entry: doc.entry } : {}),
+      ...(doc.steps?.length ? { steps: doc.steps } : {}),
+    });
+    call.target(tab.id, doc.title ?? '');
+    return tab;
   }
 
   /** 当前窗口的网页标签列表（含活动标签）：多标签任务的入口。 */

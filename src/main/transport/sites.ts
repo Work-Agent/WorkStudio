@@ -6,7 +6,12 @@
  * 快照文件本身是扁平落盘副本，目录树由每份快照的逻辑路由（route）投影出来。
  */
 
-import { snapshotDomain, snapshotRouteOf } from '../../shared/snapshots.ts';
+import {
+  snapshotDomain,
+  snapshotRouteOf,
+  snapshotTypeOf,
+  type SnapshotStep,
+} from '../../shared/snapshots.ts';
 import { CallFailure } from '../contract.ts';
 import type { Entry, Item, ReadOptions, ResourceAdapter } from './resource.ts';
 import type { SnapshotDoc, WebCache } from './web-cache.ts';
@@ -44,6 +49,27 @@ function domainOf(doc: SnapshotDoc): string {
   } catch {
     return '';
   }
+}
+
+/** 工具侧读取的快照元数据：不含正文，说明模式、逻辑路由与可重放步骤。 */
+function metaOf(doc: SnapshotDoc): {
+  title: string;
+  url: string;
+  route: string[];
+  snapshotType: 'url' | 'operation';
+  entry: string;
+  steps?: SnapshotStep[];
+  fingerprint?: string;
+} {
+  return {
+    title: doc.title,
+    url: doc.url,
+    route: snapshotRouteOf(doc),
+    snapshotType: snapshotTypeOf(doc),
+    entry: doc.entry ?? doc.url,
+    ...(doc.steps && doc.steps.length > 0 ? { steps: doc.steps } : {}),
+    ...(doc.fingerprint ? { fingerprint: doc.fingerprint } : {}),
+  };
 }
 
 /** 快照在树里的目录路径：逻辑路由去掉最后一页（叶子标签）。 */
@@ -107,6 +133,7 @@ export function createSitesAdapter(cache: WebCache): ResourceAdapter {
           type: 'file' as const,
           ref,
           modifiedAt: doc.capturedAt,
+          ...metaOf(doc),
         });
         continue;
       }
@@ -138,7 +165,8 @@ export function createSitesAdapter(cache: WebCache): ResourceAdapter {
       root: ROOT,
       label: '网站快照',
       summary:
-        '采集过的站点：域 → 逻辑路径目录 → 页；ls 浏览结构，read / grep 读正文',
+        '采集过的站点：域 → 逻辑路径目录 → 页；ls 条目带 title/route/snapshotType/steps/entry/fingerprint（普通页 URL 直达，操作屏按 entry + steps 重放）；read / grep 读正文',
+      examples: ['sites://example.com/portal/home-xxxx.md'],
     }),
 
     async ls(ref: string): Promise<Entry[]> {
@@ -176,10 +204,10 @@ export function createSitesAdapter(cache: WebCache): ResourceAdapter {
       if (!doc) throw new CallFailure('not_found', `没有这条快照：${ref}`);
       return [
         {
-          locator: doc.url,
-          title: doc.title,
+          locator: cache.refOf(doc.url, doc.route),
           ref,
           text: textOf(doc),
+          ...metaOf(doc),
         },
       ];
     },
@@ -203,11 +231,11 @@ export function createSitesAdapter(cache: WebCache): ResourceAdapter {
         if (index < 0) continue;
         const line = text.slice(0, index).split('\n').length;
         items.push({
-          locator: `${doc.url}#L${line}`,
-          title: doc.title,
+          locator: `${cache.refOf(doc.url, doc.route)}#L${line}`,
           ref: cache.refOfDoc(doc),
           line,
           snippet: text.slice(index, index + 200),
+          ...metaOf(doc),
         });
         if (items.length >= 50) break;
       }

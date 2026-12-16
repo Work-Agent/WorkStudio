@@ -170,16 +170,30 @@ export function createAgentToolsExtension(
     defineTool({
       name: 'browser_open',
       label: '打开网页',
-      description: 'Open a URL in the browser panel.',
-      parameters: Type.Object({ url: Type.String() }),
+      description:
+        'Open a live webpage in the browser panel. Pass url for a normal URL, or ref for a saved webpage from ls/read (sites://...md): URL pages open their url, while operation screens replay entry + steps to arrive at that exact logical screen (reusing the open app tab without reloading documents). Use browser_read afterwards to verify content.',
+      parameters: Type.Object({
+        url: Type.Optional(Type.String()),
+        ref: Type.Optional(Type.String()),
+      }),
       execute: async (id, input, signal) => {
-        const tab = await tools.browserOpen(
-          workspaceId,
-          input.url,
-          webCall(id, signal),
-        );
+        if (!input.url && !input.ref) {
+          throw new Error('browser_open 需要 url 或已保存网页 ref');
+        }
+        const tab = input.ref
+          ? await tools.browserOpenSaved(
+              workspaceId,
+              input.ref,
+              webCall(id, signal),
+            )
+          : await tools.browserOpen(
+              workspaceId,
+              input.url!,
+              webCall(id, signal),
+            );
+        const mode = input.ref ? ' state=saved' : '';
         return text(
-          `opened id=${tab.id} url=${tab.url} title=${tab.title}`,
+          `opened id=${tab.id} url=${tab.url} title=${tab.title}${mode}`,
           tab,
         );
       },
@@ -408,14 +422,27 @@ export function createAgentToolsExtension(
       name: 'browser_read',
       label: '读取网页',
       description:
-        'Read the current page as Markdown (body + accessibility index). Use browser_save when the user asks to save the page.',
+        'Read the current page as Markdown (body + accessibility index). For a replayed saved operation screen the result also carries route/entry/steps; use browser_save to keep the page metadata.',
       parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input) => {
         const page = await tools.browserReadPage(workspaceId, input.id);
+        const meta: string[] = [];
+        if (page.route?.length) meta.push(`route: ${page.route.join(' / ')}`);
+        if (page.entry || page.steps?.length) {
+          meta.push(
+            `state: ${
+              page.steps?.length
+                ? `operation (entry=${page.entry ?? page.url}, steps=${page.steps.length})`
+                : `url (entry=${page.entry ?? page.url})`
+            }`,
+          );
+        }
+        if (page.fingerprint) meta.push(`fingerprint: ${page.fingerprint}`);
         return text(
           [
             `url: ${page.url}`,
             `title: ${page.title}`,
+            ...meta,
             '',
             page.markdown.slice(0, 4000),
           ].join('\n'),
@@ -427,7 +454,7 @@ export function createAgentToolsExtension(
       name: 'browser_save',
       label: '保存网页',
       description:
-        'Save a browser tab to Saved Webpages when the user asks to keep it. Use the tab id from browser_open, or omit it to save the current tab.',
+        'Save a browser tab to Saved Webpages when the user asks to keep it. Use the tab id from browser_open, or omit it to save the current tab. A screen opened from a saved operation snapshot keeps its route/entry/steps and fingerprint.',
       parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input) =>
         text(await tools.browserSave(workspaceId, input.id)),

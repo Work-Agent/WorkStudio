@@ -229,7 +229,8 @@ export class BrowserModule implements DomainModule {
     };
     // 白名单就是「这个域已经有快照」：没有就什么都不做。
     if (!cached.some((doc) => hostOf(doc.url) === host)) return;
-    const identity = snapshotIdentity(page.url);
+    const route = page.route;
+    const identity = snapshotIdentity(page.url, route);
     if (
       cached.some((doc) => snapshotIdentity(doc.url, doc.route) === identity)
     ) {
@@ -242,9 +243,18 @@ export class BrowserModule implements DomainModule {
       ...(page.excerpt ? { excerpt: page.excerpt } : {}),
       capturedAt: Date.now(),
       ...(page.icon ? { icon: page.icon } : {}),
+      ...(route ? { route } : {}),
+      ...(page.entry ? { entry: page.entry } : {}),
+      ...(page.steps?.length ? { steps: page.steps } : {}),
+      ...(page.fingerprint ? { fingerprint: page.fingerprint } : {}),
     });
-    const file = await this.saveSnapshot(page.url).catch(() => null);
-    if (file) this.cache.attachFile(page.url, file.ref);
+    const file = await this.saveSnapshot(
+      page.url,
+      undefined,
+      undefined,
+      route,
+    ).catch(() => null);
+    if (file) this.cache.attachFile(page.url, file.ref, route);
     this.registry?.define('web').resource('web').publish();
   }
 

@@ -5,7 +5,7 @@
  * web 是独立的内建 Biz Domain：读快照、检索、采集与保存。
  */
 
-import { snapshotTitle } from '../../../shared/snapshots.ts';
+import { snapshotTitle, snapshotTypeOf } from '../../../shared/snapshots.ts';
 import { CallFailure } from '../../contract.ts';
 import { WebCapability } from '../web/capability.ts';
 import type { TransportRouter } from '../../transport/router.ts';
@@ -350,6 +350,9 @@ export function defineWebResource(
             capturedAt: Date.now(),
             ...(page.icon ? { icon: page.icon } : {}),
             ...(page.route ? { route: page.route } : {}),
+            ...(page.entry ? { entry: page.entry } : {}),
+            ...(page.steps?.length ? { steps: page.steps } : {}),
+            ...(page.fingerprint ? { fingerprint: page.fingerprint } : {}),
           });
           const file = await save(page.url, undefined, writer, page.route);
           cache.attachFile(page.url, file.ref, page.route);
@@ -404,8 +407,12 @@ export function defineWebResource(
         title: snapshotTitle(doc),
         capturedAt: doc.capturedAt,
         ref: doc.fileRef ?? cache.refOf(doc.url, doc.route),
+        snapshotType: snapshotTypeOf(doc),
         ...(doc.icon ? { icon: doc.icon } : {}),
         ...(doc.route ? { route: doc.route } : {}),
+        ...(doc.entry ? { entry: doc.entry } : {}),
+        ...(doc.steps?.length ? { steps: doc.steps } : {}),
+        ...(doc.fingerprint ? { fingerprint: doc.fingerprint } : {}),
       }));
     },
   });
@@ -423,7 +430,38 @@ export function defineWebResource(
           ? await cache.get(input.url)
           : null;
       if (!doc) throw new CallFailure('not_found', '没有网页快照');
-      return { ...doc, ref: cache.refOfDoc(doc) };
+      return {
+        ...doc,
+        snapshotType: snapshotTypeOf(doc),
+        ref: cache.refOfDoc(doc),
+      };
+    },
+  });
+  resource.command('openLive', {
+    summary: '打开快照对应的实时网页（操作屏按步骤重放）',
+    args: {
+      ref: { type: 'string' },
+      url: { type: 'string' },
+    },
+    run: async (input, ctx) => {
+      if (!browser) throw new CallFailure('failed', '浏览器宿主未接入');
+      const ref = typeof input.ref === 'string' ? input.ref : '';
+      const doc = ref
+        ? cache.docByRef(ref)
+        : typeof input.url === 'string'
+          ? await cache.get(input.url)
+          : null;
+      if (!doc) throw new CallFailure('not_found', '没有网页快照');
+      const workspaceId = workspaceOf(ctx);
+      const tab = await browser.openSavedIn(workspaceId, {
+        url: doc.url,
+        title: snapshotTitle(doc),
+        ...(doc.route ? { route: doc.route } : {}),
+        ...(doc.entry ? { entry: doc.entry } : {}),
+        ...(doc.steps?.length ? { steps: doc.steps } : {}),
+      });
+      resource.publish();
+      return tab;
     },
   });
   resource.command('remove', {
@@ -537,6 +575,9 @@ export function defineWebResource(
       capturedAt: Date.now(),
       ...(page.icon ? { icon: page.icon } : {}),
       ...(route ? { route } : {}),
+      ...(page.entry ? { entry: page.entry } : {}),
+      ...(page.steps?.length ? { steps: page.steps } : {}),
+      ...(page.fingerprint ? { fingerprint: page.fingerprint } : {}),
     });
     if (save) {
       const file = await save(page.url, undefined, workspaceId, route);

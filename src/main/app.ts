@@ -16,8 +16,10 @@
 import type { PluginPageOpenInput } from '@work-studio/sdk';
 import type { DomainUpdate } from './contract.ts';
 import type { ResourceNode } from '../shared/resources.ts';
+import type { SnapshotDoc } from './transport/web-cache.ts';
 import { TransportRouter } from './transport/router.ts';
 import { WebCache } from './transport/web-cache.ts';
+import { snapshotTitle, snapshotViewUrl } from '../shared/snapshots.ts';
 import { registerSitesAdapter } from './transport/sites.ts';
 import { WorkspaceFiles } from './transport/workspace-files.ts';
 import { registerSystemModules, type SettingsPage } from './composition.ts';
@@ -298,6 +300,8 @@ export class NextApp {
     const current = this.shellHost?.beginViewOpen(workspaceId);
     let target: PageTarget;
     if (ref) {
+      const doc = this.cache.docByRef(ref);
+      if (doc) return this.openSavedSnapshot(workspaceId, doc, current);
       const opened = await this.transport.open(ref, locator);
       target = {
         type: 'resource',
@@ -352,6 +356,35 @@ export class NextApp {
       {
         origin: { type: 'service', id: 'list' },
         changed: (ref, type) => this.registry.changed(ref, type),
+        log: createLog('list'),
+      },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    return result.data;
+  }
+
+  /** 已保存网页走只读快照页（与侧栏点击同一套地址与标题）。 */
+  private async openSavedSnapshot(
+    workspaceId: string,
+    doc: SnapshotDoc,
+    current: (() => boolean) | undefined,
+  ): Promise<unknown> {
+    const url = snapshotViewUrl(doc.url, doc.route);
+    const background = current?.() === false;
+    const result = await this.registry.dispatchCommand(
+      { domain: 'shell', resource: `${workspaceId}/views` },
+      'open',
+      {
+        id: url,
+        type: 'page',
+        background,
+        activateOnly: true,
+        title: `${snapshotTitle(doc) || '网页快照'} · 快照`,
+        url,
+      },
+      {
+        origin: { type: 'service', id: 'list' },
+        changed: (target, type) => this.registry.changed(target, type),
         log: createLog('list'),
       },
     );

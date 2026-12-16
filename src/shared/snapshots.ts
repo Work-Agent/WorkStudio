@@ -9,6 +9,23 @@
  *   - iframe / 同 URL 的 SPA 屏：route 由页面导航（菜单路径等）追加在 URL 路径后面。
  */
 
+/** 到达一个同 URL SPA 屏的一步操作；普通 URL 页的 steps 为空。 */
+export interface SnapshotStep {
+  /** 动作类型。 */
+  type: 'click' | 'hover';
+  /** 可访问性标签（菜单项 / tab 的可见文本）。 */
+  label: string;
+  /** 元素角色：menuitem / tab / treeitem / item / button 等。 */
+  role: string;
+  /** 生成时的 CSS 选择器（在元素所在文档内），重放时可作为稳定回退。 */
+  selector?: string;
+  /** 元素所在同源子帧的 URL（顶层文档时缺省）。 */
+  frameUrl?: string;
+}
+
+/** 快照的两种形态：URL 直达页 / 需要操作序列才能到达的同 URL 屏。 */
+export type SnapshotType = 'url' | 'operation';
+
 export interface SnapshotEntry {
   url: string;
   title: string;
@@ -17,6 +34,14 @@ export interface SnapshotEntry {
   icon?: string;
   /** 逻辑路由分段：缺省 = URL pathname 分段；SPA 屏可带自定义后缀。 */
   route?: string[];
+  /** 操作序列起点（缺省 = url）；普通 URL 页没有。 */
+  entry?: string;
+  /** 从 entry 到达这一屏的操作序列；普通 URL 页为空。 */
+  steps?: SnapshotStep[];
+  /** 内容指纹：重放后核对是否落到同一屏。 */
+  fingerprint?: string;
+  /** 两种模式：url 直达 / operation 操作序列。 */
+  snapshotType?: SnapshotType;
 }
 
 export interface SnapshotTreeNode {
@@ -131,6 +156,19 @@ export function isVirtualRoute(entry: {
   return (
     snapshotIdentity(entry.url, entry.route) !== snapshotIdentity(entry.url)
   );
+}
+
+/**
+ * 快照模式：有操作步骤或逻辑路由超出 URL 本身，就是操作序列屏；
+ * 其余按 URL 直达（兼容没有 steps 的老虚拟路由快照）。
+ */
+export function snapshotTypeOf(entry: {
+  url: string;
+  route?: readonly string[];
+  steps?: readonly SnapshotStep[];
+}): SnapshotType {
+  if (entry.steps && entry.steps.length > 0) return 'operation';
+  return isVirtualRoute(entry) ? 'operation' : 'url';
 }
 
 interface FolderBucket {

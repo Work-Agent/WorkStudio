@@ -13,6 +13,7 @@ import {
   snapshotIdentity,
   snapshotRouteOf,
   snapshotSiteDir,
+  type SnapshotStep,
 } from '../../shared/snapshots.ts';
 
 /**
@@ -57,6 +58,9 @@ export function snapshotMarkdown(doc: {
   capturedAt: number;
   icon?: string;
   route?: string[];
+  entry?: string;
+  steps?: SnapshotStep[];
+  fingerprint?: string;
 }): string {
   const domain = snapshotDomain(doc.url);
   const virtual =
@@ -68,6 +72,13 @@ export function snapshotMarkdown(doc: {
     `url: ${JSON.stringify(doc.url)}`,
     `title: ${JSON.stringify(doc.title)}`,
     ...(virtual ? [`route: ${JSON.stringify(doc.route)}`] : []),
+    ...(doc.entry ? [`entry: ${JSON.stringify(doc.entry)}`] : []),
+    ...(doc.steps && doc.steps.length > 0
+      ? [`steps: ${JSON.stringify(doc.steps)}`]
+      : []),
+    ...(doc.fingerprint
+      ? [`fingerprint: ${JSON.stringify(doc.fingerprint)}`]
+      : []),
     ...(doc.excerpt ? [`excerpt: ${JSON.stringify(doc.excerpt)}`] : []),
     `domain: ${JSON.stringify(domain)}`,
     `capturedAt: ${JSON.stringify(new Date(doc.capturedAt).toISOString())}`,

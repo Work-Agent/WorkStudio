@@ -134,8 +134,9 @@ function Snapshot() {
   }, [url]);
 
   const openLive = (): void => {
-    if (!wsId || !url) return;
-    void command('browser', `${wsId}/tabs`, 'open', { url }).catch(
+    if (!wsId || !url || !doc) return;
+    // 操作序列屏按 entry + steps 重放；普通 URL 页就是直接导航。
+    void command('web', 'web', 'openLive', { ref: doc.ref }).catch(
       (reason: unknown) =>
         notifyError(
           reason instanceof Error ? reason.message : String(reason),

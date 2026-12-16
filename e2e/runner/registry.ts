@@ -13,6 +13,7 @@ import snapshotsOpen, {
 import snapshotsCrawl from '../cases/snapshots-crawl.ts';
 import snapshotsCrawlLogin from '../cases/snapshots-crawl-login.ts';
 import snapshotsCrawlSpa from '../cases/snapshots-crawl-spa.ts';
+import snapshotsCrawlSpaLogin from '../cases/snapshots-crawl-spa-login.ts';
 import snapshotsRecrawl from '../cases/snapshots-recrawl.ts';
 import snapshotsCrawlMenu from '../cases/snapshots-crawl-menu.ts';
 import settingsSidebar from '../cases/settings-sidebar.ts';
@@ -93,6 +94,7 @@ export const cases: readonly E2ECase[] = [
   snapshotsCrawl,
   snapshotsCrawlLogin,
   snapshotsCrawlSpa,
+  snapshotsCrawlSpaLogin,
   snapshotsRecrawl,
   snapshotsCrawlMenu,
   settingsSidebar,

@@ -9,6 +9,7 @@ import {
   snapshotDomain,
   snapshotIdentity,
   snapshotViewUrl,
+  type SnapshotStep,
 } from '../../shared/snapshots.ts';
 import { snapshotFileName, snapshotKey } from './snapshot-doc.ts';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
@@ -26,6 +27,12 @@ export interface SnapshotDoc {
   icon?: string;
   /** 逻辑路由分段：缺省 = URL pathname 分段；同 URL 的 SPA 屏带自定义后缀。 */
   route?: string[];
+  /** 操作序列起点（缺省 = url）；普通 URL 页没有。 */
+  entry?: string;
+  /** 从 entry 到达这一屏的操作序列；普通 URL 页为空。 */
+  steps?: SnapshotStep[];
+  /** 内容指纹：重放后核对是否落到同一屏。 */
+  fingerprint?: string;
   /** 工作区里的 Markdown 快照文件；写成功后才有可能有。 */
   fileRef?: string;
 }
