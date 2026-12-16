@@ -42,6 +42,7 @@ import {
 } from '../../../shared/pages.ts';
 import {
   capturePage,
+  interactTarget,
   waitForContentSettled,
   waitForPageReady,
 } from './capture-script.ts';
@@ -1222,20 +1223,15 @@ export class ShellHost {
     review?: WebActionReview,
   ): Promise<ClickOutcome> {
     const wc = this.webViewOf(windowId, id);
-    const nodeId = await this.nodeIdOf(wc, selector);
-    // 目标可能在滚动区外：先滚进视口，再取几何。
-    await this.cdp
-      .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
-      .catch(() => undefined);
     const validate = review
       ? await previewAction(wc, selector, 'click', review)
       : undefined;
-    const point = await this.elementPointOf(wc, selector);
+    const point = await this.actionPoint(wc, selector);
     if (review && point.occluded) throw new Error('点击目标被遮挡，已取消点击');
     await this.pointerInput(wc, 'mouseMoved', point.x, point.y);
     if (validate) {
       await validate();
-      const hit = await this.elementPointOf(wc, selector);
+      const hit = await this.actionPoint(wc, selector);
       if (hit.occluded || hit.x !== point.x || hit.y !== point.y)
         throw new Error('点击目标已改变，已取消点击');
       review?.signal?.throwIfAborted();
@@ -1257,33 +1253,15 @@ export class ShellHost {
     review?: WebActionReview,
   ): Promise<void> {
     const wc = this.webViewOf(windowId, id);
-    const nodeId = await this.nodeIdOf(wc, selector);
-    await this.cdp
-      .send(wc, 'DOM.scrollIntoViewIfNeeded', { nodeId })
-      .catch(() => undefined);
     const validate = review
       ? await previewAction(wc, selector, 'type', review)
       : undefined;
-    await this.cdp
-      .send(wc, 'DOM.focus', {
-        nodeId: review ? await this.nodeIdOf(wc, selector) : nodeId,
-      })
-      .catch(() => undefined);
-    const sel = JSON.stringify(selector);
-    const focused = () =>
-      this.cdp
-        .evaluate<boolean>(
-          wc,
-          `(() => {
-          const el = document.querySelector(${sel});
-          return !!el && (document.activeElement === el || el.contains(document.activeElement));
-        })()`,
-        )
-        .catch(() => false);
-    if (!(await focused())) {
+    if (!(await this.actionFocus(wc, selector))) {
       if (review) throw new Error('输入框未获得焦点，已取消输入');
       await this.clickViewSelector(windowId, id, selector);
-      if (!(await focused())) throw new Error('输入框未获得焦点，已取消输入');
+      if (!(await this.actionFocus(wc, selector))) {
+        throw new Error('输入框未获得焦点，已取消输入');
+      }
     } else await validate?.();
     // 全选后覆盖输入；修饰键跟平台走（macOS 是 Command，其它是 Ctrl）。
     const meta = process.platform === 'darwin' ? 4 : 2;
@@ -1306,7 +1284,9 @@ export class ShellHost {
     });
     if (validate) {
       await validate();
-      if (!(await focused())) throw new Error('输入焦点已变化，已取消输入');
+      if (!(await this.actionFocused(wc, selector))) {
+        throw new Error('输入焦点已变化，已取消输入');
+      }
     }
     review?.signal?.throwIfAborted();
     await this.cdp.send(wc, 'Input.insertText', { text });
@@ -1445,44 +1425,52 @@ export class ShellHost {
     return nodeId;
   }
 
-  /** 元素中心的视口坐标 + 命中点遮挡情况（页面内 `getBoundingClientRect`）。 */
-  private async elementPointOf(
+  /** 解析交互目标（含同源子帧与 text= / xpath=）并返回顶层坐标与遮挡情况。 */
+  private async actionPoint(
     wc: WebContents,
     selector: string,
   ): Promise<ClickOutcome> {
-    const sel = JSON.stringify(selector);
-    const point = await this.cdp.evaluate<
+    const result = await this.cdp.evaluate<
       (ClickOutcome & { error?: string }) | null
     >(
       wc,
-      `(() => {
-        const el = document.querySelector(${sel});
-        if (!el) return { error: '找不到元素：' + ${sel} };
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 1 || rect.height < 1) {
-          return { error: '元素没有可点击的布局盒（可能被隐藏）：' + ${sel} };
-        }
-        const x = rect.left + rect.width / 2;
-        const y = rect.top + rect.height / 2;
-        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) {
-          return { error: '元素滚不进可见区域：' + ${sel} };
-        }
-        const hit = document.elementFromPoint(x, y);
-        let occluded;
-        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
-          const tag = hit.tagName.toLowerCase();
-          const text = (hit.innerText || hit.getAttribute('aria-label') || '')
-            .replace(/\\s+/g, ' ').trim().slice(0, 40);
-          occluded = tag + (text ? '「' + text + '」' : '');
-        }
-        return occluded ? { x, y, occluded } : { x, y };
-      })()`,
+      `(${interactTarget.toString()})(${JSON.stringify(selector)}, "point")`,
     );
-    if (!point) throw new Error(`找不到元素：${selector}`);
-    if (point.error) throw new Error(point.error);
-    return point.occluded
-      ? { x: point.x, y: point.y, occluded: point.occluded }
-      : { x: point.x, y: point.y };
+    if (!result) throw new Error(`找不到元素：${selector}`);
+    if (result.error) throw new Error(result.error);
+    if (typeof result.x !== 'number' || typeof result.y !== 'number') {
+      throw new Error(`找不到元素：${selector}`);
+    }
+    return result.occluded
+      ? { x: result.x, y: result.y, occluded: result.occluded }
+      : { x: result.x, y: result.y };
+  }
+
+  /** 让目标输入框获得焦点（跨同源子帧）。 */
+  private async actionFocus(
+    wc: WebContents,
+    selector: string,
+  ): Promise<boolean> {
+    const result = await this.cdp
+      .evaluate<{ ok?: boolean; error?: string }>(
+        wc,
+        `(${interactTarget.toString()})(${JSON.stringify(selector)}, "focus")`,
+      )
+      .catch(() => null);
+    return result?.ok === true;
+  }
+
+  private async actionFocused(
+    wc: WebContents,
+    selector: string,
+  ): Promise<boolean> {
+    const result = await this.cdp
+      .evaluate<{ focused?: boolean }>(
+        wc,
+        `(${interactTarget.toString()})(${JSON.stringify(selector)}, "focused")`,
+      )
+      .catch(() => null);
+    return result?.focused === true;
   }
 
   /** CDP 鼠标事件：视口坐标，按下 / 抬起带左键与点击次数。 */

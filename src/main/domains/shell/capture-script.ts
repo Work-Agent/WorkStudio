@@ -188,7 +188,6 @@ export function capturePage(): {
     'IFRAME',
     'OBJECT',
     'EMBED',
-    'FORM',
     'BUTTON',
     'INPUT',
     'SELECT',
@@ -200,6 +199,18 @@ export function capturePage(): {
   ]);
 
   const squash = (value: string): string => value.replace(/\s+/g, ' ').trim();
+  const hidden = (element: Element): boolean => {
+    try {
+      const check = (element as HTMLElement).checkVisibility;
+      if (typeof check !== 'function') return false;
+      return !check.call(element, {
+        visibilityProperty: true,
+        opacityProperty: true,
+      });
+    } catch {
+      return false;
+    }
+  };
 
   const BLOCK = new Set([
     'P',
@@ -231,7 +242,7 @@ export function capturePage(): {
       if (node.nodeType !== 1) return '';
       const element = node as Element;
       const tag = element.tagName;
-      if (SKIP.has(tag)) return '';
+      if (SKIP.has(tag) || hidden(element)) return '';
       if (tag === 'BR') return '\n';
       const inner = Array.from(element.childNodes).map(inline).join(' ');
       const text = squash(inner);
@@ -250,7 +261,10 @@ export function capturePage(): {
           return `\`${text}\``;
         case 'A': {
           const href = absolute(element.getAttribute('href'));
-          return href ? `[${text}](${href})` : text;
+          // 超长动态参数链接（金蝶 _cnneptstate_ 等）会把正文挤成 URL 噪声，
+          // 只保留可读文本；短链接仍按 Markdown 输出。
+          if (!href || href.length > 240) return text;
+          return `[${text}](${href})`;
         }
         case 'IMG': {
           const src = absolute(element.getAttribute('src'));
@@ -299,7 +313,7 @@ export function capturePage(): {
       if (node.nodeType !== 1) return;
       const element = node as Element;
       const tag = element.tagName;
-      if (SKIP.has(tag)) return;
+      if (SKIP.has(tag) || hidden(element)) return;
 
       const heading = /^H([1-6])$/.exec(tag);
       if (heading) {
@@ -947,15 +961,19 @@ export function markActiveTab(): {
       if (!element) continue;
       // 标为「恢复入口」：菜单探索不能再把它当菜单项点（否则会误触/提前恢复）。
       element.setAttribute('data-ws-skip-explore', '1');
-      const label = (
+      const rawLabel = (
         (element as HTMLElement).innerText ||
         element.getAttribute('aria-label') ||
         element.getAttribute('title') ||
         ''
       )
         .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 24);
+        .trim();
+      // 图标字体的 tab 文本可能是 "_" / 单字符符号：没有语义时留空，
+      // 重放仍优先使用 selector（图标 tab 子节点可见）。
+      const label = /^[\s_\-·•.,，。\\/]+$/.test(rawLabel)
+        ? ''
+        : rawLabel.slice(0, 24);
       const role = element.getAttribute('role') || 'tab';
       const id = element.getAttribute('id');
       if (id) {
@@ -1065,12 +1083,19 @@ export function tabClickPoint(
 }
 
 /**
- * 按 CSS 选择器在同源文档（含子帧）里定位元素并返回顶层视口坐标。
- * 供快照操作步骤重放使用：步骤里记录了元素选择器，点回目标屏不必重载文档。
+ * 解析页面交互目标：CSS 选择器（默认）、`text=…` 或 `xpath=…`，
+ * 在同源子帧里一起查找并优先选可见目标；返回顶层视口坐标或焦点结果。
+ *
+ * 后台若把业务内容放在同源 iframe（金蝶等），选择器只查顶层文档会永远找不到，
+ * 所以所有 browser_* 操作统一经过这里。
  */
-export function locateSelector(
+export function interactTarget(
   selector: string,
-): { x: number; y: number } | null {
+  mode: 'point' | 'focus' | 'focused',
+):
+  | { x: number; y: number; occluded?: string }
+  | { ok: boolean; error?: string }
+  | { focused: boolean } {
   const docs: Document[] = [];
   const seen = new Set<Document>();
   const collect = (doc: Document, depth: number): void => {
@@ -1093,6 +1118,181 @@ export function locateSelector(
     }
   };
   collect(document, 0);
+
+  const raw = selector.trim();
+  const parseText = (value: string): string => {
+    let text = value.trim();
+    if (
+      text.length >= 2 &&
+      ((text.startsWith('"') && text.endsWith('"')) ||
+        (text.startsWith("'") && text.endsWith("'")))
+    ) {
+      text = text.slice(1, -1);
+    }
+    return text.replace(/\s+/g, ' ').trim();
+  };
+  const normalizeText = (value: string): string =>
+    value.replace(/\s+/g, ' ').trim();
+  type Kind = 'css' | 'text' | 'xpath';
+  let kind: Kind = 'css';
+  let query = raw;
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('text=')) {
+    kind = 'text';
+    query = parseText(raw.slice(5));
+  } else if (lower.startsWith('xpath=')) {
+    kind = 'xpath';
+    query = raw.slice(6).trim();
+  } else if (lower.startsWith('css=')) {
+    kind = 'css';
+    query = raw.slice(4).trim();
+  }
+  const SKIP_TAGS = new Set([
+    'SCRIPT',
+    'STYLE',
+    'NOSCRIPT',
+    'TEMPLATE',
+    'HEAD',
+    'META',
+    'LINK',
+    'TITLE',
+  ]);
+  const matchesIn = (doc: Document): Element[] => {
+    if (kind === 'css') {
+      if (!query) return [];
+      try {
+        return Array.from(doc.querySelectorAll(query));
+      } catch {
+        return [];
+      }
+    }
+    if (kind === 'xpath') {
+      if (!query) return [];
+      try {
+        const result = doc.evaluate(
+          query,
+          doc,
+          null,
+          XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+          null,
+        );
+        const out: Element[] = [];
+        for (let i = 0; i < Math.min(result.snapshotLength, 300); i += 1) {
+          const node = result.snapshotItem(i);
+          if (!node) continue;
+          const element =
+            node.nodeType === 1
+              ? (node as Element)
+              : (node.parentElement ?? null);
+          if (element) out.push(element);
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+    // text=：先找精确文本节点，再退回包含匹配；叶子元素优先（点它会冒泡到链接/菜单）。
+    if (!query) return [];
+    const exact: Element[] = [];
+    const partial: Element[] = [];
+    let elements: Element[] = [];
+    try {
+      elements = Array.from(doc.querySelectorAll('body *'));
+    } catch {
+      elements = [];
+    }
+    for (const element of elements) {
+      if (SKIP_TAGS.has(element.tagName)) continue;
+      const text = normalizeText(
+        (element as HTMLElement).innerText || element.textContent || '',
+      );
+      if (!text) continue;
+      if (text === query) exact.push(element);
+      else if (text.includes(query)) partial.push(element);
+      if (exact.length + partial.length >= 500) break;
+    }
+    const score = (element: Element): number => {
+      const style =
+        element.ownerDocument?.defaultView?.getComputedStyle(element);
+      const interactive =
+        element.matches(
+          'a,button,input,select,textarea,[role="menuitem"],[role="tab"],[role="treeitem"],[role="button"],[role="link"]',
+        ) ||
+        style?.cursor === 'pointer' ||
+        Boolean(
+          element.closest(
+            'a,button,[role="menuitem"],[role="tab"],[role="treeitem"],[role="button"]',
+          ),
+        );
+      const leaf = !Array.from(element.children).some(
+        (child) =>
+          normalizeText(
+            (child as HTMLElement).innerText || child.textContent || '',
+          ) === query,
+      );
+      let area = 0;
+      try {
+        const rect = element.getBoundingClientRect();
+        area = rect.width * rect.height;
+      } catch {
+        area = 0;
+      }
+      return (
+        (leaf ? 0 : 1000000) +
+        (interactive ? 0 : 100000) +
+        Math.min(area, 99999)
+      );
+    };
+    exact.sort((a, b) => score(a) - score(b));
+    partial.sort((a, b) => score(a) - score(b));
+    return [...exact, ...partial];
+  };
+  const visibleBox = (
+    element: Element,
+  ): { visual: Element; rect: DOMRect } | null => {
+    const visible = (candidate: Element): DOMRect | null => {
+      const style =
+        candidate.ownerDocument?.defaultView?.getComputedStyle(candidate);
+      if (!style) return null;
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0
+      ) {
+        return null;
+      }
+      try {
+        const check = (candidate as HTMLElement).checkVisibility;
+        if (
+          typeof check === 'function' &&
+          !check.call(candidate, {
+            visibilityProperty: true,
+            opacityProperty: true,
+          })
+        ) {
+          return null;
+        }
+      } catch {
+        /* 老环境没有 checkVisibility 时退回 rect 判断 */
+      }
+      const rect = candidate.getBoundingClientRect();
+      return rect.width >= 2 && rect.height >= 2 ? rect : null;
+    };
+    const own = visible(element);
+    if (own) return { visual: element, rect: own };
+    // 零宽度的 tab li（只有图标子节点可见）：点击子节点。
+    let children: Element[] = [];
+    try {
+      children = Array.from(element.querySelectorAll('*'));
+    } catch {
+      children = [];
+    }
+    for (const child of children) {
+      const rect = visible(child);
+      if (rect) return { visual: child, rect };
+    }
+    return null;
+  };
   const frameParent = (doc: Document): HTMLElement | null => {
     try {
       return (doc.defaultView?.frameElement as HTMLElement | null) ?? null;
@@ -1117,46 +1317,128 @@ export function locateSelector(
     }
     return current === document ? { x, y } : null;
   };
-  const reveal = (node: HTMLElement): void => {
-    node.scrollIntoView({ block: 'center', inline: 'center' });
-    let frame = frameParent(node.ownerDocument ?? document);
+  const reveal = (element: Element): void => {
+    try {
+      element.scrollIntoView({ block: 'center', inline: 'center' });
+    } catch {
+      /* ignore */
+    }
+    let frame = frameParent(element.ownerDocument ?? document);
     let guard = 0;
     while (frame && guard < 8) {
       guard += 1;
-      frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      try {
+        frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch {
+        /* ignore */
+      }
       frame = frameParent(frame.ownerDocument);
     }
   };
-  for (const doc of docs) {
+  const hitAt = (doc: Document, x: number, y: number): Element | null => {
     let element: Element | null = null;
     try {
-      element = doc.querySelector(selector);
+      element = doc.elementFromPoint(x, y);
     } catch {
-      continue;
+      return null;
     }
-    if (!element) continue;
-    const node = element as HTMLElement;
-    const win = node.ownerDocument?.defaultView;
-    const style = win?.getComputedStyle(node);
-    if (
-      !style ||
-      style.display === 'none' ||
-      style.visibility === 'hidden' ||
-      Number(style.opacity) === 0
-    ) {
-      continue;
+    if (!element) return null;
+    if (element.tagName === 'IFRAME' || element.tagName === 'FRAME') {
+      try {
+        const child = (element as HTMLIFrameElement).contentDocument;
+        if (child) {
+          const rect = element.getBoundingClientRect();
+          const nested = hitAt(
+            child,
+            x - rect.left - (element as HTMLIFrameElement).clientLeft,
+            y - rect.top - (element as HTMLIFrameElement).clientTop,
+          );
+          if (nested) return nested;
+        }
+      } catch {
+        /* 跨域子帧按命中 iframe 本身处理 */
+      }
     }
-    reveal(node);
-    const offset = offsetOf(doc);
-    if (!offset) return null;
-    const rect = node.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) continue;
-    const x = offset.x + rect.left + rect.width / 2;
-    const y = offset.y + rect.top + rect.height / 2;
-    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
-      continue;
+    return element;
+  };
+
+  let target: { element: Element; doc: Document } | null = null;
+  for (const doc of docs) {
+    const matches = matchesIn(doc);
+    for (const candidate of matches) {
+      if (!visibleBox(candidate)) continue;
+      target = { element: candidate, doc };
+      break;
     }
-    return { x, y };
+    if (target) break;
   }
-  return null;
+  if (!target) {
+    const message =
+      kind === 'css' && !query
+        ? `找不到元素：${selector}`
+        : `找不到元素：${selector}（已搜索当前页面及同源子帧）`;
+    return mode === 'focused'
+      ? { focused: false }
+      : { ok: false, error: message };
+  }
+  const { element, doc } = target;
+  const box = visibleBox(element);
+  if (!box) {
+    return mode === 'focused'
+      ? { focused: false }
+      : {
+          ok: false,
+          error: `元素没有可交互的布局盒（可能被隐藏）：${selector}`,
+        };
+  }
+  if (mode === 'focus') {
+    const activeDoc = element.ownerDocument ?? doc;
+    try {
+      (element as HTMLElement).focus({ preventScroll: true });
+    } catch {
+      return { ok: false, error: `元素无法聚焦：${selector}` };
+    }
+    const active = activeDoc.activeElement;
+    const focused =
+      active === element || (active ? element.contains(active) : false);
+    return focused
+      ? { ok: true }
+      : { ok: false, error: `输入框未获得焦点，已取消输入` };
+  }
+  if (mode === 'focused') {
+    const owner = element.ownerDocument ?? doc;
+    const active = owner.activeElement;
+    return {
+      focused:
+        active === element || (active ? element.contains(active) : false),
+    };
+  }
+  reveal(box.visual);
+  const offset = offsetOf(doc);
+  if (!offset) return { ok: false, error: `无法计算子帧坐标：${selector}` };
+  const rect = box.visual.getBoundingClientRect();
+  const x = offset.x + rect.left + rect.width / 2;
+  const y = offset.y + rect.top + rect.height / 2;
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+    return { ok: false, error: `元素滚不进可见区域：${selector}` };
+  }
+  const hit = hitAt(document, x, y);
+  let occluded: string | undefined;
+  if (
+    hit &&
+    hit !== element &&
+    hit !== box.visual &&
+    !element.contains(hit) &&
+    !hit.contains(element) &&
+    !box.visual.contains(hit) &&
+    !hit.contains(box.visual)
+  ) {
+    const tag = hit.tagName.toLowerCase();
+    const text = (hit.textContent || hit.getAttribute('aria-label') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    occluded = tag + (text ? '「' + text + '」' : '');
+  }
+  return occluded ? { x, y, occluded } : { x, y };
 }

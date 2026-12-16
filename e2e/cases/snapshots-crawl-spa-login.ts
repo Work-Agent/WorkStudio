@@ -28,7 +28,7 @@ export default defineCase({
         res.end(
           '<!doctype html><html><head><title>SPA</title></head><body>' +
             '<div id="tabs" role="tablist">' +
-            '<span role="tab" aria-selected="true" id="tab-console" style="display:inline-block;padding:6px 10px;cursor:pointer">主控台</span>' +
+            '<li role="tab" aria-selected="true" id="tab-console" style="display:inline-block;width:0;height:28px"><span style="display:inline-block;padding:6px 10px;cursor:pointer">主控台</span></li>' +
             '</div>' +
             '<div id="content"></div>' +
             '<script>' +

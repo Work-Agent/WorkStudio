@@ -140,6 +140,26 @@ export function defineAutomationResources(
         return null;
       },
     });
+    resource.command('highlight', {
+      agentExposed: false,
+      summary: '标出网页目标',
+      args: {
+        id: { type: 'string', required: true },
+        selector: { type: 'string', required: true },
+      },
+      run: async (input) => {
+        await target().highlightIn(
+          windowId,
+          String(input.id),
+          String(input.selector),
+          {
+            target: () => undefined,
+            confirm: async () => undefined,
+          },
+        );
+        return null;
+      },
+    });
     resource.command('execute', {
       agentExposed: false,
       summary: '执行自动化脚本',

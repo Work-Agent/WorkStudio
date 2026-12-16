@@ -20,9 +20,9 @@ import {
   pageKeyOf,
 } from './crawl.ts';
 import {
+  interactTarget,
   listInteractive,
   locateInteractive,
-  locateSelector,
   markActiveTab,
   tabClickPoint,
 } from '../shell/capture-script.ts';
@@ -508,15 +508,21 @@ export class BrowserCapability {
     const host = this.host;
     if (!host) return null;
     if (step.selector) {
-      const point = await host
-        .evaluateView<Point | null>(
+      const result = await host
+        .evaluateView<Partial<Point> & { error?: string }>(
           windowId,
           tabId,
-          `(${locateSelector.toString()})(${JSON.stringify(step.selector)})`,
+          `(${interactTarget.toString()})(${JSON.stringify(step.selector)}, "point")`,
         )
         .catch(() => null);
-      if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-        return point;
+      if (
+        result &&
+        typeof result.x === 'number' &&
+        typeof result.y === 'number' &&
+        Number.isFinite(result.x) &&
+        Number.isFinite(result.y)
+      ) {
+        return { x: result.x, y: result.y };
       }
     }
     if (!step.label) return null;

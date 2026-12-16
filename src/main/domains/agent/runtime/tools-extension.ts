@@ -246,7 +246,7 @@ export function createAgentToolsExtension(
       name: 'browser_highlight',
       label: '标出网页结果',
       description:
-        'Highlight the exact visible result row or field using one CSS selector in the live tab. When comparing a saved webpage with current data, use this after verifying the difference and before answering. Do not guess the selector. Does not change page data.',
+        'Highlight the exact visible result row or field in the live tab. selector accepts CSS (default), text=<visible text>, or xpath=<expr>, and resolves across same-origin iframes. When comparing a saved webpage with current data, use this after verifying the difference and before answering. Do not guess the selector. Does not change page data.',
       parameters: Type.Object({
         id: Type.Optional(Type.String()),
         selector: Type.String(),
@@ -265,7 +265,7 @@ export function createAgentToolsExtension(
       name: 'browser_click',
       label: '点击网页元素',
       description:
-        'Click a web element by CSS selector with a real mouse event (mousedown/pointerdown/focus). id defaults to the active tab. Set submit=true for any action that sends data or changes records, including custom controls. If denied, stop.',
+        'Click a web element with a real mouse event (mousedown/pointerdown/focus). selector accepts CSS (default), text=<visible text> (e.g. text=询价单列表), or xpath=<expr>, and resolves across same-origin iframes. id defaults to the active tab. Set submit=true for any action that sends data or changes records, including custom controls. If denied, stop.',
       parameters: Type.Object({
         id: Type.Optional(Type.String()),
         selector: Type.String(),
@@ -291,7 +291,7 @@ export function createAgentToolsExtension(
       name: 'browser_type',
       label: '输入网页文本',
       description:
-        'Type text into a web element with real keyboard input; existing text is replaced. id defaults to the active tab.',
+        'Type text into a web element with real keyboard input; existing text is replaced. selector accepts CSS (default), text=<visible text>, or xpath=<expr>, and resolves across same-origin iframes. id defaults to the active tab.',
       parameters: Type.Object({
         id: Type.Optional(Type.String()),
         selector: Type.String(),

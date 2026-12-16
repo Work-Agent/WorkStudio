@@ -24,6 +24,7 @@ import tabsRail from '../cases/tabs-rail.ts';
 import themeToggle from '../cases/theme-toggle.ts';
 import settingsStorage from '../cases/settings-storage.ts';
 import browserAutomation from '../cases/browser-automation.ts';
+import browserIframe from '../cases/browser-iframe.ts';
 import pluginSkills from '../cases/plugin-skills.ts';
 import shellCapture from '../cases/shell-capture.ts';
 import pluginSave from '../cases/plugin-save.ts';
@@ -80,6 +81,7 @@ export const cases: readonly E2ECase[] = [
   navigation,
   browserOpen,
   browserAutomation,
+  browserIframe,
   browserLinks,
   browserRedirect,
   siteOpen,

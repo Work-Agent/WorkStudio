@@ -40,8 +40,227 @@ function webMarker(
     }
     return null;
   }
-  const node = document.querySelector(selector);
-  if (!node) return null;
+  const docs: Document[] = [];
+  const seen = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seen.has(doc) || depth > 5) return;
+    seen.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* 跨域子帧不可读 */
+      }
+    }
+  };
+  collect(document, 0);
+  const raw = selector.trim();
+  const lower = raw.toLowerCase();
+  type Kind = 'css' | 'text' | 'xpath';
+  let kind: Kind = 'css';
+  let query = raw;
+  const parseText = (value: string): string => {
+    let text = value.trim();
+    if (
+      text.length >= 2 &&
+      ((text.startsWith('"') && text.endsWith('"')) ||
+        (text.startsWith("'") && text.endsWith("'")))
+    ) {
+      text = text.slice(1, -1);
+    }
+    return text.replace(/\s+/g, ' ').trim();
+  };
+  if (lower.startsWith('text=')) {
+    kind = 'text';
+    query = parseText(raw.slice(5));
+  } else if (lower.startsWith('xpath=')) {
+    kind = 'xpath';
+    query = raw.slice(6).trim();
+  } else if (lower.startsWith('css=')) {
+    kind = 'css';
+    query = raw.slice(4).trim();
+  }
+  const normalizeText = (value: string): string =>
+    value.replace(/\s+/g, ' ').trim();
+  const SKIP_TAGS = new Set([
+    'SCRIPT',
+    'STYLE',
+    'NOSCRIPT',
+    'TEMPLATE',
+    'HEAD',
+    'META',
+    'LINK',
+    'TITLE',
+  ]);
+  const matchesIn = (doc: Document): Element[] => {
+    if (kind === 'css') {
+      if (!query) return [];
+      try {
+        return Array.from(doc.querySelectorAll(query));
+      } catch {
+        return [];
+      }
+    }
+    if (kind === 'xpath') {
+      if (!query) return [];
+      try {
+        const result = doc.evaluate(
+          query,
+          doc,
+          null,
+          XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+          null,
+        );
+        const out: Element[] = [];
+        for (let i = 0; i < Math.min(result.snapshotLength, 300); i += 1) {
+          const item = result.snapshotItem(i);
+          if (!item) continue;
+          const element =
+            item.nodeType === 1
+              ? (item as Element)
+              : (item.parentElement ?? null);
+          if (element) out.push(element);
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+    if (!query) return [];
+    const exact: Element[] = [];
+    const partial: Element[] = [];
+    let elements: Element[] = [];
+    try {
+      elements = Array.from(doc.querySelectorAll('body *'));
+    } catch {
+      elements = [];
+    }
+    for (const element of elements) {
+      if (SKIP_TAGS.has(element.tagName)) continue;
+      const text = normalizeText(
+        (element as HTMLElement).innerText || element.textContent || '',
+      );
+      if (!text) continue;
+      if (text === query) exact.push(element);
+      else if (text.includes(query)) partial.push(element);
+      if (exact.length + partial.length >= 500) break;
+    }
+    const score = (element: Element): number => {
+      const style =
+        element.ownerDocument?.defaultView?.getComputedStyle(element);
+      const interactive =
+        element.matches(
+          'a,button,input,select,textarea,[role="menuitem"],[role="tab"],[role="treeitem"],[role="button"],[role="link"]',
+        ) ||
+        style?.cursor === 'pointer' ||
+        Boolean(
+          element.closest(
+            'a,button,[role="menuitem"],[role="tab"],[role="treeitem"],[role="button"]',
+          ),
+        );
+      const leaf = !Array.from(element.children).some(
+        (child) =>
+          normalizeText(
+            (child as HTMLElement).innerText || child.textContent || '',
+          ) === query,
+      );
+      let area = 0;
+      try {
+        const rect = element.getBoundingClientRect();
+        area = rect.width * rect.height;
+      } catch {
+        area = 0;
+      }
+      return (
+        (leaf ? 0 : 1000000) +
+        (interactive ? 0 : 100000) +
+        Math.min(area, 99999)
+      );
+    };
+    exact.sort((a, b) => score(a) - score(b));
+    partial.sort((a, b) => score(a) - score(b));
+    return [...exact, ...partial];
+  };
+  const visibleStyle = (element: Element): boolean => {
+    const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
+    if (!style) return false;
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number(style.opacity) === 0
+    ) {
+      return false;
+    }
+    try {
+      const check = (element as HTMLElement).checkVisibility;
+      if (
+        typeof check === 'function' &&
+        !check.call(element, {
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      ) {
+        return false;
+      }
+    } catch {
+      /* fallback */
+    }
+    return true;
+  };
+  const visualOf = (element: Element): Element | null => {
+    if (visibleStyle(element)) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width >= 2 && rect.height >= 2) return element;
+    }
+    let children: Element[] = [];
+    try {
+      children = Array.from(element.querySelectorAll('*'));
+    } catch {
+      children = [];
+    }
+    for (const child of children) {
+      if (!visibleStyle(child)) continue;
+      const rect = child.getBoundingClientRect();
+      if (rect.width >= 2 && rect.height >= 2) return child;
+    }
+    if (element instanceof HTMLInputElement && element.type === 'file') {
+      const label = element.labels?.[0] ?? null;
+      if (label && visibleStyle(label)) return label;
+    }
+    return null;
+  };
+  type Resolved = {
+    element: Element;
+    doc: Document;
+    visual: Element;
+  };
+  const resolve = (): Resolved | null => {
+    for (const doc of docs) {
+      for (const candidate of matchesIn(doc)) {
+        const visual = visualOf(candidate);
+        if (visual) return { element: candidate, doc, visual };
+        if (
+          action === 'upload' &&
+          candidate instanceof HTMLInputElement &&
+          candidate.type === 'file'
+        ) {
+          return { element: candidate, doc, visual: candidate };
+        }
+      }
+    }
+    return null;
+  };
+  const resolved = resolve();
+  if (!resolved) return null;
+  const { element: node, doc, visual } = resolved;
   if (
     mode === 'check' &&
     (previous?.token !== token || previous.element !== node)
@@ -112,23 +331,53 @@ function webMarker(
     return null;
   if (mode === 'check') return info;
   previous?.clear();
-  const visual =
-    node instanceof HTMLInputElement &&
-    node.type === 'file' &&
-    !node.getClientRects().length
-      ? (node.labels?.[0] ?? node)
-      : node;
-  if (
-    action === 'highlight' &&
-    !visual.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  )
-    return null;
-  const reveal = () =>
-    visual.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: 'instant',
-    });
+  if (action === 'highlight' && !visibleStyle(visual)) return null;
+  const frameParent = (owner: Document): HTMLElement | null => {
+    try {
+      return (owner.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const offsetOf = (owner: Document): { x: number; y: number } => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = owner;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) break;
+      const frame = frameParent(current);
+      if (!frame) break;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return { x, y };
+  };
+  const reveal = () => {
+    try {
+      visual.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: 'instant',
+      });
+    } catch {
+      /* ignore */
+    }
+    let frame = frameParent(visual.ownerDocument ?? document);
+    let guard = 0;
+    while (frame && guard < 8) {
+      guard += 1;
+      try {
+        frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch {
+        /* ignore */
+      }
+      frame = frameParent(frame.ownerDocument);
+    }
+  };
   reveal();
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
@@ -157,8 +406,20 @@ function webMarker(
   tag.textContent = '✦ Titan';
   cursor.append(tip, tag);
   if (action !== 'highlight') root.append(cursor);
-  function position() {
+  const topRect = () => {
     const r = visual.getBoundingClientRect();
+    const offset = offsetOf(visual.ownerDocument ?? doc);
+    return {
+      left: offset.x + r.left,
+      top: offset.y + r.top,
+      right: offset.x + r.right,
+      bottom: offset.y + r.bottom,
+      width: r.width,
+      height: r.height,
+    };
+  };
+  function position() {
+    const r = topRect();
     halo.hidden = cursor.hidden =
       !r.width ||
       !r.height ||
@@ -188,11 +449,15 @@ function webMarker(
     position();
   }
   let timeout: number;
+  const innerWindow = visual.ownerDocument?.defaultView ?? window;
   function clear() {
     clearTimeout(timeout);
     window.removeEventListener('scroll', position, true);
     window.removeEventListener('resize', reposition);
     window.removeEventListener('pagehide', clear);
+    if (innerWindow !== window) {
+      innerWindow.removeEventListener('scroll', position, true);
+    }
     observer.disconnect();
     host.remove();
     if (scope.titanMarker?.token === token) delete scope.titanMarker;
@@ -206,6 +471,9 @@ function webMarker(
   window.addEventListener('scroll', position, true);
   window.addEventListener('resize', reposition);
   window.addEventListener('pagehide', clear);
+  if (innerWindow !== window) {
+    innerWindow.addEventListener('scroll', position, true);
+  }
   observer.observe(visual);
   document.documentElement.append(host);
   position();

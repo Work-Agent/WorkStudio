@@ -50,7 +50,7 @@ export default defineCase({
           '<!doctype html><html><head><title>SPA</title></head><body>' +
             // 金蝶同款自定义 tabs：初始激活「主控台」tab，点菜单只切内部屏，tab 栏保留。
             '<div id="tabs" role="tablist">' +
-            '<span role="tab" aria-selected="true" id="tab-console" style="display:inline-block;padding:6px 10px;cursor:pointer">主控台</span>' +
+            '<li role="tab" aria-selected="true" id="tab-console" style="display:inline-block;width:0;height:28px"><span style="display:inline-block;padding:6px 10px;cursor:pointer">主控台</span></li>' +
             '</div>' +
             '<div id="content"></div>' +
             '<script>' +
