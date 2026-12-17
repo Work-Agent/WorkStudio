@@ -8,6 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { DailyFocus, useDailyFocus } from './DailyFocus.tsx';
 import { AssessmentRequest } from './AssessmentRequest.tsx';
 import { createRoot } from 'react-dom/client';
 import {
@@ -1029,6 +1030,9 @@ function Assistant() {
       commandTag !== null ||
       images.length > 0 ||
       files.length > 0);
+  const daily = useDailyFocus(
+    skills.some((skill) => skill.name === 'ledger-today'),
+  );
   const showEmpty = messages.length === 0 && !running && !optimisticText;
 
   return (
@@ -1182,13 +1186,27 @@ function Assistant() {
         </Tooltip>
       </div>
 
+      {daily && !showEmpty && (
+        <DailyFocus
+          focus={daily}
+          compact
+          fill={canFillNextStep ? fillNextStep : undefined}
+        />
+      )}
       {/* 消息流 */}
       <div
         ref={scrollRef}
         onScroll={onScroll}
         className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-4"
       >
-        {showEmpty && !connectionState && agent?.configured && (
+        {daily && showEmpty && (
+          <DailyFocus
+            focus={daily}
+            compact={false}
+            fill={canFillNextStep ? fillNextStep : undefined}
+          />
+        )}
+        {!daily && showEmpty && !connectionState && agent?.configured && (
           <div className="mx-auto flex max-w-md flex-col items-start gap-3 pt-5 text-[13px]">
             <div className="flex items-center gap-2 font-semibold">
               <Sparkles className="size-6 rounded-md bg-[#4f6bed]/10 p-1 text-[#4f6bed] dark:text-[#a9b7ff]" />
