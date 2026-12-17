@@ -123,14 +123,16 @@ export class ResourceForestService {
     this.revisions.delete(workspaceId);
   }
 
-  /** 全量或按组重算；未参与本次重算的组保留上一份结果。 */
+  /**
+   * 全量或按组重算；未参与本次重算的组保留当前结果。
+   *
+   * 取数可能很慢，期间别的组可能已经算完：落盘前才读当前快照做合并，
+   * 不能用开始时那份旧快照当底，否则先发后至的一轮会把后算完的组抹掉。
+   */
   async refresh(
     context: ResourceContext,
     only?: ReadonlySet<string>,
   ): Promise<ResourceForest> {
-    const revision = (this.revisions.get(context.workspaceId) ?? 0) + 1;
-    this.revisions.set(context.workspaceId, revision);
-    const previous = this.snapshots.get(context.workspaceId);
     const refreshed = new Map<string, ResourceGroup[]>();
     for (const entry of this.registry.providers(only)) {
       try {
@@ -144,7 +146,10 @@ export class ResourceForestService {
         ]);
       }
     }
-    const kept = (previous?.groups ?? []).filter(
+    const revision = (this.revisions.get(context.workspaceId) ?? 0) + 1;
+    this.revisions.set(context.workspaceId, revision);
+    const current = this.snapshots.get(context.workspaceId);
+    const kept = (current?.groups ?? []).filter(
       (group) =>
         !refreshed.has(group.definitionId) &&
         this.registry.has(group.definitionId),
