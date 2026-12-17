@@ -140,6 +140,33 @@ export function defineAutomationResources(
         return null;
       },
     });
+    resource.command('scroll', {
+      agentExposed: false,
+      summary: '滚动网页或下拉/列表弹层',
+      args: {
+        id: { type: 'string', required: true },
+        selector: { type: 'string' },
+        direction: { type: 'string' },
+        amount: { type: 'number' },
+        steps: { type: 'number' },
+      },
+      run: (input) => {
+        const direction =
+          input.direction === 'up' ||
+          input.direction === 'left' ||
+          input.direction === 'right'
+            ? input.direction
+            : 'down';
+        return target().scrollIn(windowId, String(input.id), {
+          ...(typeof input.selector === 'string' && input.selector
+            ? { selector: input.selector }
+            : {}),
+          direction,
+          ...(typeof input.amount === 'number' ? { amount: input.amount } : {}),
+          ...(typeof input.steps === 'number' ? { steps: input.steps } : {}),
+        });
+      },
+    });
     resource.command('highlight', {
       agentExposed: false,
       summary: '标出网页目标',

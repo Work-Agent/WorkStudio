@@ -132,6 +132,7 @@ const TOOLS: readonly ToolInfo[] = [
   { name: 'browser_click', summary: '点击网页元素', write: true },
   { name: 'browser_type', summary: '输入网页文本', write: true },
   { name: 'browser_upload', summary: '向文件输入框上传本地文件', write: true },
+  { name: 'browser_scroll', summary: '滚动网页或下拉/列表弹层', write: false },
   { name: 'browser_screenshot', summary: '截取网页画面', write: false },
   { name: 'browser_read', summary: '读当前网页（不落快照）', write: false },
   { name: 'browser_save', summary: '将网页加入已保存网页', write: true },
@@ -766,6 +767,31 @@ export class ToolSurface implements ResourceAccess {
       snapshot?.workspaces?.find((item) => item.id === workspaceId)?.path ??
       null
     );
+  }
+
+  async browserScroll(
+    workspaceId: string,
+    id: string | undefined,
+    options: {
+      selector?: string;
+      direction?: string;
+      amount?: number;
+      steps?: number;
+    },
+  ) {
+    const target = this.browser.resolveTargetId(workspaceId, id);
+    const direction =
+      options.direction === 'up' ||
+      options.direction === 'left' ||
+      options.direction === 'right'
+        ? options.direction
+        : 'down';
+    return this.browser.scrollIn(workspaceId, target, {
+      ...(options.selector ? { selector: options.selector } : {}),
+      direction,
+      ...(options.amount !== undefined ? { amount: options.amount } : {}),
+      ...(options.steps !== undefined ? { steps: options.steps } : {}),
+    });
   }
 
   async browserScreenshot(

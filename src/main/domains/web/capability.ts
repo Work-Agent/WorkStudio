@@ -21,6 +21,7 @@ import {
   type WebSearchPreferences,
 } from '../../platform/preferences.ts';
 import { createLog } from '../../log.ts';
+import { chromeUserAgent } from '../../platform/user-agent.ts';
 import { rankByPreference } from './preference.ts';
 
 const log = createLog('web');
@@ -62,8 +63,7 @@ export interface ImageSearchResult {
   budgetRemaining: number;
 }
 
-const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const UA = chromeUserAgent();
 
 /** 检索配置由宿主装配时注入（见 configureWebSearch），默认用内建模板。 */
 let webSearchSettings: () => WebSearchPreferences = () => DEFAULT_WEB_SEARCH;

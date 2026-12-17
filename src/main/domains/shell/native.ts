@@ -36,6 +36,7 @@ import {
 } from '../../../shared/titlebar.ts';
 import { hardenWebContents } from '../../platform/policy.ts';
 import { recoverFromRendererCrash } from '../../platform/crash-guard.ts';
+import { chromeUserAgent } from '../../platform/user-agent.ts';
 import {
   isPluginManagementPage,
   parsePluginUrl,
@@ -43,6 +44,7 @@ import {
 import {
   capturePage,
   interactTarget,
+  scrollControl,
   waitForContentSettled,
   waitForPageReady,
 } from './capture-script.ts';
@@ -628,6 +630,7 @@ export class ShellHost {
         ...(dev ? { webSecurity: false } : {}),
       },
     });
+    if (input.type === 'web') view.webContents.setUserAgent(chromeUserAgent());
     const record: ViewRecord = {
       id,
       type: input.type,
@@ -1199,12 +1202,9 @@ export class ShellHost {
     selector: string,
     review: WebActionReview,
   ): Promise<void> {
-    await previewAction(
-      this.webViewOf(windowId, id),
-      selector,
-      'highlight',
-      review,
-    );
+    const wc = this.webViewOf(windowId, id);
+    await this.ensureTargetReachable(wc, selector);
+    await previewAction(wc, selector, 'highlight', review);
   }
 
   clearViewHighlight(windowId: string, id: string): Promise<void> {
@@ -1223,6 +1223,7 @@ export class ShellHost {
     review?: WebActionReview,
   ): Promise<ClickOutcome> {
     const wc = this.webViewOf(windowId, id);
+    await this.ensureTargetReachable(wc, selector);
     const validate = review
       ? await previewAction(wc, selector, 'click', review)
       : undefined;
@@ -1423,6 +1424,125 @@ export class ShellHost {
     );
     if (!nodeId) throw new Error(`找不到元素：${selector}`);
     return nodeId;
+  }
+
+  /** 解析目标坐标；找不到/不可交互时返回 null，不抛错（滚动查找用）。 */
+  private async tryActionPoint(
+    wc: WebContents,
+    selector: string,
+  ): Promise<ClickOutcome | null> {
+    const result = await this.cdp
+      .evaluate<(ClickOutcome & { error?: string }) | null>(
+        wc,
+        `(${interactTarget.toString()})(${JSON.stringify(selector)}, "point")`,
+      )
+      .catch(() => null);
+    if (
+      !result ||
+      result.error ||
+      typeof result.x !== 'number' ||
+      typeof result.y !== 'number'
+    ) {
+      return null;
+    }
+    return result.occluded
+      ? { x: result.x, y: result.y, occluded: result.occluded }
+      : { x: result.x, y: result.y };
+  }
+
+  /**
+   * 长下拉/虚拟列表的选项当前还没渲染时，先逐步滚动最上层可滚动弹层，
+   * 直到目标出现且真实可命中；没有可滚动弹层时立即返回，交给原流程报错。
+   */
+  private async ensureTargetReachable(
+    wc: WebContents,
+    selector: string,
+  ): Promise<void> {
+    const current = await this.tryActionPoint(wc, selector);
+    if (current && !current.occluded) return;
+    for (let step = 0; step < 16; step += 1) {
+      const result = await this.cdp
+        .evaluate<{ moved?: boolean }>(
+          wc,
+          `(${scrollControl.toString()})("overlay-step")`,
+        )
+        .catch(() => null);
+      if (!result?.moved) return;
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      const point = await this.tryActionPoint(wc, selector);
+      if (point && !point.occluded) return;
+    }
+  }
+
+  /** 显式滚动：把真实滚轮事件发到目标容器/弹层或页面中心。 */
+  async scrollView(
+    windowId: string,
+    id: string,
+    options: {
+      selector?: string;
+      direction?: 'up' | 'down' | 'left' | 'right';
+      amount?: number;
+      steps?: number;
+    },
+  ): Promise<{
+    x: number;
+    y: number;
+    label: string;
+    direction: string;
+    amount: number;
+    steps: number;
+  }> {
+    const wc = this.webViewOf(windowId, id);
+    let point: { x: number; y: number; label: string };
+    if (options.selector) {
+      const result = await this.cdp.evaluate<
+        (ClickOutcome & { error?: string }) | null
+      >(
+        wc,
+        `(${interactTarget.toString()})(${JSON.stringify(options.selector)}, "point")`,
+      );
+      if (!result || result.error) {
+        throw new Error(result?.error || `找不到元素：${options.selector}`);
+      }
+      if (typeof result.x !== 'number' || typeof result.y !== 'number') {
+        throw new Error(`找不到元素：${options.selector}`);
+      }
+      point = {
+        x: result.x,
+        y: result.y,
+        label: options.selector,
+      };
+    } else {
+      point = await this.cdp.evaluate<{
+        x: number;
+        y: number;
+        label: string;
+      }>(wc, `(${scrollControl.toString()})("overlay-point")`);
+    }
+    const direction = options.direction ?? 'down';
+    const amount = Math.max(
+      10,
+      Math.min(Math.round(options.amount ?? 600), 5000),
+    );
+    const steps = Math.max(1, Math.min(Math.round(options.steps ?? 1), 12));
+    const deltaX =
+      direction === 'left' ? -amount : direction === 'right' ? amount : 0;
+    const deltaY =
+      direction === 'up' ? -amount : direction === 'down' ? amount : 0;
+    await this.pointerInput(wc, 'mouseMoved', point.x, point.y).catch(
+      () => undefined,
+    );
+    for (let i = 0; i < steps; i += 1) {
+      await this.cdp.send(wc, 'Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: Math.round(point.x),
+        y: Math.round(point.y),
+        deltaX,
+        deltaY,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    return { ...point, direction, amount, steps };
   }
 
   /** 解析交互目标（含同源子帧与 text= / xpath=）并返回顶层坐标与遮挡情况。 */

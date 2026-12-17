@@ -333,6 +333,31 @@ export function createAgentToolsExtension(
       },
     }),
     defineTool({
+      name: 'browser_scroll',
+      label: '滚动网页',
+      description:
+        'Scroll the page or a scrollable dropdown/list/popup with real mouse wheel input. selector optionally targets the container or an element inside it (CSS default, text=..., xpath=...; resolves across same-origin iframes). Omit selector to prefer the topmost visible scrollable dropdown/list popup, falling back to the page center. Use it when a long or virtualized list only exposes a few visible options, then call browser_read/browser_screenshot/browser_click again. direction: down (default) | up | left | right; amount is CSS pixels per step (default 600); steps defaults to 1.',
+      parameters: Type.Object({
+        id: Type.Optional(Type.String()),
+        selector: Type.Optional(Type.String()),
+        direction: Type.Optional(Type.String()),
+        amount: Type.Optional(Type.Number()),
+        steps: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, input) => {
+        const result = await tools.browserScroll(workspaceId, input.id, {
+          ...(input.selector ? { selector: input.selector } : {}),
+          ...(input.direction ? { direction: input.direction } : {}),
+          ...(input.amount !== undefined ? { amount: input.amount } : {}),
+          ...(input.steps !== undefined ? { steps: input.steps } : {}),
+        });
+        return text(
+          `scrolled ${result.direction} ${result.amount}px x${result.steps} on ${result.label} at (${result.x}, ${result.y})`,
+          result,
+        );
+      },
+    }),
+    defineTool({
       name: 'browser_screenshot',
       label: '网页截图',
       description:

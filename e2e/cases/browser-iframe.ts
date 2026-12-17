@@ -22,6 +22,10 @@ const TOP = `<!doctype html>
   <div id="bg-label" style="display:inline-block;padding:6px">生命周期</div>
   <div id="bg-result"></div>
   <iframe src="/frame" style="width:640px;height:360px;border:0"></iframe>
+  <div id="vlist" role="listbox" style="position:fixed;left:300px;top:20px;width:180px;height:72px;overflow-y:auto;background:#fff;border:1px solid #ccc;z-index:60;display:none">
+    <div id="vlist-inner" style="position:relative;height:960px"></div>
+  </div>
+  <div id="vlist-picked"></div>
   <div id="modal-root" class="ant-modal-root" style="position:fixed;inset:0;z-index:50;display:none">
     <div id="modal-mask" style="position:absolute;inset:0;background:rgba(0,0,0,.2)"></div>
     <div class="ant-modal" style="position:absolute;left:80px;top:80px;background:#fff;pointer-events:none">
@@ -36,6 +40,27 @@ const TOP = `<!doctype html>
     </div>
   </div>
   <script>
+    const vlist = document.getElementById('vlist');
+    const vlistInner = document.getElementById('vlist-inner');
+    const vitems = Array.from({ length: 40 }, (_, i) => '选项-' + i);
+    function renderV() {
+      const start = Math.floor(vlist.scrollTop / 24);
+      const first = Math.max(0, start - 1);
+      const last = Math.min(vitems.length, start + 6);
+      vlistInner.innerHTML = '';
+      for (let i = first; i < last; i += 1) {
+        const item = document.createElement('div');
+        item.id = 'vopt-' + i;
+        item.dataset.vindex = String(i);
+        item.textContent = vitems[i];
+        item.style.cssText = 'position:absolute;left:0;right:0;top:' + i * 24 + 'px;height:24px;line-height:24px;cursor:pointer';
+        item.addEventListener('click', () => {
+          document.getElementById('vlist-picked').textContent = String(i);
+        });
+        vlistInner.append(item);
+      }
+    }
+    vlist.addEventListener('scroll', renderV);
     document.getElementById('bg-label').addEventListener('click', () => {
       document.getElementById('bg-result').textContent = 'background-clicked';
     });
@@ -129,6 +154,20 @@ export default defineCase({
           script: `document.querySelector('iframe').contentDocument.getElementById(${JSON.stringify(id)}).textContent`,
         });
 
+      const userAgent = await automation('execute', {
+        id: view.id,
+        script: 'navigator.userAgent',
+      });
+      if (
+        typeof userAgent !== 'string' ||
+        !/Chrome\/\d+/.test(userAgent) ||
+        /Electron|work-studio|WorkStudio/i.test(userAgent)
+      ) {
+        throw new Error(
+          `网页 User-Agent 不是标准 Chrome：${String(userAgent)}`,
+        );
+      }
+
       await automation('attach', { id: view.id });
       await ctx.expect.poll(
         async () =>
@@ -217,6 +256,66 @@ export default defineCase({
       await automation('execute', {
         id: view.id,
         script: "document.getElementById('modal-root').style.display = 'none'",
+      });
+
+      // 虚拟滚动下拉：显式滚轮滚动，以及点击未渲染选项时自动滚动查找。
+      await automation('execute', {
+        id: view.id,
+        script:
+          "document.getElementById('vlist').style.display = 'block'; renderV();",
+      });
+      const scrollBefore = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('vlist').scrollTop",
+      });
+      await automation('scroll', {
+        id: view.id,
+        selector: '#vlist',
+        direction: 'down',
+        amount: 60,
+      });
+      const scrollAfter = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('vlist').scrollTop",
+      });
+      if (!(Number(scrollAfter) > Number(scrollBefore))) {
+        throw new Error(
+          `显式滚动没有改变下拉位置：${String(scrollBefore)} -> ${String(scrollAfter)}`,
+        );
+      }
+      await automation('execute', {
+        id: view.id,
+        script:
+          "const l = document.getElementById('vlist'); l.scrollTop = 0; renderV();",
+      });
+      const targetRendered = await automation('execute', {
+        id: view.id,
+        script: "Boolean(document.getElementById('vopt-35'))",
+      });
+      if (targetRendered !== false) {
+        throw new Error('虚拟列表初始不应渲染末尾选项');
+      }
+      await automation('click', {
+        id: view.id,
+        selector: 'text=选项-35',
+      });
+      const picked = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('vlist-picked').textContent",
+      });
+      if (picked !== '35') {
+        const debug = await automation('execute', {
+          id: view.id,
+          script:
+            "JSON.stringify({top: document.getElementById('vlist').scrollTop, ids: Array.from(document.querySelectorAll('#vlist-inner > div')).map((el) => el.id), picked: document.getElementById('vlist-picked').textContent})",
+        });
+        throw new Error(
+          `未自动滚动并选中末尾选项：${String(picked)} debug=${String(debug)}`,
+        );
+      }
+      await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('vlist').style.display = 'none'",
       });
 
       // 高亮标记也按子帧坐标绘制到顶层覆盖层。

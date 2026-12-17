@@ -38,6 +38,7 @@ export function browserStepTitle(
     browser_click: '点击',
     browser_type: '填写',
     browser_upload: '选择上传文件',
+    browser_scroll: '滚动网页',
     browser_screenshot: '截取页面',
     browser_extract: '提取网页图片',
     browser_read: '读取网页内容',

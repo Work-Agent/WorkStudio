@@ -187,7 +187,8 @@ function webMarker(
     };
     exact.sort((a, b) => score(a) - score(b));
     partial.sort((a, b) => score(a) - score(b));
-    return [...exact, ...partial];
+    // 只要存在精确文本候选，就不能退而选包含该文本的祖先容器（否则会点到容器中心）。
+    return exact.length > 0 ? exact : partial;
   };
   const visibleStyle = (element: Element): boolean => {
     const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
@@ -339,7 +340,12 @@ function webMarker(
     if (hit === document.body || hit === document.documentElement) return false;
     if (hit === element || hit === visual) return true;
     if (element.contains(hit) || visual.contains(hit)) return true;
-    return hit.contains(element) || hit.contains(visual);
+    // 只有可交互祖先（按钮/label 等）被命中时才允许点它的子目标；
+    // 列表容器/滚动容器命中说明目标被裁剪或遮挡，不能算真实可点击。
+    if (!hit.contains(element) && !hit.contains(visual)) return false;
+    return hit.matches(
+      'button,a,label,input,select,textarea,[role="button"],[role="tab"],[role="menuitem"],[role="treeitem"],[role="option"]',
+    );
   };
   type Resolved = {
     element: Element;

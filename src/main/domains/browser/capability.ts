@@ -574,6 +574,28 @@ export class BrowserCapability {
     return this.readIn(windowId, id);
   }
 
+  /** 滚动页面或下拉/列表弹层：真实滚轮事件，供读取/点击更多可见内容。 */
+  async scrollIn(
+    windowId: string,
+    id: string,
+    options: {
+      selector?: string;
+      direction?: 'up' | 'down' | 'left' | 'right';
+      amount?: number;
+      steps?: number;
+    } = {},
+  ): Promise<{
+    x: number;
+    y: number;
+    label: string;
+    direction: string;
+    amount: number;
+    steps: number;
+  }> {
+    this.requireHost('browser/scroll');
+    return this.host!.scrollView(windowId, id, options);
+  }
+
   async clickIn(
     windowId: string,
     id: string,

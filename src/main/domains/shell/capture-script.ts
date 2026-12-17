@@ -1245,7 +1245,8 @@ export function interactTarget(
     };
     exact.sort((a, b) => score(a) - score(b));
     partial.sort((a, b) => score(a) - score(b));
-    return [...exact, ...partial];
+    // 只要存在精确文本候选，就不能退而选包含该文本的祖先容器（否则会点到容器中心）。
+    return exact.length > 0 ? exact : partial;
   };
   const visibleBox = (
     element: Element,
@@ -1372,7 +1373,12 @@ export function interactTarget(
     if (hit === document.body || hit === document.documentElement) return false;
     if (hit === element || hit === visual) return true;
     if (element.contains(hit) || visual.contains(hit)) return true;
-    return hit.contains(element) || hit.contains(visual);
+    // 只有可交互祖先（按钮/label 等）被命中时才允许点它的子目标；
+    // 列表容器/滚动容器命中说明目标被裁剪或遮挡，不能算真实可点击。
+    if (!hit.contains(element) && !hit.contains(visual)) return false;
+    return hit.matches(
+      'button,a,label,input,select,textarea,[role="button"],[role="tab"],[role="menuitem"],[role="treeitem"],[role="option"]',
+    );
   };
   const describeHit = (hit: Element | null): string => {
     if (!hit) return '未知元素';
@@ -1544,5 +1550,151 @@ export function interactTarget(
     x: chosen.x,
     y: chosen.y,
     occluded: describeHit(chosen.hit ?? null),
+  };
+}
+
+/**
+ * 定位/步进滚动弹层里的可滚动容器（下拉框、虚拟列表、菜单、弹出层）。
+ *
+ * `overlay-point` 返回最上层可滚动弹层的中心点（找不到时退回页面中心）；
+ * `overlay-step` 把最上层弹层向下滚一屏，供点击前自动寻找尚未渲染的选项。
+ */
+export function scrollControl(
+  mode: 'overlay-point' | 'overlay-step',
+):
+  | { x: number; y: number; label: string }
+  | { moved: boolean; label?: string } {
+  const docs: Document[] = [];
+  const seen = new Set<Document>();
+  const collect = (doc: Document, depth: number): void => {
+    if (!doc || seen.has(doc) || depth > 5) return;
+    seen.add(doc);
+    docs.push(doc);
+    let frames: Element[] = [];
+    try {
+      frames = Array.from(doc.querySelectorAll('iframe,frame'));
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames) {
+      try {
+        const child = (frame as HTMLIFrameElement).contentDocument;
+        if (child) collect(child, depth + 1);
+      } catch {
+        /* cross-origin frame */
+      }
+    }
+  };
+  collect(document, 0);
+  const frameParent = (doc: Document): HTMLElement | null => {
+    try {
+      return (doc.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const offsetOf = (doc: Document): { x: number; y: number } => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = doc;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) break;
+      const frame = frameParent(current);
+      if (!frame) break;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return { x, y };
+  };
+  const OVERLAY_HINT =
+    /dropdown|select|popup|popper|listbox|options|virtual-list|menu|tree|picker|combobox/i;
+  const isVisible = (el: Element): boolean => {
+    const win = el.ownerDocument?.defaultView;
+    const style = win?.getComputedStyle(el);
+    if (!style) return false;
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number(style.opacity) === 0
+    ) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return false;
+    if (rect.bottom <= 0 || rect.right <= 0) return false;
+    if (rect.top >= innerHeight || rect.left >= innerWidth) return false;
+    return true;
+  };
+  let best: { el: HTMLElement; doc: Document; score: number } | null = null;
+  for (const doc of docs) {
+    let elements: Element[] = [];
+    try {
+      elements = Array.from(doc.querySelectorAll('*'));
+    } catch {
+      elements = [];
+    }
+    for (const element of elements) {
+      if (element === doc.body || element === doc.documentElement) continue;
+      const el = element as HTMLElement;
+      const style = doc.defaultView?.getComputedStyle(el);
+      if (!style) continue;
+      if (!/(auto|scroll|overlay)/.test(style.overflowY)) continue;
+      if (el.scrollHeight <= el.clientHeight + 4) continue;
+      if (!isVisible(el)) continue;
+      let score = 0;
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      const cls = `${String(el.className || '')} ${el.id || ''}`;
+      if (/listbox|menu|tree|treegrid/.test(role)) score += 40;
+      if (OVERLAY_HINT.test(cls)) score += 25;
+      let node: HTMLElement | null = el;
+      for (let depth = 0; node && depth < 6; depth += 1) {
+        const parentStyle =
+          node.ownerDocument?.defaultView?.getComputedStyle(node);
+        if (parentStyle && parentStyle.position === 'fixed') score += 15;
+        if (parentStyle && parentStyle.position === 'absolute') score += 8;
+        if (node !== el) {
+          const parentHint = `${node.getAttribute('role') || ''} ${String(
+            node.className || '',
+          )} ${node.id || ''}`;
+          if (OVERLAY_HINT.test(parentHint)) score += 20;
+        }
+        node = node.parentElement;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < innerWidth * 0.95 || rect.height < innerHeight * 0.95) {
+        score += 10;
+      }
+      // 同分时偏好 DOM 里靠后的弹层（portal 一般追加在 body 末尾）。
+      if (!best || score >= best.score) best = { el, doc, score };
+    }
+  }
+  if (!best) {
+    if (mode === 'overlay-step') return { moved: false };
+    return {
+      x: Math.round(innerWidth / 2),
+      y: Math.round(innerHeight / 2),
+      label: 'page',
+    };
+  }
+  if (mode === 'overlay-step') {
+    const before = best.el.scrollTop;
+    best.el.scrollBy(0, Math.max(60, Math.floor(best.el.clientHeight * 0.8)));
+    const label = `${String(best.el.className || best.el.id || best.el.tagName).slice(0, 40)}`;
+    return { moved: best.el.scrollTop !== before, label };
+  }
+  const rect = best.el.getBoundingClientRect();
+  const offset = offsetOf(best.doc);
+  const left = Math.max(0, offset.x + rect.left);
+  const top = Math.max(0, offset.y + rect.top);
+  const right = Math.min(innerWidth, offset.x + rect.right);
+  const bottom = Math.min(innerHeight, offset.y + rect.bottom);
+  return {
+    x: Math.round((left + right) / 2),
+    y: Math.round((top + bottom) / 2),
+    label: `${String(best.el.className || best.el.id || best.el.tagName).slice(0, 40)}`,
   };
 }
