@@ -19,7 +19,30 @@ const TOP = `<!doctype html>
     <h1>顶层可见标题</h1>
     <p>顶层可见正文</p>
   </form>
+  <div id="bg-label" style="display:inline-block;padding:6px">生命周期</div>
+  <div id="bg-result"></div>
   <iframe src="/frame" style="width:640px;height:360px;border:0"></iframe>
+  <div id="modal-root" class="ant-modal-root" style="position:fixed;inset:0;z-index:50;display:none">
+    <div id="modal-mask" style="position:absolute;inset:0;background:rgba(0,0,0,.2)"></div>
+    <div class="ant-modal" style="position:absolute;left:80px;top:80px;background:#fff;pointer-events:none">
+      <div class="ant-modal-content" style="pointer-events:auto;padding:12px">
+        <div id="modal-label" style="cursor:pointer;padding:6px">生命周期</div>
+        <div id="modal-select" style="position:relative;border:1px solid #ccc">
+          <span id="modal-placeholder">请选择租户</span>
+          <input id="modal-hidden-input" style="opacity:0;width:120px;height:24px" />
+        </div>
+        <div id="modal-result"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    document.getElementById('bg-label').addEventListener('click', () => {
+      document.getElementById('bg-result').textContent = 'background-clicked';
+    });
+    document.getElementById('modal-label').addEventListener('click', () => {
+      document.getElementById('modal-result').textContent = 'modal-clicked';
+    });
+  </script>
 </body></html>`;
 
 const FRAME = `<!doctype html>
@@ -149,6 +172,52 @@ export default defineCase({
       if (echo !== '子帧输入|子帧输入') {
         throw new Error(`子帧输入失败：${String(echo)}`);
       }
+
+      // 弹窗打开时背景里也有同名「生命周期」：必须选真实可命中的弹窗候选。
+      await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('modal-root').style.display = 'block'",
+      });
+      await automation('click', { id: view.id, selector: 'text=生命周期' });
+      const modalResult = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('modal-result').textContent",
+      });
+      if (modalResult !== 'modal-clicked') {
+        throw new Error(`弹窗同名候选被背景元素抢占：${String(modalResult)}`);
+      }
+      const bgResult = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('bg-result').textContent",
+      });
+      if (bgResult) throw new Error('点击落到了弹窗背后的同名元素');
+
+      // 弹窗内元素被遮罩盖住时（selector 只指向背景元素），点击结果带 occluded。
+      const covered = (await automation('click', {
+        id: view.id,
+        selector: '#bg-label',
+      })) as { occluded?: string };
+      if (!covered?.occluded) {
+        throw new Error('背景目标被弹窗遮挡时没有报告 occluded');
+      }
+
+      // AntD Select 式透明搜索输入框：按占位文本选中容器，焦点落到内部透明输入框。
+      await automation('type', {
+        id: view.id,
+        selector: 'text=请选择租户',
+        text: '透明输入',
+      });
+      const hiddenValue = await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('modal-hidden-input').value",
+      });
+      if (hiddenValue !== '透明输入') {
+        throw new Error(`透明输入框没有写入：${String(hiddenValue)}`);
+      }
+      await automation('execute', {
+        id: view.id,
+        script: "document.getElementById('modal-root').style.display = 'none'",
+      });
 
       // 高亮标记也按子帧坐标绘制到顶层覆盖层。
       await automation('highlight', {

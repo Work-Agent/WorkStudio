@@ -1362,17 +1362,147 @@ export function interactTarget(
     return element;
   };
 
-  let target: { element: Element; doc: Document } | null = null;
-  for (const doc of docs) {
-    const matches = matchesIn(doc);
-    for (const candidate of matches) {
-      if (!visibleBox(candidate)) continue;
-      target = { element: candidate, doc };
-      break;
+  const hitMatches = (
+    hit: Element | null,
+    element: Element,
+    visual: Element,
+  ): boolean => {
+    if (!hit) return false;
+    // 命中 body/html 说明目标没有可接收指针事件的可视层（被遮罩或 pointer-events:none 穿透）。
+    if (hit === document.body || hit === document.documentElement) return false;
+    if (hit === element || hit === visual) return true;
+    if (element.contains(hit) || visual.contains(hit)) return true;
+    return hit.contains(element) || hit.contains(visual);
+  };
+  const describeHit = (hit: Element | null): string => {
+    if (!hit) return '未知元素';
+    const tag = hit.tagName.toLowerCase();
+    const text = (hit.textContent || hit.getAttribute('aria-label') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    return tag + (text ? '「' + text + '」' : '');
+  };
+  const editableOf = (element: Element): boolean => {
+    if (element instanceof HTMLInputElement) {
+      return (
+        [
+          'text',
+          'number',
+          'search',
+          'email',
+          'password',
+          'tel',
+          'url',
+          'date',
+          'datetime-local',
+          'month',
+          'week',
+          'time',
+        ].includes(element.type) &&
+        !element.disabled &&
+        !element.readOnly
+      );
     }
-    if (target) break;
+    if (element instanceof HTMLTextAreaElement) {
+      return !element.disabled && !element.readOnly;
+    }
+    return element instanceof HTMLElement && element.isContentEditable;
+  };
+  type Candidate = {
+    element: Element;
+    doc: Document;
+    visual: Element;
+    x?: number;
+    y?: number;
+    hit?: Element | null;
+    hitTestable?: boolean;
+  };
+  const pointOf = (candidate: Candidate): Candidate => {
+    let box = visibleBox(candidate.element);
+    if (!box) return candidate;
+    let offset = offsetOf(candidate.doc);
+    if (!offset) return candidate;
+    let rect = box.visual.getBoundingClientRect();
+    let x = offset.x + rect.left + rect.width / 2;
+    let y = offset.y + rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+      reveal(box.visual);
+      offset = offsetOf(candidate.doc);
+      box = visibleBox(candidate.element);
+      if (!offset || !box) return candidate;
+      rect = box.visual.getBoundingClientRect();
+      x = offset.x + rect.left + rect.width / 2;
+      y = offset.y + rect.top + rect.height / 2;
+    }
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+      return candidate;
+    }
+    candidate.visual = box.visual;
+    candidate.x = x;
+    candidate.y = y;
+    candidate.hit = hitAt(document, x, y);
+    candidate.hitTestable = hitMatches(
+      candidate.hit,
+      candidate.element,
+      box.visual,
+    );
+    return candidate;
+  };
+  const associatedEditable = (element: Element): Element | null => {
+    if (editableOf(element)) return element;
+    let scope: Element | null = element;
+    for (let depth = 0; scope && depth < 4; depth += 1) {
+      let found: Element | null = null;
+      try {
+        found = scope.querySelector(
+          'input,textarea,[contenteditable="true"],[contenteditable=""]',
+        );
+      } catch {
+        found = null;
+      }
+      if (found && editableOf(found)) return found;
+      scope = scope.parentElement;
+    }
+    return null;
+  };
+  const isFocusMode = mode === 'focus' || mode === 'focused';
+  let chosen: Candidate | null = null;
+  let fallback: Candidate | null = null;
+  let invisibleEditable: Candidate | null = null;
+  outer: for (const doc of docs) {
+    for (const candidate of matchesIn(doc)) {
+      const box = visibleBox(candidate);
+      if (!box) {
+        if (isFocusMode && !invisibleEditable && editableOf(candidate)) {
+          invisibleEditable = {
+            element: candidate,
+            doc,
+            visual: candidate,
+          };
+        }
+        continue;
+      }
+      const scored = pointOf({
+        element: candidate,
+        doc,
+        visual: box.visual,
+      });
+      if (scored.x === undefined || scored.y === undefined) continue;
+      if (!fallback) fallback = scored;
+      // 背景同名元素/输入框会先出现在 DOM 里，但真实命中点落在弹窗/遮罩上；
+      // 优先挑真实可命中的候选（弹窗顶层），避免误选被盖住的页面元素。
+      if (scored.hitTestable) {
+        chosen = scored;
+        break outer;
+      }
+    }
   }
-  if (!target) {
+  if (!chosen) {
+    if (isFocusMode && invisibleEditable) chosen = invisibleEditable;
+    else chosen = fallback;
+  }
+  if (!chosen) {
     const message =
       kind === 'css' && !query
         ? `找不到元素：${selector}`
@@ -1381,64 +1511,38 @@ export function interactTarget(
       ? { focused: false }
       : { ok: false, error: message };
   }
-  const { element, doc } = target;
-  const box = visibleBox(element);
-  if (!box) {
-    return mode === 'focused'
-      ? { focused: false }
-      : {
-          ok: false,
-          error: `元素没有可交互的布局盒（可能被隐藏）：${selector}`,
-        };
-  }
+  const focusElement = associatedEditable(chosen.element) ?? chosen.element;
   if (mode === 'focus') {
-    const activeDoc = element.ownerDocument ?? doc;
+    const activeDoc = focusElement.ownerDocument ?? chosen.doc;
     try {
-      (element as HTMLElement).focus({ preventScroll: true });
+      (focusElement as HTMLElement).focus({ preventScroll: true });
     } catch {
       return { ok: false, error: `元素无法聚焦：${selector}` };
     }
     const active = activeDoc.activeElement;
     const focused =
-      active === element || (active ? element.contains(active) : false);
+      active === focusElement ||
+      (active ? focusElement.contains(active) : false);
     return focused
       ? { ok: true }
       : { ok: false, error: `输入框未获得焦点，已取消输入` };
   }
   if (mode === 'focused') {
-    const owner = element.ownerDocument ?? doc;
+    const owner = focusElement.ownerDocument ?? chosen.doc;
     const active = owner.activeElement;
     return {
       focused:
-        active === element || (active ? element.contains(active) : false),
+        active === focusElement ||
+        (active ? focusElement.contains(active) : false),
     };
   }
-  reveal(box.visual);
-  const offset = offsetOf(doc);
-  if (!offset) return { ok: false, error: `无法计算子帧坐标：${selector}` };
-  const rect = box.visual.getBoundingClientRect();
-  const x = offset.x + rect.left + rect.width / 2;
-  const y = offset.y + rect.top + rect.height / 2;
-  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+  if (chosen.x === undefined || chosen.y === undefined) {
     return { ok: false, error: `元素滚不进可见区域：${selector}` };
   }
-  const hit = hitAt(document, x, y);
-  let occluded: string | undefined;
-  if (
-    hit &&
-    hit !== element &&
-    hit !== box.visual &&
-    !element.contains(hit) &&
-    !hit.contains(element) &&
-    !box.visual.contains(hit) &&
-    !hit.contains(box.visual)
-  ) {
-    const tag = hit.tagName.toLowerCase();
-    const text = (hit.textContent || hit.getAttribute('aria-label') || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 40);
-    occluded = tag + (text ? '「' + text + '」' : '');
-  }
-  return occluded ? { x, y, occluded } : { x, y };
+  if (chosen.hitTestable) return { x: chosen.x, y: chosen.y };
+  return {
+    x: chosen.x,
+    y: chosen.y,
+    occluded: describeHit(chosen.hit ?? null),
+  };
 }

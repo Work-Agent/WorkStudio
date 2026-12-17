@@ -237,26 +237,153 @@ function webMarker(
     }
     return null;
   };
+  const editableOf = (element: Element): boolean => {
+    if (element instanceof HTMLInputElement) {
+      return (
+        [
+          'text',
+          'number',
+          'search',
+          'email',
+          'password',
+          'tel',
+          'url',
+          'date',
+          'datetime-local',
+          'month',
+          'week',
+          'time',
+        ].includes(element.type) &&
+        !element.disabled &&
+        !element.readOnly
+      );
+    }
+    if (element instanceof HTMLTextAreaElement) {
+      return !element.disabled && !element.readOnly;
+    }
+    return element instanceof HTMLElement && element.isContentEditable;
+  };
+  const associatedEditable = (element: Element): Element | null => {
+    if (editableOf(element)) return element;
+    let scope: Element | null = element;
+    for (let depth = 0; scope && depth < 4; depth += 1) {
+      let found: Element | null = null;
+      try {
+        found = scope.querySelector(
+          'input,textarea,[contenteditable="true"],[contenteditable=""]',
+        );
+      } catch {
+        found = null;
+      }
+      if (found && editableOf(found)) return found;
+      scope = scope.parentElement;
+    }
+    return null;
+  };
+  const frameParent = (owner: Document): HTMLElement | null => {
+    try {
+      return (owner.defaultView?.frameElement as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const offsetOf = (owner: Document): { x: number; y: number } => {
+    let x = 0;
+    let y = 0;
+    let current: Document | null = owner;
+    let guard = 0;
+    while (current && current !== document) {
+      guard += 1;
+      if (guard > 8) break;
+      const frame = frameParent(current);
+      if (!frame) break;
+      const rect = frame.getBoundingClientRect();
+      x += rect.left + frame.clientLeft;
+      y += rect.top + frame.clientTop;
+      current = frame.ownerDocument;
+    }
+    return { x, y };
+  };
+  const hitAt = (owner: Document, x: number, y: number): Element | null => {
+    let element: Element | null = null;
+    try {
+      element = owner.elementFromPoint(x, y);
+    } catch {
+      return null;
+    }
+    if (!element) return null;
+    if (element.tagName === 'IFRAME' || element.tagName === 'FRAME') {
+      try {
+        const child = (element as HTMLIFrameElement).contentDocument;
+        if (child) {
+          const rect = element.getBoundingClientRect();
+          const nested = hitAt(
+            child,
+            x - rect.left - (element as HTMLIFrameElement).clientLeft,
+            y - rect.top - (element as HTMLIFrameElement).clientTop,
+          );
+          if (nested) return nested;
+        }
+      } catch {
+        /* cross-origin iframe */
+      }
+    }
+    return element;
+  };
+  const hitMatches = (
+    hit: Element | null,
+    element: Element,
+    visual: Element,
+  ): boolean => {
+    if (!hit) return false;
+    if (hit === document.body || hit === document.documentElement) return false;
+    if (hit === element || hit === visual) return true;
+    if (element.contains(hit) || visual.contains(hit)) return true;
+    return hit.contains(element) || hit.contains(visual);
+  };
   type Resolved = {
     element: Element;
     doc: Document;
     visual: Element;
   };
   const resolve = (): Resolved | null => {
+    let fallback: Resolved | null = null;
+    let invisible: Resolved | null = null;
     for (const doc of docs) {
       for (const candidate of matchesIn(doc)) {
-        const visual = visualOf(candidate);
-        if (visual) return { element: candidate, doc, visual };
-        if (
-          action === 'upload' &&
-          candidate instanceof HTMLInputElement &&
-          candidate.type === 'file'
-        ) {
-          return { element: candidate, doc, visual: candidate };
+        const element =
+          action === 'type'
+            ? (associatedEditable(candidate) ?? candidate)
+            : candidate;
+        const visual = visualOf(element);
+        if (!visual) {
+          if (
+            !invisible &&
+            ((action === 'type' && editableOf(element)) ||
+              (action === 'upload' &&
+                element instanceof HTMLInputElement &&
+                element.type === 'file'))
+          ) {
+            invisible = { element, doc, visual: element };
+          }
+          continue;
         }
+        const resolved = { element, doc, visual };
+        if (!fallback) fallback = resolved;
+        const rect = visual.getBoundingClientRect();
+        const offset = offsetOf(doc);
+        const x = offset.x + rect.left + rect.width / 2;
+        const y = offset.y + rect.top + rect.height / 2;
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+        const hit = hitAt(document, x, y);
+        if (hitMatches(hit, element, visual)) return resolved;
       }
     }
-    return null;
+    // 弹窗/下拉里被背景同名元素先命中的情况已优先挑真实可命中的候选；
+    // 隐藏输入框（AntD Select 的透明搜索框、文件输入框）保留回退。
+    return action === 'type' || action === 'upload'
+      ? (invisible ?? fallback)
+      : fallback;
   };
   const resolved = resolve();
   if (!resolved) return null;
@@ -332,30 +459,6 @@ function webMarker(
   if (mode === 'check') return info;
   previous?.clear();
   if (action === 'highlight' && !visibleStyle(visual)) return null;
-  const frameParent = (owner: Document): HTMLElement | null => {
-    try {
-      return (owner.defaultView?.frameElement as HTMLElement | null) ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const offsetOf = (owner: Document): { x: number; y: number } => {
-    let x = 0;
-    let y = 0;
-    let current: Document | null = owner;
-    let guard = 0;
-    while (current && current !== document) {
-      guard += 1;
-      if (guard > 8) break;
-      const frame = frameParent(current);
-      if (!frame) break;
-      const rect = frame.getBoundingClientRect();
-      x += rect.left + frame.clientLeft;
-      y += rect.top + frame.clientTop;
-      current = frame.ownerDocument;
-    }
-    return { x, y };
-  };
   const reveal = () => {
     try {
       visual.scrollIntoView({
