@@ -618,7 +618,7 @@ export interface PermissionInputRow {
 }
 
 export interface PermissionRequest {
-  /** 网页操作只允许本次授权，文件路径仅投影到授权卡。 */
+  /** 网页操作授权卡：文件路径仅投影到授权卡；grant 可为 once/session/always。 */
   webAction?: {
     type: 'upload' | 'submit';
     tabId: string;

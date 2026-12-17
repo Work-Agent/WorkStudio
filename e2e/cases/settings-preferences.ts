@@ -58,5 +58,36 @@ export default defineCase({
       )) as { showActivity?: boolean };
       return value.showActivity === false;
     }, '会话展示开关没有恢复默认');
+    // 网页操作确认默认开启；可关闭为全部允许并恢复。
+    const webConfirm = async (): Promise<boolean | undefined> =>
+      ctx.evaluate(async () => {
+        const value = (await window.workStudio.subscribe(
+          'settings',
+          'preferences',
+        )) as { webActionConfirm?: boolean };
+        return value.webActionConfirm;
+      });
+    await ctx.expect.poll(
+      async () => (await webConfirm()) === true,
+      '网页操作确认默认应开启',
+    );
+    await ctx.evaluate(async () => {
+      await window.workStudio.command('settings', 'preferences', 'set', {
+        webActionConfirm: false,
+      });
+    });
+    await ctx.expect.poll(
+      async () => (await webConfirm()) === false,
+      '网页操作确认没有关闭',
+    );
+    await ctx.evaluate(async () => {
+      await window.workStudio.command('settings', 'preferences', 'set', {
+        webActionConfirm: true,
+      });
+    });
+    await ctx.expect.poll(
+      async () => (await webConfirm()) === true,
+      '网页操作确认没有恢复',
+    );
   },
 });

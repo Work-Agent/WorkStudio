@@ -136,6 +136,28 @@ export function registerSystemModules(
     new WebCapability(browser),
     options.openLocation,
     commandGrants,
+    {
+      allowAll: () => {
+        const state = registry.snapshot({
+          domain: 'settings',
+          resource: 'preferences',
+        }) as { webActionConfirm?: boolean } | null;
+        return state?.webActionConfirm === false;
+      },
+      setAllowAll: async (allow) => {
+        const result = await registry.dispatchCommand(
+          { domain: 'settings', resource: 'preferences' },
+          'set',
+          { webActionConfirm: !allow },
+          {
+            origin: { type: 'service', id: 'agent' },
+            changed: (target, type) => registry.changed(target, type),
+            log: createLog('agent'),
+          },
+        );
+        if (!result.ok) throw new Error(result.error.message);
+      },
+    },
   );
   const repo = new WorkspaceRepository(options.storage, options.workspaceRoot);
 

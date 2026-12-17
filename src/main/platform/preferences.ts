@@ -73,6 +73,8 @@ export interface UserPreferences {
   webSearch: WebSearchPreferences;
   /** 会话是否展示思考过程与工具调用（均折叠）；默认关闭。 */
   showActivity: boolean;
+  /** 网页写入类操作前是否弹出确认卡；默认开启，关闭即全部允许。 */
+  webActionConfirm: boolean;
 }
 
 function clampInt(
@@ -199,6 +201,7 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
       raw['pluginSource'] === 'github' ? 'github' : DEFAULT_PLUGIN_SOURCE,
     webSearch: parseWebSearchPreferences(raw['webSearch']),
     showActivity: raw['showActivity'] === true,
+    webActionConfirm: raw['webActionConfirm'] !== false,
   };
 }
 

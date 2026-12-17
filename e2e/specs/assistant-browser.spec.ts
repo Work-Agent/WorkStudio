@@ -450,7 +450,13 @@ test('真实网页输入、高亮、上传授权与表单提交相互独立', as
     await send('请把终端交付计划上传到交付系统。');
     await expect(pending).toContainText(origin);
     await expect(pending).toContainText('终端交付计划.csv');
-    await expect(pending.locator('[data-permission]')).toHaveCount(1);
+    await expect(pending.locator('[data-permission]')).toHaveCount(3);
+    await expect(pending.locator('[data-permission="session"]')).toContainText(
+      '本会话始终允许',
+    );
+    await expect(pending.locator('[data-permission="always"]')).toContainText(
+      '始终允许',
+    );
     await expect(page.locator('#file')).toHaveValue('');
     await expect(shell.getByTestId('web-activity')).toContainText('等待确认');
     await capture(f, 'workstudio-file-permission.png');
@@ -509,6 +515,122 @@ test('真实网页输入、高亮、上传授权与表单提交相互独立', as
   } finally {
     beforeClick.resolve();
     afterClick.resolve();
+    await closeApp(f, true, true);
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('网页操作确认支持本会话允许和全部允许设置', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ws-agent-web-grants-'));
+  let origin = '';
+  const queue: Array<{ name: string; args: Record<string, unknown> } | string> =
+    [
+      { name: 'browser_open', args: { url: '' } },
+      {
+        name: 'browser_click',
+        args: { selector: '#save', submit: true },
+      },
+      '第一次已保存。',
+      {
+        name: 'browser_click',
+        args: { selector: '#save', submit: true },
+      },
+      '第二次已保存。',
+      {
+        name: 'browser_click',
+        args: { selector: '#save', submit: true },
+      },
+      '第三次已保存。',
+      {
+        name: 'browser_click',
+        args: { selector: '#save', submit: true },
+      },
+      '第四次已保存。',
+    ];
+  let seq = 0;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const action = queue[seq++];
+      if (!action) return res.writeHead(400).end();
+      if (typeof action === 'string') streamReply(res, action);
+      else
+        streamReply(res, {
+          ...action,
+          args:
+            action.name === 'browser_open'
+              ? { url: origin + '/write' }
+              : action.args,
+          id: 'grant-action-' + seq,
+        });
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>写入测试</title>
+      <button id="save" type="button">保存</button>
+      <div id="count">0</div>
+      <script>
+        let n = 0;
+        document.getElementById('save').addEventListener('click', () => {
+          n += 1;
+          document.getElementById('count').textContent = String(n);
+        });
+      </script>`);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('未启动本地测试站点');
+  origin = 'http://127.0.0.1:' + addr.port;
+  configureModel(directory, origin);
+  const f = await launchApp(directory);
+  try {
+    const shell = await shellWindow(f.app);
+    const assistant = await windowByUrl(f.app, /^work:\/\/studio\/assistant$/);
+    const send = async (text: string) => {
+      await assistant.locator('textarea').fill(text);
+      await assistant
+        .getByRole('button', { name: '发送（Enter）', exact: true })
+        .click();
+    };
+    const pending = assistant.getByTestId('permission-card');
+
+    await send('保存一次');
+    const page = await windowByUrl(f.app, /\/write$/);
+    await expect(pending).toBeVisible();
+    await pending.locator('[data-permission="session"]').click();
+    await expect(assistant.getByText('第一次已保存。')).toBeVisible();
+    await expect(page.locator('#count')).toHaveText('1');
+    await expect(pending).toHaveCount(0);
+
+    // 同一会话内再次写入：不再弹确认卡。
+    await send('再保存一次');
+    await expect(assistant.getByText('第二次已保存。')).toBeVisible();
+    await expect(page.locator('#count')).toHaveText('2');
+    await expect(pending).toHaveCount(0);
+
+    // 新会话不继承旧会话的「本会话始终允许」，选择「始终允许」写入设置。
+    await shell.getByTestId('workspace-new-task').click();
+    await assistant.locator('textarea').waitFor({ state: 'visible' });
+    await send('新会话保存');
+    await expect(pending).toBeVisible();
+    await pending.locator('[data-permission="always"]').click();
+    await expect(assistant.getByText('第三次已保存。')).toBeVisible();
+    await expect(page.locator('#count')).toHaveText('3');
+    const preferences = await shell.evaluate(async () => {
+      return (await window.workStudio.subscribe('settings', 'preferences')) as {
+        webActionConfirm?: boolean;
+      };
+    });
+    expect(preferences.webActionConfirm).toBe(false);
+
+    // 设置里的全部允许生效：后续写入直接执行。
+    await send('全部允许后再保存');
+    await expect(assistant.getByText('第四次已保存。')).toBeVisible();
+    await expect(page.locator('#count')).toHaveText('4');
+    await expect(pending).toHaveCount(0);
+  } finally {
     await closeApp(f, true, true);
     server.closeAllConnections();
     server.close();

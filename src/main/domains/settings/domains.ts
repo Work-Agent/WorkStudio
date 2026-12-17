@@ -74,6 +74,7 @@ export interface PreferencesState {
   updateMode: UpdateMode;
   webSearch: WebSearchPreferences;
   showActivity: boolean;
+  webActionConfirm: boolean;
 }
 
 export interface PreferenceValues {
@@ -82,6 +83,7 @@ export interface PreferenceValues {
   updateMode: UpdateMode;
   webSearch: WebSearchPreferences;
   showActivity: boolean;
+  webActionConfirm: boolean;
 }
 
 export function createPreferencesState(): PreferencesState {
@@ -91,6 +93,7 @@ export function createPreferencesState(): PreferencesState {
     updateMode: 'auto',
     webSearch: DEFAULT_WEB_SEARCH,
     showActivity: false,
+    webActionConfirm: true,
   };
 }
 
@@ -107,9 +110,12 @@ export function definePreferencesResource(
     updateMode: state.updateMode,
     webSearch: state.webSearch,
     showActivity: state.showActivity,
+    webActionConfirm: state.webActionConfirm,
   });
   resource.snapshot(snapshot);
   resource.command('set', {
+    // 偏好只能由设置页 / 页面调用；助手不能用命令关闭网页操作确认。
+    agentExposed: false,
     summary: '更新全局偏好',
     args: {
       proxyMode: { enum: ['direct', 'system', 'manual'] },
@@ -120,6 +126,8 @@ export function definePreferencesResource(
       webSearch: { type: 'string' },
       /** 会话是否展示助手的思考过程。 */
       showActivity: { type: 'boolean' },
+      /** 网页操作前是否确认；false 表示全部允许（不再弹确认卡）。 */
+      webActionConfirm: { type: 'boolean' },
     },
     run: (input) => {
       if (input.proxyMode === 'direct' || input.proxyMode === 'system') {
@@ -152,6 +160,9 @@ export function definePreferencesResource(
       if (typeof input.showActivity === 'boolean') {
         state.showActivity = input.showActivity;
       }
+      if (typeof input.webActionConfirm === 'boolean') {
+        state.webActionConfirm = input.webActionConfirm;
+      }
       const values = snapshot();
       persist?.(values);
       resource.patch({
@@ -160,6 +171,7 @@ export function definePreferencesResource(
         updateMode: values.updateMode,
         webSearch: values.webSearch,
         showActivity: values.showActivity,
+        webActionConfirm: values.webActionConfirm,
       });
       return values;
     },

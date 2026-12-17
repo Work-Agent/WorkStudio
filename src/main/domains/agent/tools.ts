@@ -72,6 +72,12 @@ export interface PermissionPort {
   ): Promise<PermissionDecision>;
 }
 
+/** 网页操作确认策略：设置里的「全部允许」与卡片上的「始终允许」共用。 */
+export interface WebActionPolicyPort {
+  allowAll(): boolean;
+  setAllowAll(allow: boolean): Promise<void> | void;
+}
+
 type WebToolCall = {
   sessionId: string;
   toolCallId: string;
@@ -147,6 +153,8 @@ export class ToolSurface implements ResourceAccess {
   private viewPort: (() => PluginView[]) | null = null;
   /** 取数面：与页面 bridge、插件上下文同一份实现。 */
   private readonly access: TransportAccess;
+  /** 用户在确认卡上选了「本会话始终允许」的助手会话：workspaceId + sessionId。 */
+  private readonly webActionSessionGrants = new Set<string>();
 
   constructor(
     private readonly transport: TransportRouter,
@@ -161,8 +169,15 @@ export class ToolSurface implements ResourceAccess {
     ) => Promise<unknown>,
     /** 命令授权读取；缺省时插件命令按未授权处理。 */
     private readonly grants?: GrantReader,
+    /** 网页操作确认策略（设置页的全局开关）。 */
+    private readonly webActionPolicy?: WebActionPolicyPort,
   ) {
     this.access = new TransportAccess(transport);
+  }
+
+  private webActionAllowed(workspaceId: string, sessionId: string): boolean {
+    if (this.webActionPolicy?.allowAll() === true) return true;
+    return this.webActionSessionGrants.has(`${workspaceId}\u0000${sessionId}`);
   }
 
   /** 技能在 AgentApp 里才就绪：组合根在装配完成后回填这个开关。 */
@@ -592,7 +607,12 @@ export class ToolSurface implements ResourceAccess {
       submit: call.submit,
       target: (label) => call.target(id, label),
       confirm: async ({ origin, label, destination }) => {
-        if (!call.sessionId || !this.permission)
+        if (!call.sessionId)
+          throw new Error('缺少当前会话授权，已停止网页操作');
+        const sessionKey = `${workspaceId}\u0000${call.sessionId}`;
+        // 设置里打开「全部允许」，或本会话已选过「本会话始终允许」：直接放行。
+        if (this.webActionAllowed(workspaceId, call.sessionId)) return;
+        if (!this.permission)
           throw new Error('缺少当前会话授权，已停止网页操作');
         const action = files ? 'upload' : 'submit';
         const summary = files
@@ -626,14 +646,25 @@ export class ToolSurface implements ResourceAccess {
             },
             input: [],
             reason: 'max-grant',
-            maxGrant: 'once',
+            maxGrant: 'always',
             expiresAt: null,
           },
         });
-        if (decision !== 'once')
+        if (decision === 'deny')
           throw new Error(
             '未获得本次操作授权。请停止，不要重试或改用其他方式。',
           );
+        if (decision === 'session') {
+          this.webActionSessionGrants.add(sessionKey);
+        } else if (decision === 'always') {
+          if (!this.webActionPolicy)
+            throw new Error('网页操作确认设置未接入，已停止网页操作');
+          await this.webActionPolicy.setAllowAll(true);
+        } else if (decision !== 'once') {
+          throw new Error(
+            '未获得本次操作授权。请停止，不要重试或改用其他方式。',
+          );
+        }
         if (
           files?.some((file, i) => {
             const before = fileStats![i],

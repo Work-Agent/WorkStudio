@@ -187,6 +187,7 @@ export class SettingsModule implements DomainModule {
     this.preferences.updateMode = preferences.updateMode;
     this.preferences.webSearch = preferences.webSearch;
     this.preferences.showActivity = preferences.showActivity;
+    this.preferences.webActionConfirm = preferences.webActionConfirm;
 
     const initial = registry.snapshot({
       domain: 'workspace',
@@ -286,6 +287,8 @@ export class SettingsModule implements DomainModule {
     this.preferences.updateSource = 'cos';
     this.preferences.updateMode = 'auto';
     this.preferences.webSearch = DEFAULT_WEB_SEARCH;
+    this.preferences.showActivity = false;
+    this.preferences.webActionConfirm = true;
     this.updates.status = 'idle';
     this.updates.version = null;
     this.updates.progress = 0;

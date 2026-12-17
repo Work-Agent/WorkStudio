@@ -171,6 +171,8 @@ interface PreferencesView {
   webSearch?: WebSearchView;
   /** 会话展示思考过程与工具调用；默认关闭。 */
   showActivity?: boolean;
+  /** 网页写入类操作前是否弹出确认卡；默认开启，关闭即全部允许。 */
+  webActionConfirm?: boolean;
 }
 
 interface UpdateView {
@@ -1693,6 +1695,7 @@ function PreferencesCard() {
     updateSource: 'cos',
     updateMode: 'auto',
     showActivity: false,
+    webActionConfirm: true,
   });
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
@@ -1749,6 +1752,9 @@ function PreferencesCard() {
   };
   const saveShowActivity = (next: boolean): void => {
     void run('settings', 'preferences', 'set', { showActivity: next });
+  };
+  const saveWebActionConfirm = (next: boolean): void => {
+    void run('settings', 'preferences', 'set', { webActionConfirm: next });
   };
   const chooseProxy = (type: ProxySetting['type']): void => {
     setProxyType(type);
@@ -1816,6 +1822,23 @@ function PreferencesCard() {
             展示思考过程与工具调用
             <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
               开启后，助手的思考内容与工具调用（工具名、参数、结果）以折叠块展示（默认收起）；关闭时不渲染。
+            </span>
+          </span>
+        </label>
+      </Section>
+      <Section title="网页操作">
+        <label className="flex items-start gap-2 text-[12px]">
+          <input
+            type="checkbox"
+            data-testid="web-action-confirm"
+            className="mt-0.5"
+            checked={preferences.webActionConfirm !== false}
+            onChange={(event) => saveWebActionConfirm(event.target.checked)}
+          />
+          <span>
+            写入类网页操作前确认
+            <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+              开启时，助手点击提交、保存、删除、收藏等写入类按钮或上传文件前会弹出确认卡；关闭后全部允许，不再确认。确认卡上选择「始终允许」也会关闭此项。
             </span>
           </span>
         </label>

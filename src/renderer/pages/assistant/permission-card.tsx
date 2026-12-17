@@ -113,7 +113,7 @@ export function PermissionCard({
         <p className="my-2.5 text-xs text-slate-600 dark:text-zinc-300">
           {request.command.summary}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-permission-deny
@@ -123,18 +123,44 @@ export function PermissionCard({
           >
             取消
           </button>
-          <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500">
+          <span className="min-w-0 flex-1 truncate text-[11px] text-slate-500">
             {remaining}
           </span>
-          <button
-            type="button"
-            data-permission="once"
-            disabled={!!sent}
-            onClick={() => submit('once')}
-            className="rounded-lg bg-[#4965e9] px-3 py-1.5 font-medium text-white hover:bg-[#3652ca] disabled:opacity-50"
-          >
-            {upload ? '允许本次上传' : '允许本次操作'}
-          </button>
+          {[...scopesOf(request.maxGrant)].reverse().map((scope) => {
+            const label =
+              scope === 'once'
+                ? upload
+                  ? '允许本次上传'
+                  : '允许本次操作'
+                : scope === 'session'
+                  ? '本会话始终允许'
+                  : '始终允许';
+            const hint =
+              scope === 'once'
+                ? upload
+                  ? '只允许这一次上传'
+                  : '只允许这一次网页操作'
+                : scope === 'session'
+                  ? '当前助手会话内，写入类网页操作与文件上传不再确认（应用重启后失效）'
+                  : '全部允许：不再确认网页操作，可在「设置 → 偏好设置」重新开启';
+            return (
+              <button
+                key={scope}
+                type="button"
+                data-permission={scope}
+                title={hint}
+                disabled={!!sent}
+                onClick={() => submit(scope)}
+                className={
+                  scope === 'once'
+                    ? 'rounded-lg bg-[#4965e9] px-3 py-1.5 font-medium text-white hover:bg-[#3652ca] disabled:opacity-50'
+                    : 'rounded-lg border border-slate-200 px-3 py-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       </section>
     );
