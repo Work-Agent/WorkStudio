@@ -24,22 +24,21 @@ type Summary =
     }
   | { state: 'loading' | 'disconnected' | 'unavailable' };
 
-function useSummary() {
+function useSummary(session: number) {
   const [summary, setSummary] = useState<Summary>({ state: 'loading' });
   useEffect(() => {
     const bridge = workStudio();
-    if (!bridge) return;
+    if (!bridge || !session) return;
     // 切换账号、隐藏窗口或卸载后，不接收上一轮查询的结果。
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let subscribed = false;
     function clear(state: 'loading' | 'disconnected' = 'loading') {
       clearTimeout(timer);
       revision++;
       setSummary({ state });
     }
     async function refresh() {
-      if (!subscribed || document.hidden) return;
+      if (document.hidden) return;
       clearTimeout(timer);
       const request = ++revision;
       try {
@@ -81,35 +80,25 @@ function useSummary() {
       else void refresh();
     }
     document.addEventListener('visibilitychange', visibility);
-    let disposed = false;
-    void bridge
-      .subscribe(domain, 'events')
-      .then(() => {
-        if (disposed) return;
-        subscribed = true;
-        void refresh();
-      })
-      .catch(() => {
-        if (!disposed) setSummary({ state: 'unavailable' });
-      });
+    void refresh();
     return () => {
-      disposed = true;
       revision++;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', visibility);
       off();
-      bridge.unsubscribe(domain, 'events');
     };
-  }, []);
+  }, [session]);
   return summary;
 }
 
 export function DingTodos({
+  session,
   open,
 }: {
+  session: number;
   open: (ref: string, title: string) => void;
 }) {
-  const summary = useSummary();
+  const summary = useSummary(session);
   const counts = 'counts' in summary ? summary.counts : undefined;
   const disconnected = summary.state === 'disconnected';
   const total =

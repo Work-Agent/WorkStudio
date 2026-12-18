@@ -8,6 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useDingTalkSession } from '../../shared/domains/daily.ts';
 import { DailyFocus, useDailyFocus } from './DailyFocus.tsx';
 import { AssessmentRequest } from './AssessmentRequest.tsx';
 import { createRoot } from 'react-dom/client';
@@ -270,6 +271,13 @@ function Assistant() {
     pushOptimistic,
     clearNewTask,
   } = useMessages(activePath);
+  const running = Boolean(
+    streaming ||
+    agent?.isStreaming ||
+    task?.status === 'running' ||
+    task?.status === 'stopping',
+  );
+  const showEmpty = messages.length === 0 && !running && !optimisticText;
   const floating = ui?.aiFloating ?? false;
   const [inputExpanded, setInputExpanded] = useState(false);
   const activeTokens = sessions.find((s) => s.path === activePath)?.tokens;
@@ -395,13 +403,14 @@ function Assistant() {
   // 自动滚动：距底 <80px 才跟随（待答卡出现时也跟随一次）
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !autoScrollRef.current) return;
+    if (!el || !autoScrollRef.current || showEmpty) return;
     queueMicrotask(() => {
       if (scrollRef.current)
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     });
   }, [
     messages,
+    showEmpty,
     pendingAsk?.id,
     pendingPermission?.id,
     task?.tools.length,
@@ -411,12 +420,17 @@ function Assistant() {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (showEmpty) {
+      // 空会话从顶部展示焦点，只有消息流需要跟随底部。
+      el.scrollTop = 0;
+      return;
+    }
     const observer = new ResizeObserver(() => {
       if (autoScrollRef.current) el.scrollTop = el.scrollHeight;
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [showEmpty]);
 
   const closeTabs = (paths: string[]): void => {
     const closing = new Set(paths);
@@ -856,12 +870,6 @@ function Assistant() {
       .catch((e: unknown) => notifyError(String(e), 'agent'));
   };
 
-  const running = Boolean(
-    streaming ||
-    agent?.isStreaming ||
-    task?.status === 'running' ||
-    task?.status === 'stopping',
-  );
   useEffect(() => {
     if (!running || task?.status === 'stopping') return;
     const stop = (event: KeyboardEvent) => {
@@ -1030,10 +1038,8 @@ function Assistant() {
       commandTag !== null ||
       images.length > 0 ||
       files.length > 0);
-  const daily = useDailyFocus(
-    skills.some((skill) => skill.name === 'ledger-today'),
-  );
-  const showEmpty = messages.length === 0 && !running && !optimisticText;
+  const dingSession = useDingTalkSession();
+  const daily = useDailyFocus(dingSession);
 
   return (
     <div
@@ -1188,6 +1194,7 @@ function Assistant() {
 
       {daily && !showEmpty && (
         <DailyFocus
+          key={daily.action?.[0] ?? 'today'}
           focus={daily}
           compact
           fill={canFillNextStep ? fillNextStep : undefined}
@@ -1201,6 +1208,7 @@ function Assistant() {
       >
         {daily && showEmpty && (
           <DailyFocus
+            key={daily.action?.[0] ?? 'today'}
             focus={daily}
             compact={false}
             fill={canFillNextStep ? fillNextStep : undefined}
@@ -1412,7 +1420,10 @@ function Assistant() {
       )}
 
       <AssessmentRequest
-        available={skills.some((skill) => skill.name === 'ledger-today')}
+        key={dingSession}
+        available={
+          !!dingSession && skills.some((skill) => skill.name === 'ledger-today')
+        }
         busy={
           streaming ||
           Boolean(agent?.isStreaming) ||

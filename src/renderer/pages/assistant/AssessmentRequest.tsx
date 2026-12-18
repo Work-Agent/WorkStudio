@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ClipboardCheck } from 'lucide-react';
-import { command, useResource, workStudio } from '../../shared/api/bridge.ts';
+import { command, workStudio } from '../../shared/api/bridge.ts';
 import { instruction, type Step } from './assessment-prompt.ts';
 import { bridge } from './bridge.ts';
 
@@ -54,7 +54,6 @@ export function AssessmentRequest({
   const focusId = useRef('');
   const current = useRef<Request | null>(null);
   const active = useRef(false);
-  useResource(domain, available ? 'events' : null, null);
   useEffect(() => {
     const api = workStudio();
     const ws = api?.workspaceId;

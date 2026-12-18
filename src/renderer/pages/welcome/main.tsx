@@ -33,6 +33,12 @@ import {
 import { useOpenTask } from '../shell/domains/tasks.ts';
 import { formatTime } from '../shell/components/sidebar/time.ts';
 import '../../shared/styles/index.css';
+import {
+  dailyRef,
+  useDingTalkSession,
+  useTodaySummary,
+} from '../../shared/domains/daily.ts';
+import { useLayout } from '../shell/domains/layout.ts';
 import { DingTodos, todosRef } from './DingTodos.tsx';
 import './home.css';
 
@@ -183,8 +189,12 @@ function Welcome() {
     (group) =>
       group.definitionId === 'dingtalk-oa-today' && group.state === 'ready',
   );
-  const daily = ding?.roots.find(
-    (n) => n.meta?.ref === 'dingtalk-oa://ledger/today',
+  const daily = ding?.roots.find((n) => n.meta?.ref === dailyRef);
+  const session = useDingTalkSession();
+  const layout = useLayout();
+  const focus = useTodaySummary(
+    session,
+    !!daily && layout?.assistantVisible === false,
   );
   const related = ding?.roots.find(
     (n) => n.meta?.ref === 'dingtalk-oa://related',
@@ -216,6 +226,69 @@ function Welcome() {
     <main data-testid="welcome-page" className="titan-home">
       <div className="home-inner">
         <Greeting />
+        {daily && focus && (
+          <section data-testid="home-daily-focus" aria-label="今日焦点">
+            <h2>
+              今日焦点
+              <button
+                className="flex items-center gap-1 text-sm font-normal text-[var(--blue)]"
+                type="button"
+                onClick={() => run(openResourceNode(daily))}
+              >
+                今日日清 <ChevronRight size={14} />
+              </button>
+            </h2>
+            {typeof focus === 'string' ? (
+              <p role="status" className="mt-2 text-sm text-[var(--muted)]">
+                {focus === 'loading'
+                  ? '正在读取…'
+                  : '暂时无法读取，请在今日日清核对同步状态。'}
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {focus.partial ? '仅按已同步内容排序 · ' : ''}
+                  {focus.count} 项待办
+                  {focus.late > 0 && (
+                    <span className="text-red-600 dark:text-red-400">
+                      {' '}
+                      · {focus.late} 项逾期
+                    </span>
+                  )}{' '}
+                  · {focus.meetings} 场会议
+                </p>
+                <ol>
+                  {focus.picks.map((item, index) => (
+                    <li
+                      key={index}
+                      className="flex items-center gap-3 border-b border-[var(--line)] py-2"
+                    >
+                      <span className="rounded-md bg-[var(--pale)] px-2 font-medium text-[var(--blue)]">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0">
+                        <b className="block truncate font-medium">
+                          {item.title}
+                        </b>
+                        <small className="block truncate text-[var(--muted)]">
+                          {item.reason}
+                        </small>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                {focus.next && (
+                  <div className="mt-2 flex items-center gap-2 text-sm text-[var(--muted)]">
+                    <CalendarCheck size={15} className="shrink-0" />
+                    <span className="truncate" title={focus.next}>
+                      下一场 · {focus.next}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
         {login && (
           <button
             className="home-row login"
@@ -240,7 +313,8 @@ function Welcome() {
               if (node === todos)
                 return (
                   <DingTodos
-                    key={workspaceId + node.key}
+                    session={session}
+                    key={workspaceId + node.key + session}
                     open={(ref, title) =>
                       run(
                         openResourceNode({
