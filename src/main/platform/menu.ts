@@ -13,7 +13,12 @@ export function installApplicationMenu(
   const appMenu: MenuItemConstructorOptions = {
     label: appDisplayName,
     submenu: [
-      { label: `关于 ${appDisplayName}`, role: 'about' },
+      {
+        label: `关于 ${appDisplayName}`,
+        role: 'about',
+        // 不向系统注册快捷键：避免异常的原生键码/组合键命中 About。
+        registerAccelerator: false,
+      },
       { type: 'separator' },
       { role: 'services', label: '服务' },
       { type: 'separator' },

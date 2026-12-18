@@ -225,6 +225,34 @@ function originOf(value: string): string | null {
   }
 }
 
+/** 标签去重键：忽略 hash、末尾斜杠与默认端口，query 仍参与比较。 */
+function tabUrlKey(value: string): string | null {
+  try {
+    const url = new URL(value);
+    url.hash = '';
+    if (url.pathname.length > 1) {
+      url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** 页面级去重键：同一源的同一路径（query/hash 不同仍视为同一页面标签）。 */
+function tabPageKey(value: string): string | null {
+  try {
+    const url = new URL(value);
+    const pathname =
+      url.pathname.length > 1
+        ? url.pathname.replace(/\/+$/, '') || '/'
+        : url.pathname;
+    return `${url.protocol}//${url.host}${pathname}`;
+  } catch {
+    return null;
+  }
+}
+
 export type BrowserOpenView = (
   windowId: string,
   input: {
@@ -245,12 +273,17 @@ export type BrowserViewControl = (
 
 interface WindowTabs {
   readonly tabs: Map<string, BrowserTab>;
+  /** 精确 URL（忽略 hash/末尾斜杠）→ 标签 id */
   readonly byUrl: Map<string, string>;
+  /** 页面级（origin + pathname）→ 标签 id：同页不同 query 也不重复开标签 */
+  readonly byPage: Map<string, string>;
   activeId: string | null;
 }
 
 export class BrowserCapability {
   private readonly windows = new Map<string, WindowTabs>();
+  /** 正在打开的标签：并发打开同一页面时复用同一次创建。 */
+  private readonly pendingOpens = new Map<string, Promise<BrowserTab>>();
   /** 通过参考快照打开（含重放步骤）的标签状态：按 window/tab 记录。 */
   private readonly screenStates = new Map<string, TabScreenState>();
   private crawlSession: CrawlSession | null = null;
@@ -272,7 +305,12 @@ export class BrowserCapability {
   private tabsOf(windowId: string): WindowTabs {
     let state = this.windows.get(windowId);
     if (!state) {
-      state = { tabs: new Map(), byUrl: new Map(), activeId: null };
+      state = {
+        tabs: new Map(),
+        byUrl: new Map(),
+        byPage: new Map(),
+        activeId: null,
+      };
       this.windows.set(windowId, state);
     }
     return state;
@@ -306,11 +344,17 @@ export class BrowserCapability {
     state.activeId = null;
     for (const tab of views) {
       state.tabs.set(tab.id, tab);
-      state.byUrl.set(tab.url, tab.id);
+      const key = tabUrlKey(tab.url) ?? tab.url;
+      state.byUrl.set(key, tab.id);
+      const page = tabPageKey(tab.url);
+      if (page) state.byPage.set(page, tab.id);
       if (tab.active) state.activeId = tab.id;
     }
     for (const [url, id] of state.byUrl) {
       if (!state.tabs.has(id)) state.byUrl.delete(url);
+    }
+    for (const [page, id] of state.byPage) {
+      if (!state.tabs.has(id)) state.byPage.delete(page);
     }
     for (const [key, screen] of this.screenStates) {
       const separator = key.indexOf('\u0000');
@@ -390,30 +434,97 @@ export class BrowserCapability {
     return this.openIn(this.activeWindow(), url, title);
   }
 
+  /** 已经打开同一页面的标签：优先精确 URL，前台打开再退化到同源同路径。 */
+  private findReusableTab(
+    windowId: string,
+    url: string,
+    background: boolean,
+    excludeCrawl = true,
+  ): BrowserTab | undefined {
+    const state = this.tabsOf(windowId);
+    const key = tabUrlKey(url) ?? url;
+    const exactId = state.byUrl.get(key);
+    const exact = exactId ? state.tabs.get(exactId) : undefined;
+    if (exact && (!excludeCrawl || exact.id !== this.crawlSession?.tabId)) {
+      return exact;
+    }
+    if (background) return undefined;
+    const page = tabPageKey(url);
+    const pageId = page ? state.byPage.get(page) : undefined;
+    const matched = pageId ? state.tabs.get(pageId) : undefined;
+    if (matched && (!excludeCrawl || matched.id !== this.crawlSession?.tabId)) {
+      return matched;
+    }
+    return undefined;
+  }
+
   async openIn(
     windowId: string,
     url: string,
     title?: string,
     options: { background?: boolean; separate?: boolean } = {},
   ): Promise<BrowserTab> {
-    const state = this.tabsOf(windowId);
-    const existingId = options.separate ? undefined : state.byUrl.get(url);
-    const existing = existingId ? state.tabs.get(existingId) : undefined;
     const background = options.background === true;
+    if (!options.separate) {
+      const pendingKey = `${windowId}\u0000${tabPageKey(url) ?? tabUrlKey(url) ?? url}`;
+      const pending = this.pendingOpens.get(pendingKey);
+      if (pending) {
+        const tab = await pending;
+        if (!background) {
+          await this.activateIn(windowId, tab.id).catch(() => undefined);
+        }
+        return tab;
+      }
+      const task = this.openInNow(windowId, url, title, options);
+      this.pendingOpens.set(pendingKey, task);
+      try {
+        return await task;
+      } finally {
+        if (this.pendingOpens.get(pendingKey) === task) {
+          this.pendingOpens.delete(pendingKey);
+        }
+      }
+    }
+    return this.openInNow(windowId, url, title, options);
+  }
+
+  private async openInNow(
+    windowId: string,
+    url: string,
+    title?: string,
+    options: { background?: boolean; separate?: boolean } = {},
+  ): Promise<BrowserTab> {
+    const state = this.tabsOf(windowId);
+    const background = options.background === true;
+    const existing = options.separate
+      ? undefined
+      : this.findReusableTab(windowId, url, background);
     // 后台搜索可以读取相同网页，但不能让用户正在看的页面回退到重定向前。
-    if (background && existing?.url === url) return existing;
+    if (background && existing && tabUrlKey(existing.url) === tabUrlKey(url)) {
+      return existing;
+    }
     const reuse =
       !background && existing && existing.id !== this.crawlSession?.tabId;
     const id = reuse ? existing.id : `browser-${++this.seq}`;
+    // 精确同一地址（仅差 hash/末尾斜杠）不再导航，避免无意义重载；
+    // 同页不同 query 仍导航到目标地址。
+    const sameExact =
+      reuse && existing ? tabUrlKey(existing.url) === tabUrlKey(url) : false;
     const input = {
       id,
       type: 'web' as const,
-      title: title ?? (reuse ? existing.title : url),
-      url,
+      title: title ?? (reuse ? existing!.title : url),
+      url: sameExact ? existing!.url : url,
       background,
     };
     await this.openView(windowId, input);
     this.screenStates.delete(`${windowId}\u0000${id}`);
+    if (!sameExact) {
+      const key = tabUrlKey(url);
+      if (key) state.byUrl.set(key, id);
+      const page = tabPageKey(url);
+      if (page) state.byPage.set(page, id);
+    }
     // open 命令同步发布壳层快照，异步返回时用户可能已经切换或关闭标签。
     const tab = state.tabs.get(id);
     if (!tab) throw new Error('网页标签已关闭');
@@ -460,9 +571,9 @@ export class BrowserCapability {
     if (!this.host) notImplemented('browser/openSaved');
     const steps = [...(target.steps ?? [])];
     const entryUrl = target.entry ?? target.url;
-    let tab = this.list(windowId).find(
-      (item) => item.url === target.url || item.url === entryUrl,
-    );
+    let tab =
+      this.findReusableTab(windowId, target.url, false, false) ??
+      this.findReusableTab(windowId, entryUrl, false, false);
     if (!tab) {
       tab = await this.openIn(windowId, entryUrl, target.title, {
         background: options.background === true,

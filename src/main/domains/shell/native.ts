@@ -1266,13 +1266,16 @@ export class ShellHost {
     } else await validate?.();
     // 全选后覆盖输入；修饰键跟平台走（macOS 是 Command，其它是 Ctrl）。
     const meta = process.platform === 'darwin' ? 4 : 2;
+    // macOS 的 A 虚拟键码是 0（kVK_ANSI_A）；传 Windows 的 65 会被系统当成
+    // 菜单键等价匹配，Command+65 会意外弹出原生「关于」面板。
+    const nativeA = process.platform === 'darwin' ? 0 : 65;
     await this.cdp.send(wc, 'Input.dispatchKeyEvent', {
       type: 'keyDown',
       modifiers: meta,
       key: 'a',
       code: 'KeyA',
       windowsVirtualKeyCode: 65,
-      nativeVirtualKeyCode: 65,
+      nativeVirtualKeyCode: nativeA,
       commands: ['selectAll'],
     });
     await this.cdp.send(wc, 'Input.dispatchKeyEvent', {
@@ -1281,7 +1284,7 @@ export class ShellHost {
       key: 'a',
       code: 'KeyA',
       windowsVirtualKeyCode: 65,
-      nativeVirtualKeyCode: 65,
+      nativeVirtualKeyCode: nativeA,
     });
     if (validate) {
       await validate();
