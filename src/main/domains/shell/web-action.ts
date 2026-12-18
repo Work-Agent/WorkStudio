@@ -6,6 +6,8 @@ type Action = 'click' | 'type' | 'upload' | 'highlight';
 export type WebActionReview = {
   signal?: AbortSignal;
   submit?: boolean;
+  verifyTarget?: (url: string) => void;
+  verifyScreen?: () => Promise<void>;
   target: (label: string) => void;
   confirm: (info: {
     origin: string;
@@ -620,13 +622,23 @@ export async function clearWebMarker(wc: WebContents) {
   await marker(wc, 'clear');
 }
 
+/** 在预览与实际输入两端都核对主文档，授权只允许本次目标。 */
+export function verifyWebTarget(wc: WebContents, review?: WebActionReview) {
+  review?.signal?.throwIfAborted();
+  if (!review?.verifyTarget) return;
+  if (wc.isDestroyed() || wc.isLoadingMainFrame())
+    throw new Error('网页目标已变化，请等待加载完成后重新核对');
+  review.verifyTarget(wc.getURL());
+}
+
 export async function previewAction(
   wc: WebContents,
   selector: string,
   action: Action,
   review: WebActionReview,
 ) {
-  review.signal?.throwIfAborted();
+  verifyWebTarget(wc, review);
+  await review.verifyScreen?.();
   const token = randomUUID();
   const url = wc.getURL();
   const origin = new URL(url).origin;
@@ -642,6 +654,7 @@ export async function previewAction(
             : '无法定位网页目标',
       );
     const label = info.label.slice(0, 32);
+    verifyWebTarget(wc, review);
     review.target(label);
     const destination = info.formAction
       ? new URL(info.formAction, url).origin
@@ -671,7 +684,8 @@ export async function previewAction(
       await delay(270, undefined, { signal: review.signal });
     }
     const validate = async () => {
-      review.signal?.throwIfAborted();
+      verifyWebTarget(wc, review);
+      await review.verifyScreen?.();
       if (
         wc.isDestroyed() ||
         wc.getURL() !== url ||
@@ -680,7 +694,7 @@ export async function previewAction(
       ) {
         throw new Error('页面或操作目标已变化，请重新核对');
       }
-      review.signal?.throwIfAborted();
+      verifyWebTarget(wc, review);
     };
     await validate();
     if (action !== 'highlight')

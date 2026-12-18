@@ -791,6 +791,7 @@ export function listInteractive(): Array<{
 export function locateInteractive(
   label: string,
   role: string,
+  frameUrl?: string,
 ): { x: number; y: number } | null {
   const NAV =
     'nav, aside, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="tree"], [role="treegrid"]';
@@ -883,6 +884,7 @@ export function locateInteractive(
       .map((part) => `${part.trim()} *`)
       .join(',');
     for (const doc of docs) {
+      if (frameUrl && doc.location.href !== frameUrl) continue;
       for (const element of Array.from(doc.querySelectorAll(scoped))) {
         const node = element as HTMLElement;
         if (node.closest('a[href]')) continue;
@@ -897,6 +899,7 @@ export function locateInteractive(
     return null;
   }
   for (const doc of docs) {
+    if (frameUrl && doc.location.href !== frameUrl) continue;
     for (const element of Array.from(doc.querySelectorAll(selector))) {
       const node = element as HTMLElement;
       if (node.closest('[data-ws-skip-explore]')) continue;

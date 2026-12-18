@@ -213,7 +213,7 @@ export function useAppModels(): ModelOption[] | null {
 /**
  * 技能目录与勾选状态。
  *
- * 勾选以后台的 `active` 为唯一真相：模型在 bash 里激活技能、或另一个窗口
+ * 勾选以后台的 `active` 为唯一真相：模型在 bash 里激活技能、或当前工作区
  * 改了选择，这里的勾选都会跟着变；界面不再自己存一份（存过就会错位）。
  */
 export function useAppSkills(): {

@@ -1,96 +1,98 @@
-/**
- * 顶栏的工作区选择器。
- *
- * 弹出面板 = 原生 Menu.popup（中栏扩展视图恒绘制于 DOM 之上——DOM 弹层必被遮挡）；
- * 按钮本体保留 DOM（工作区名 + 图标常态展示），仅弹出层走原生。
- * 工作区清单来自主进程 `agent.workspaces`（ws/<wsId>/workspace.json 投影）。
- */
-import { useEffect } from 'react';
-import { ChevronDown, FolderOpen } from 'lucide-react';
-import type { PopupMenuItem } from '../../../../../shared/types.ts';
-import { command } from '../../../../shared/api/bridge.ts';
-import { electronAPI, popupMenu } from '../../../../shared/api/runtime.ts';
+import { ChevronDown, FolderOpen, ListChecks } from 'lucide-react';
 import {
-  useWorkspaces,
-  useWindowWorkspaceId,
-} from '../../../../shared/domains/workspaces.ts';
+  command,
+  useResource,
+  useWorkspaceId,
+} from '../../../../shared/api/bridge.ts';
+import { useWorkspaces } from '../../../../shared/domains/workspaces.ts';
+import { notifyError } from '../../../../shared/domains/notices.ts';
+import type { WorkspaceActivity } from '../../../../../shared/session-task.ts';
 
-/** popup 菜单 source 标识（路由回本组件处理器）。 */
-const MENU_SOURCE = 'workspace';
+function showMenu(button: HTMLButtonElement, type: 'workspaces' | 'activity') {
+  const { left, right, bottom } = button.getBoundingClientRect();
+  void command(
+    'shell',
+    window.workStudio.workspaceId + '/viewMenu',
+    'workspaceMenu',
+    {
+      type,
+      x: type === 'workspaces' ? left - 130 : right - 365,
+      y: bottom + 4,
+    },
+  ).catch((error: Error) => notifyError(error.message, 'workspace'));
+}
+
+const buttonStyle =
+  'flex h-8 min-w-0 items-center gap-1 rounded-md px-1 text-zinc-600 hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-300 dark:hover:bg-[#2f3233]';
 
 export function WorkspaceSelect() {
-  const { list, current: registryCurrent, open } = useWorkspaces();
-  // 保留的工作台视图各自显示对应的工作区。
-  const windowWorkspaceId = useWindowWorkspaceId();
-  const current =
-    list.find((ws) => ws.id === windowWorkspaceId) ?? registryCurrent;
-  const workspacePath = current?.path ?? '';
-  const workspaceName = current?.name ?? '选择工作区';
-
-  const pickWorkspace = async (): Promise<void> => {
-    const dir = await command<string | null>(
-      'shell',
-      'native',
-      'pickDirectory',
-      {},
-    );
-    if (dir) await open(dir);
-  };
-
-  const openMenu = (): void => {
-    const items: PopupMenuItem[] = [];
-    const currentPath = workspacePath;
-    for (const ws of list.slice(0, 8)) {
-      items.push({
-        id: `ws:${ws.path}`,
-        label: `${ws.id === current?.id ? '✓ ' : ''}${ws.name}`,
-        disabled: ws.id === current?.id,
-      });
-    }
-    if (items.length === 0) {
-      items.push({ id: 'current', label: '尚未注册工作区', disabled: true });
-    }
-    items.push({ id: 'pick', label: '选择目录…' });
-    if (currentPath) {
-      items.push({ id: 'reveal', label: '在系统文件管理器中打开' });
-      items.push({ id: 'manage', label: '工作区管理…' });
-    }
-    void popupMenu.show({ source: MENU_SOURCE, items });
-  };
-
-  // 选中回执（source 路由）
-  useEffect(() => {
-    return popupMenu.onSelect((e) => {
-      if (e.source !== MENU_SOURCE) return;
-      if (e.actionId === 'pick') void pickWorkspace();
-      else if (e.actionId === 'reveal') {
-        if (workspacePath) void electronAPI.openPath(workspacePath);
-      } else if (e.actionId === 'manage') {
-        void command('settings', 'pages', 'open', { pageId: 'workspaces' });
-      } else if (e.actionId.startsWith('ws:')) {
-        void open(e.actionId.slice(3));
-      }
-    });
-  }, [open]);
-
+  const id = useWorkspaceId();
+  const { list } = useWorkspaces();
+  const name = list.find((item) => item.id === id)?.name ?? '选择工作区';
   return (
     <button
       data-testid="workspace-select"
       type="button"
-      onClick={openMenu}
-      aria-haspopup="menu"
-      aria-label={`切换工作区，当前为${workspaceName}`}
-      className="flex h-8 min-w-0 items-center gap-1 rounded-md px-1 text-zinc-600 transition-colors hover:bg-zinc-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4F6BED] dark:text-zinc-300 dark:hover:bg-[#2f3233]"
-      title={`切换工作区 · ${workspaceName}`}
+      onClick={(e) => showMenu(e.currentTarget, 'workspaces')}
+      aria-haspopup="dialog"
+      aria-label={'切换工作区，当前为' + name}
+      className={buttonStyle}
+      title={'切换工作区 · ' + name}
     >
-      <FolderOpen className="size-3.5 shrink-0 text-[#4F6BED]" aria-hidden />
+      <FolderOpen className="size-3.5 shrink-0 text-[#4F6BED]" />
       <span
         data-testid="workspace-name"
-        className="max-w-32 truncate text-[12px] text-zinc-500 dark:text-zinc-400"
+        className="max-w-32 truncate text-[12px] font-medium"
       >
-        {workspaceName}
+        {name}
       </span>
-      <ChevronDown className="size-3 shrink-0 text-zinc-400" aria-hidden />
+      <ChevronDown className="size-3 shrink-0" />
+    </button>
+  );
+}
+
+export function ActivityButton() {
+  const tasks = useResource<WorkspaceActivity[]>('agent', 'activity', []);
+  const running = tasks.filter(
+    (t) => t.status === 'running' || t.status === 'stopping',
+  ).length;
+  const waiting = tasks.filter((t) =>
+    ['permission', 'ask', 'unconfirmed'].includes(t.status),
+  ).length;
+  const failed = tasks.filter((t) => t.status === 'failed').length;
+  return (
+    <button
+      type="button"
+      data-testid="workspace-activity"
+      title="全部工作区的 AI 任务"
+      aria-haspopup="dialog"
+      onClick={(e) => showMenu(e.currentTarget, 'activity')}
+      className={
+        buttonStyle + ' gap-2 px-2 text-xs whitespace-nowrap tabular-nums'
+      }
+    >
+      {!running && !waiting && !failed && (
+        <>
+          <ListChecks size={15} />
+          AI 任务
+        </>
+      )}
+      {!!running && (
+        <span className="text-[#405dde] dark:text-[#a9b7ff]">
+          ● {running} 运行中
+        </span>
+      )}
+      {!!waiting && (
+        <span className="text-amber-700 dark:text-amber-400" aria-live="polite">
+          ● {waiting}{' '}
+          {tasks.filter((t) => t.status === 'permission').length === waiting
+            ? '待确认'
+            : '待处理'}
+        </span>
+      )}
+      {!!failed && (
+        <span className="text-red-600 dark:text-red-400">● {failed} 失败</span>
+      )}
     </button>
   );
 }

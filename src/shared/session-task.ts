@@ -53,3 +53,11 @@ export function browserStepTitle(
   }
   return title;
 }
+
+/** 仅供标题栏使用，不含消息、授权内容或可应答的卡片 ID。 */
+export type WorkspaceActivity = {
+  workspaceId: string;
+  taskId: number;
+  title: string;
+  status: SessionTask['status'] | 'permission' | 'ask';
+};

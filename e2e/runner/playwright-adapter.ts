@@ -123,6 +123,13 @@ export async function createPlaywrightContext(options: {
       while (Date.now() < deadline) {
         for (const page of app.windows()) {
           if (!pattern.test(page.url())) continue;
+          if (
+            options?.workspaceId &&
+            (await page
+              .evaluate(() => window.workStudio?.workspaceId)
+              .catch(() => null)) !== options.workspaceId
+          )
+            continue;
           if (options?.text) {
             const body = await page
               .locator('body')

@@ -6,4 +6,5 @@ export interface WorkspaceMeta {
   createdAt: number;
   lastOpenedAt: number;
   exists: boolean;
+  isolatedBrowser?: boolean;
 }

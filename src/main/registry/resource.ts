@@ -37,7 +37,12 @@ export class Resource {
   }
 
   /** 当前全量投影；subscribe 与 publish 共用。 */
-  snapshot(provider: SnapshotProvider): void {
+  snapshotScope: 'app' | 'workspace' = 'app';
+  snapshot(
+    provider: SnapshotProvider,
+    scope: 'app' | 'workspace' = 'app',
+  ): void {
+    this.snapshotScope = scope;
     this.snapshotProvider = provider;
   }
 

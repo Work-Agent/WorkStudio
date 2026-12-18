@@ -388,6 +388,15 @@ export async function createCdpContext(
           .filter((target) => pattern.test(target.url));
         for (const target of targets) {
           const page = await openPage(target);
+          if (
+            options?.workspaceId &&
+            (await pageHandle(page)
+              .evaluate(() => window.workStudio?.workspaceId)
+              .catch(() => null)) !== options.workspaceId
+          ) {
+            page.close();
+            continue;
+          }
           if (!options?.text) return pageHandle(page);
           const body = await pageHandle(page)
             .text('body')

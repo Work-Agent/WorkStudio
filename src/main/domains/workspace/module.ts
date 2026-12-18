@@ -9,6 +9,7 @@ import { mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DomainModule } from '../../registry/module.ts';
+import { inWorkspace } from '../../workspace-context.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type { SnapshotEntry } from '../../../shared/snapshots.ts';
 import type { ResourceNode } from '../../../shared/resources.ts';
@@ -73,7 +74,11 @@ export class WorkspaceModule implements DomainModule {
       ...(this.snapshots ? { snapshots: this.snapshots } : {}),
       ...(this.pluginIconFor ? { pluginIconFor: this.pluginIconFor } : {}),
     });
-    defineWorkspaceRegistryResource(registry, this.scope);
+    defineWorkspaceRegistryResource(
+      registry,
+      this.scope,
+      (meta, source, newWindow) => this.openWindow(meta, source, newWindow),
+    );
   }
 
   async start(): Promise<void> {
@@ -89,9 +94,6 @@ export class WorkspaceModule implements DomainModule {
         ) {
           return;
         }
-        void this.openWindow(
-          (update.data as { current: WorkspaceMeta | null }).current,
-        );
         void this.syncWorkspaceResources();
       });
       // 来源变化：只重算声明了该来源的组（同轮合并成一次）。
@@ -155,13 +157,17 @@ export class WorkspaceModule implements DomainModule {
     }
   }
 
-  private async openWindow(meta: WorkspaceMeta | null): Promise<void> {
+  private async openWindow(
+    meta: WorkspaceMeta | null,
+    sourceId?: string,
+    newWindow = false,
+  ): Promise<void> {
     const registry = this.registry;
     if (!registry || !meta) return;
     const result = await registry.dispatchCommand(
       { domain: 'shell', resource: 'windows' },
       'open',
-      { workspaceId: meta.id },
+      { workspaceId: meta.id, ...(sourceId ? { sourceId } : {}), newWindow },
       {
         origin: { type: 'service', id: 'workspace' },
         changed: (ref, type) => registry.changed(ref, type),
@@ -169,7 +175,7 @@ export class WorkspaceModule implements DomainModule {
       },
     );
     if (!result.ok) {
-      this.log.warn(`打开工作区窗口失败：${result.error.message}`);
+      throw new Error(result.error.message);
     }
   }
 
@@ -326,8 +332,12 @@ export class WorkspaceModule implements DomainModule {
   private async refreshResources(
     workspaceId: string,
     path: string,
+    only?: ReadonlySet<string>,
   ): Promise<void> {
-    await this.resources.refresh({ workspaceId, workspacePath: path });
+    if (!this.registry) return;
+    await inWorkspace(this.registry, workspaceId, () =>
+      this.resources.refresh({ workspaceId, workspacePath: path }, only),
+    );
     this.registry
       ?.define('workspace')
       .resource(resourcesResourceName(workspaceId))
@@ -353,16 +363,9 @@ export class WorkspaceModule implements DomainModule {
       this.scope.snapshot().workspaces.map((meta) => [meta.id, meta.path]),
     );
     await Promise.all(
-      Array.from(this.resourceWorkspaces).map(async (workspaceId) => {
-        await this.resources.refresh(
-          { workspaceId, workspacePath: paths.get(workspaceId) ?? '' },
-          only,
-        );
-        this.registry
-          ?.define('workspace')
-          .resource(resourcesResourceName(workspaceId))
-          .publish();
-      }),
+      Array.from(this.resourceWorkspaces).map((workspaceId) =>
+        this.refreshResources(workspaceId, paths.get(workspaceId) ?? '', only),
+      ),
     );
   }
 }

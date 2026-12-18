@@ -12,6 +12,7 @@ import { parseAddress } from '../registry/address.ts';
 import type { CommandContext, CommandInput } from '../registry/command.ts';
 import type { DomainRegistry } from '../registry/registry.ts';
 import { subscriptionDenialOf } from '../registry/authorization.ts';
+import { inWorkspace } from '../workspace-context.ts';
 import type { Origins } from './origins.ts';
 
 export interface DispatcherOptions {
@@ -101,7 +102,9 @@ export class Dispatcher {
     }
 
     // 视图 id 只在本窗口内唯一，各窗口可以同时打开欢迎页或助手。
-    const snapshot = target.resource.subscribe(senderId);
+    const snapshot = inWorkspace(this.registry, origin.workspaceId, () =>
+      target.resource.subscribe(senderId),
+    );
     // 只记大小：快照本身已经在页面里了，日志里再存一份没有意义。
     const size = describeValue(snapshot)?.length;
     this.write(
@@ -195,11 +198,21 @@ export class Dispatcher {
   }
 
   private deliver(update: DomainUpdate): void {
-    for (const senderId of this.registry.subscribersOf({
-      domain: update.domain,
-      resource: update.resource,
-    })) {
-      this.options.sendUpdate(senderId, update);
+    const resource = this.registry.resolve(update)?.resource;
+    if (!resource) return;
+    for (const senderId of resource.subscribersOf()) {
+      // 共用订阅地址的技能和采集进度按接收窗口投影。
+      if (
+        update.type === 'snapshot' &&
+        resource.snapshotScope === 'workspace'
+      ) {
+        const origin = this.origins.of(senderId);
+        if (origin?.type !== 'view') continue;
+        const data = inWorkspace(this.registry, origin.workspaceId, () =>
+          this.registry.snapshot(update),
+        );
+        this.options.sendUpdate(senderId, { ...update, data });
+      } else this.options.sendUpdate(senderId, update);
     }
   }
 

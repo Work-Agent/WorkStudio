@@ -6,7 +6,9 @@ export default defineCase({
   title: '打开临时浏览器视图',
   tags: ['dev', 'ci'],
   async run(ctx) {
-    const server = createServer((req, res) => {
+    const slow = Promise.withResolvers<void>();
+    const server = createServer(async (req, res) => {
+      if (req.url === '/pending?id=1') await slow.promise;
       const path = (req.url ?? '/').split('?')[0];
       if (path === '/redir') {
         res.writeHead(302, { location: '/target' });
@@ -53,22 +55,26 @@ export default defineCase({
 
       // 同一地址 / 同一页面（仅 query/hash 差异）/ 重定向来源重复打开时复用标签。
       const origin = `http://127.0.0.1:${address.port}`;
-      const openTab = (path: string) =>
+      const openTab = (path: string, background = false) =>
         ctx.evaluate(
           async (input) => {
-            const { base, path } = input as { base: string; path: string };
+            const { base, path, background } = input as {
+              base: string;
+              path: string;
+              background: boolean;
+            };
             const wsid = window.workStudio.workspaceId;
             if (!wsid) throw new Error('窗口未绑定工作区');
             const result = await window.workStudio.command(
               'browser',
               `${wsid}/tabs`,
               'open',
-              { url: base + path },
+              { url: base + path, background },
             );
             if (!result.ok) throw new Error(result.error.message);
             return (result.data as { id: string }).id;
           },
-          { base: origin, path },
+          { base: origin, path, background },
         );
       const tabs = () =>
         ctx.evaluate(async () => {
@@ -99,6 +105,21 @@ export default defineCase({
       if (sameFirst !== sameSecond || sameFirst !== sameHash) {
         throw new Error('同一 URL（含 hash 差异）应复用同一个标签');
       }
+      const readUrl = (id: string) =>
+        ctx.evaluate(async (id) => {
+          const result = await window.workStudio.command(
+            'browser',
+            `${window.workStudio.workspaceId}/tabs`,
+            'evaluate',
+            { id: id as string, script: 'location.href' },
+          );
+          if (!result.ok) throw new Error(result.error.message);
+          return result.data as string;
+        }, id);
+      await ctx.expect.poll(
+        async () => (await readUrl(sameHash)) === origin + '/same#part',
+        '复用标签后网页没有切到请求的 hash',
+      );
       const afterSame = await tabs();
       if (afterSame.filter((tab) => tab.url.includes('/same')).length !== 1) {
         throw new Error('同一 URL 打开了多个标签');
@@ -127,6 +148,15 @@ export default defineCase({
       if (redirFirst !== redirSecond) {
         throw new Error('重定向入口重复打开应复用同一个标签');
       }
+      const redirected = await openTab('/redir?background', true);
+      await ctx.expect.poll(
+        async () =>
+          (await readUrl(redirected)) === origin + '/target' &&
+          (await tabs()).some(
+            (tab) => tab.id === redirected && tab.url === origin + '/target',
+          ),
+        '后台重定向后标签地址与实际文档不一致',
+      );
 
       const concurrent = await ctx.evaluate(async (base) => {
         const wsid = window.workStudio.workspaceId;
@@ -152,7 +182,47 @@ export default defineCase({
             .length === 1,
         '并发打开同一地址产生了重复标签',
       );
+
+      // 已有同路径标签时，并发的两张单据也不能相互覆盖。
+      const records = await ctx.evaluate(async (base) => {
+        return Promise.all(
+          ['?id=1', '?id=2'].map(async (suffix) => {
+            const result = await window.workStudio.command(
+              'browser',
+              `${window.workStudio.workspaceId}/tabs`,
+              'open',
+              { url: String(base) + '/page' + suffix },
+            );
+            if (!result.ok) throw new Error(result.error.message);
+            return (result.data as { id: string }).id;
+          }),
+        );
+      }, origin);
+      if (records[0] === records[1])
+        throw new Error('并发打开不同单据共用了标签');
+      await ctx.expect.poll(async () => {
+        const urls = await Promise.all(records.map(readUrl));
+        if (
+          urls[0] === origin + '/page?id=1' &&
+          urls[1] === origin + '/page?id=2'
+        )
+          return true;
+        throw new Error(JSON.stringify({ records, urls }));
+      }, '并发标签的实际文档与请求的单据不一致');
+
+      // 首张单据尚未返回任何内容，第二张单据不能打断它的导航。
+      const loading = await openTab('/pending?id=1');
+      const ready = await openTab('/pending?id=2');
+      if (loading === ready) throw new Error('新单据覆盖了仍在加载的标签');
+      slow.resolve();
+      await ctx.expect.poll(
+        async () =>
+          (await readUrl(loading)) === origin + '/pending?id=1' &&
+          (await readUrl(ready)) === origin + '/pending?id=2',
+        '慢页面返回后两张单据的实际地址不正确',
+      );
     } finally {
+      slow.resolve();
       const origin = `http://127.0.0.1:${address.port}`;
       server.close();
       const open =

@@ -27,13 +27,52 @@ export interface CommandDenial {
   details?: CommandDenialDetails;
 }
 
+export function outsideWorkspace(
+  workspaceId: string,
+  domain: string,
+  resource: string,
+): boolean {
+  if (!['shell', 'browser', 'agent', 'workspace'].includes(domain))
+    return false;
+  if (domain === 'workspace' && /^[^/:]+\/[a-z][a-z0-9+.-]*:/i.test(resource))
+    return resource.split('/')[0] !== workspaceId;
+  const target =
+    /^([^/]+)\/(?:sessions|session\/.*|tabs|automation|capture|views|view\/.*|dialogs|layout|notices|viewMenu|resources|search)$/.exec(
+      resource,
+    )?.[1];
+  return !!target && target !== workspaceId;
+}
+
+export function workspaceManagement(entry: CommandEntry) {
+  return (
+    (entry.address.domain === 'shell' &&
+      entry.address.resource === 'windows') ||
+    (entry.address.domain === 'workspace' &&
+      entry.address.resource === 'registry')
+  );
+}
+
 export function commandDenialOf(
   origin: Origin,
   entry: CommandEntry,
   input?: CommandInput,
   grants?: GrantReader,
 ): CommandDenial | null {
+  if (
+    origin.type !== 'service' &&
+    origin.workspaceId &&
+    outsideWorkspace(
+      origin.workspaceId,
+      entry.address.domain,
+      entry.address.resource,
+    )
+  ) {
+    return { message: '不能操作其他工作区的资源' };
+  }
   if (origin.type === 'tool') {
+    if (workspaceManagement(entry)) {
+      return { message: '助手不能切换或管理工作区' };
+    }
     // 系统命令沿用旧规则；插件命令先过技能门，再看三态与 grant。
     const access = commandAccessOf(entry, {
       activeOwners: origin.skills ?? [],
@@ -116,6 +155,17 @@ export function subscriptionDenialOf(
   origin: Origin,
   address: string,
 ): string | null {
+  const slash = address.indexOf('/');
+  if (
+    origin.type === 'view' &&
+    origin.workspaceId &&
+    outsideWorkspace(
+      origin.workspaceId,
+      address.slice(0, slash),
+      address.slice(slash + 1),
+    )
+  )
+    return '不能订阅其他工作区的资源';
   // 外部网页不订阅任何资源：凭证只写不读，页面状态归它自己管。
   if (origin.type === 'view' && origin.viewType === 'web') {
     return `网页视图无权订阅：${address}`;

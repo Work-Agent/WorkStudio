@@ -159,7 +159,11 @@ The workbench follows “material → processing → checking deliverables”:
 
 Plugins fills the workspace beside the global navigation. Returning to the workbench restores the conversation, draft and open document.
 
-Drag the title bar to move the main window between displays. Web pages retain their address and navigation controls in the materials pane.
+Select the workspace name in the title bar to switch projects in place. Use ↗ beside a project to open it in a separate window. If the project is already visible, Titan focuses its window. While testing side by side, open AI Tasks in the title bar to check progress across workspaces. Select a task to return to its conversation and handle a confirmation or question.
+
+Web pages share website sign-ins by default. To test the same site with different accounts, close the web tabs in the target workspace and choose an isolated browser environment from its workspace menu. The workspace then retains its own sign-ins. Web snapshots always belong to the workspace that captured them.
+
+Drag the title bar to move a window between displays. Web pages retain their address and navigation controls in the materials pane.
 My Work shows daily work and approval shortcuts, unread mail, recently modified documents and assistant reply previews. Switch directories, configure models or sign in to Simbalink with DingTalk here. The greeting uses the signed-in account’s display name. If the name is missing, the app retrieves it in the background at startup without requiring another scan.
 
 When the DingTalk plugin provides task counts, My Work groups your open assignments by category. Select a category, Overdue or Due Today to view matching tasks.
@@ -337,7 +341,7 @@ table  "Quarterly compare" table:nth-of-type(1)
 | Body          | Markdown body extracted by Readability                                                                                                            | Sidecar context, search                                                   |
 | Accessibility | role · name · selector of landmarks / heading levels / interactive elements                                                                       | Automation targeting, structure verification                              |
 
-- **File name = last path/route segment slug + identity hash**: regular pages dedupe by URL + pathname (re-capturing the same URL overwrites the same file); SPA screens with a logical route dedupe by full route and never overwrite each other.
+- **Snapshot filenames** combine the last path or route segment's slug with an identity hash. Site crawls deduplicate pages by origin and path. Individually saved pages use the full URL, including the query and fragment, to distinguish records. Menu screens that share a URL are saved separately by their full logical route.
 - **The body is a projection, not the source**: it is never used for write-back and is not a reading surface for people; site content is changed only on the site, and people look at the live page.
 - **The accessibility section is an index**: the sidecar takes only the body by default and reads the tail when it needs to target or verify structure.
 - **Each part has an owner**: `url` is the only proof for returning to the online page; Readability provides readable body and summary; the accessibility structure lets automation avoid guessing positions visually.
@@ -477,7 +481,7 @@ Appearance is an app preference that survives workspace changes and restarts. Th
 | **Workspace** | project settings, URA, lists, tab views, UI scene, page/write sessions, session index, browser policy, derived data       | open workspace | `workspace.json` / `ui-state.json` / `settings.json` / `sessions/` / `resources/` |
 | **Session**   | pi runtime, messages, turns, queue, context (resource-map version, AGENTS, skill activation)                              | session        | `sessions/*.jsonl`                                                                |
 
-- **The app manages workspace lifecycles**: the main window hosts the selected workspace. Tabs, layouts, and sessions are retained while the app is running. Removing a workspace or closing the main window releases the corresponding views.
+- **The app manages workspace lifecycles**: each workspace is visible in one window at a time. When you switch projects or close one window, background tasks continue and tabs, layouts, and sessions stay available as long as another workspace window remains open. Removing a workspace or closing the last workspace window releases the corresponding views.
 - **Session truth lives in pi**: switching delegates to pi; Titan keeps only the projection, and skill activation is resolved per session context.
 - **Resources, pages and skills are loading modes**: App loads global resources, the workspace loads workspace resources, the session activates; all directories live under the app-private data directory, never `~/.pi` or the real workspace `.pi`.
 - **Capability scopes**: assistant extensions retain Pi package user/project configuration; skill enablement belongs to a workspace, while the turn selection limits the current request.

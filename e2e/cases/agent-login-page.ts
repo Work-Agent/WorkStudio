@@ -86,27 +86,14 @@ export default defineCase({
           'workspace',
           'registry',
           'open',
-          { path },
+          { path, newWindow: true },
         );
         if (!result.ok) throw new Error(result.error.message);
         return (result.data as { id: string }).id;
       }, otherDirectory);
-      await ctx.evaluate(async (id) => {
-        const result = await window.workStudio.command(
-          'shell',
-          `${id}/views`,
-          'open',
-          {
-            id: 'welcome',
-            type: 'page',
-            title: '欢迎',
-            url: 'work://studio/welcome?login-test=second',
-          },
-        );
-        if (!result.ok) throw new Error(result.error.message);
-      }, otherWorkspace);
       const otherWelcome = await ctx.waitForPage(
-        /^work:\/\/studio\/welcome\?login-test=second$/,
+        /^(work:\/\/studio\/welcome|.*pages\/welcome\/index\.html)/,
+        { workspaceId: otherWorkspace },
       );
       await otherWelcome.expect.visible(
         '[data-testid="welcome-login-simbalink"]',

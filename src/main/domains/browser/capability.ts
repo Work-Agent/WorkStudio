@@ -6,8 +6,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { net } from 'electron';
 import {
+  isVirtualRoute,
   snapshotIdentity,
   urlRouteOf,
   type SnapshotStep,
@@ -225,33 +225,30 @@ function originOf(value: string): string | null {
   }
 }
 
-/** 标签去重键：忽略 hash、末尾斜杠与默认端口，query 仍参与比较。 */
-function tabUrlKey(value: string): string | null {
+/** 实际目标必须包含参数与片段，单页应用常把单据编号放在 # 后。 */
+function tabUrlKey(value: string): string {
   try {
-    const url = new URL(value);
-    url.hash = '';
-    if (url.pathname.length > 1) {
-      url.pathname = url.pathname.replace(/\/+$/, '') || '/';
-    }
-    return url.toString();
+    return new URL(value).href;
   } catch {
-    return null;
+    return value;
   }
 }
 
-/** 页面级去重键：同一源的同一路径（query/hash 不同仍视为同一页面标签）。 */
-function tabPageKey(value: string): string | null {
-  try {
-    const url = new URL(value);
-    const pathname =
-      url.pathname.length > 1
-        ? url.pathname.replace(/\/+$/, '') || '/'
-        : url.pathname;
-    return `${url.protocol}//${url.host}${pathname}`;
-  } catch {
-    return null;
-  }
-}
+type SavedTarget = {
+  url: string;
+  title?: string;
+  route?: readonly string[];
+  entry?: string;
+  steps?: readonly SnapshotStep[];
+  fingerprint?: string;
+};
+
+type OpenOptions = {
+  background?: boolean;
+  separate?: boolean;
+  signal?: AbortSignal;
+  waitForLoad?: boolean;
+};
 
 export type BrowserOpenView = (
   windowId: string,
@@ -273,20 +270,18 @@ export type BrowserViewControl = (
 
 interface WindowTabs {
   readonly tabs: Map<string, BrowserTab>;
-  /** 精确 URL（忽略 hash/末尾斜杠）→ 标签 id */
+  /** 包含重定向入口的地址索引。命中只表示可以复用标签，不能代替导航。 */
   readonly byUrl: Map<string, string>;
-  /** 页面级（origin + pathname）→ 标签 id：同页不同 query 也不重复开标签 */
-  readonly byPage: Map<string, string>;
+  readonly pending: Map<string, Promise<BrowserTab>>;
+  readonly opening: Set<string>;
   activeId: string | null;
 }
 
 export class BrowserCapability {
   private readonly windows = new Map<string, WindowTabs>();
-  /** 正在打开的标签：并发打开同一页面时复用同一次创建。 */
-  private readonly pendingOpens = new Map<string, Promise<BrowserTab>>();
   /** 通过参考快照打开（含重放步骤）的标签状态：按 window/tab 记录。 */
   private readonly screenStates = new Map<string, TabScreenState>();
-  private crawlSession: CrawlSession | null = null;
+  private readonly crawls = new Map<string, CrawlSession>();
   private seq = 0;
 
   constructor(
@@ -298,8 +293,8 @@ export class BrowserCapability {
   ) {}
 
   /** 采集会话在跑：页面快照由它自己写，自动补采不参与。 */
-  get crawling(): boolean {
-    return this.crawlSession !== null;
+  crawling(windowId: string): boolean {
+    return this.crawls.has(windowId);
   }
 
   private tabsOf(windowId: string): WindowTabs {
@@ -308,7 +303,8 @@ export class BrowserCapability {
       state = {
         tabs: new Map(),
         byUrl: new Map(),
-        byPage: new Map(),
+        pending: new Map(),
+        opening: new Set(),
         activeId: null,
       };
       this.windows.set(windowId, state);
@@ -344,17 +340,11 @@ export class BrowserCapability {
     state.activeId = null;
     for (const tab of views) {
       state.tabs.set(tab.id, tab);
-      const key = tabUrlKey(tab.url) ?? tab.url;
-      state.byUrl.set(key, tab.id);
-      const page = tabPageKey(tab.url);
-      if (page) state.byPage.set(page, tab.id);
+      state.byUrl.set(tabUrlKey(tab.url), tab.id);
       if (tab.active) state.activeId = tab.id;
     }
     for (const [url, id] of state.byUrl) {
       if (!state.tabs.has(id)) state.byUrl.delete(url);
-    }
-    for (const [page, id] of state.byPage) {
-      if (!state.tabs.has(id)) state.byPage.delete(page);
     }
     for (const [key, screen] of this.screenStates) {
       const separator = key.indexOf('\u0000');
@@ -365,13 +355,13 @@ export class BrowserCapability {
         this.screenStates.delete(key);
       }
     }
-    const crawl = this.crawlSession;
+    const crawl = this.crawls.get(windowId);
     if (crawl?.windowId === windowId && !state.tabs.has(crawl.tabId))
-      this.stopCrawl();
+      this.stopCrawl(windowId);
   }
 
   forgetWindow(windowId: string): void {
-    if (this.crawlSession?.windowId === windowId) this.stopCrawl();
+    this.stopCrawl(windowId);
     this.windows.delete(windowId);
   }
 
@@ -397,6 +387,19 @@ export class BrowserCapability {
     }
     if (!state.activeId) throw new Error('没有活动网页');
     return state.activeId;
+  }
+
+  /** 壳层地址会在导航提交前更新，实际执行还需与 WebContents 当前文档核对。 */
+  matchesTarget(
+    windowId: string,
+    id: string,
+    url: string,
+    active: boolean,
+  ): boolean {
+    const state = this.windows.get(windowId);
+    if (!state || state.opening.has(id)) return false;
+    const tab = state.tabs.get(id);
+    return !!tab && (!active || tab.active) && tabUrlKey(tab.url) === url;
   }
 
   async activateIn(windowId: string, id: string): Promise<void> {
@@ -434,105 +437,146 @@ export class BrowserCapability {
     return this.openIn(this.activeWindow(), url, title);
   }
 
-  /** 已经打开同一页面的标签：优先精确 URL，前台打开再退化到同源同路径。 */
-  private findReusableTab(
-    windowId: string,
-    url: string,
-    background: boolean,
-    excludeCrawl = true,
-  ): BrowserTab | undefined {
+  /** 路径相同只用于挑选空闲标签。后台读取和正在加载、重放的标签不能被其他单据占用。 */
+  private findReusableTab(windowId: string, url: string, background: boolean) {
     const state = this.tabsOf(windowId);
-    const key = tabUrlKey(url) ?? url;
-    const exactId = state.byUrl.get(key);
-    const exact = exactId ? state.tabs.get(exactId) : undefined;
-    if (exact && (!excludeCrawl || exact.id !== this.crawlSession?.tabId)) {
-      return exact;
-    }
-    if (background) return undefined;
-    const page = tabPageKey(url);
-    const pageId = page ? state.byPage.get(page) : undefined;
-    const matched = pageId ? state.tabs.get(pageId) : undefined;
-    if (matched && (!excludeCrawl || matched.id !== this.crawlSession?.tabId)) {
-      return matched;
-    }
-    return undefined;
+    const key = tabUrlKey(url);
+    const available = [...state.tabs.values()].filter(
+      (tab) =>
+        tab.id !== this.crawls.get(windowId)?.tabId &&
+        !state.opening.has(tab.id),
+    );
+    const exact = available.find((tab) => tabUrlKey(tab.url) === key);
+    if (exact || background) return exact;
+    const idle = available.filter(
+      (tab) => !this.host?.pendingNavigation(windowId, tab.id),
+    );
+    const page = pageKeyOf(url);
+    return (
+      idle.find((tab) => tab.id === state.byUrl.get(key)) ??
+      (page ? idle.find((tab) => pageKeyOf(tab.url) === page) : undefined)
+    );
   }
 
   async openIn(
     windowId: string,
     url: string,
     title?: string,
-    options: { background?: boolean; separate?: boolean } = {},
+    options: OpenOptions = {},
   ): Promise<BrowserTab> {
-    const background = options.background === true;
-    if (!options.separate) {
-      const pendingKey = `${windowId}\u0000${tabPageKey(url) ?? tabUrlKey(url) ?? url}`;
-      const pending = this.pendingOpens.get(pendingKey);
-      if (pending) {
-        const tab = await pending;
-        if (!background) {
-          await this.activateIn(windowId, tab.id).catch(() => undefined);
-        }
-        return tab;
-      }
-      const task = this.openInNow(windowId, url, title, options);
-      this.pendingOpens.set(pendingKey, task);
-      try {
-        return await task;
-      } finally {
-        if (this.pendingOpens.get(pendingKey) === task) {
-          this.pendingOpens.delete(pendingKey);
-        }
-      }
-    }
-    return this.openInNow(windowId, url, title, options);
+    return this.openTarget(windowId, url, title, options);
   }
 
-  private async openInNow(
+  async openSavedIn(
+    windowId: string,
+    target: SavedTarget,
+    options: { background?: boolean; signal?: AbortSignal } = {},
+  ): Promise<BrowserTab> {
+    if (!this.host) notImplemented('browser/openSaved');
+    if (!target.steps?.length && isVirtualRoute(target)) {
+      throw new Error('该快照缺少定位步骤，请重新采集后再操作');
+    }
+    return this.openTarget(windowId, target.url, target.title, options, target);
+  }
+
+  /** 单条刷新必须重新加载原地址，不能读取用户正在编辑的标签或沿用整站采集的去重规则。 */
+  async refreshSavedIn(
+    windowId: string,
+    target: SavedTarget,
+  ): Promise<BrowserCaptureView> {
+    const tab = await this.openIn(windowId, target.url, target.title, {
+      background: true,
+      separate: true,
+    });
+    const state = this.tabsOf(windowId);
+    state.opening.add(tab.id);
+    try {
+      await this.restoreSaved(windowId, tab, target);
+      const page = await this.captureIn(windowId, tab.id);
+      if (page.login || tabUrlKey(page.url) !== tabUrlKey(target.url))
+        throw new Error('无法确认已保存的单据，已保留原快照');
+      return page;
+    } finally {
+      state.opening.delete(tab.id);
+      if (state.tabs.has(tab.id)) await this.closeIn(windowId, tab.id);
+    }
+  }
+
+  private async openTarget(
     windowId: string,
     url: string,
-    title?: string,
-    options: { background?: boolean; separate?: boolean } = {},
+    title: string | undefined,
+    options: OpenOptions,
+    saved?: SavedTarget,
   ): Promise<BrowserTab> {
+    options.signal?.throwIfAborted();
     const state = this.tabsOf(windowId);
     const background = options.background === true;
+    const steps = saved?.steps;
+    const entry = steps?.length ? (saved?.entry ?? url) : url;
+    // 同一入口的两个操作屏可能重放不同菜单，不能只用入口作为并发键。
+    const key = JSON.stringify([
+      tabUrlKey(url),
+      saved?.route,
+      steps,
+      saved?.entry,
+      saved?.fingerprint,
+    ]);
+    const pending = !options.separate && state.pending.get(key);
+    if (pending) {
+      const tab = await pending;
+      options.signal?.throwIfAborted();
+      if (!background && this.controlView)
+        await this.activateIn(windowId, tab.id);
+      return options.waitForLoad
+        ? this.waitForTabIn(windowId, tab, options.signal)
+        : tab;
+    }
     const existing = options.separate
       ? undefined
-      : this.findReusableTab(windowId, url, background);
-    // 后台搜索可以读取相同网页，但不能让用户正在看的页面回退到重定向前。
-    if (background && existing && tabUrlKey(existing.url) === tabUrlKey(url)) {
-      return existing;
-    }
-    const reuse =
-      !background && existing && existing.id !== this.crawlSession?.tabId;
-    const id = reuse ? existing.id : `browser-${++this.seq}`;
-    // 精确同一地址（仅差 hash/末尾斜杠）不再导航，避免无意义重载；
-    // 同页不同 query 仍导航到目标地址。
-    const sameExact =
-      reuse && existing ? tabUrlKey(existing.url) === tabUrlKey(url) : false;
-    const input = {
-      id,
-      type: 'web' as const,
-      title: title ?? (reuse ? existing!.title : url),
-      url: sameExact ? existing!.url : url,
-      background,
+      : (this.findReusableTab(windowId, url, background) ??
+        (entry !== url
+          ? this.findReusableTab(windowId, entry, background)
+          : undefined));
+    const id = existing?.id ?? `browser-${++this.seq}`;
+    const same = existing && tabUrlKey(existing.url) === tabUrlKey(url);
+    // 在第一次异步调用前占用标签，直到导航或重放完成。不同参数的并发请求各自打开。
+    state.opening.add(id);
+    const open = async () => {
+      if (!(existing && background)) {
+        const destination = same ? existing.url : entry;
+        await this.openView(windowId, {
+          id,
+          type: 'web',
+          background,
+          title: title ?? (same ? existing.title : destination),
+          url: destination,
+        });
+        state.byUrl.set(tabUrlKey(destination), id);
+        if (!same || steps?.length)
+          this.screenStates.delete(`${windowId}\u0000${id}`);
+        if (!background && !saved && !options.waitForLoad)
+          await this.host?.waitForNavigation(windowId, id);
+      }
+      const tab = state.tabs.get(id);
+      if (!tab) throw new Error('网页标签已关闭');
+      if (saved) return this.restoreSaved(windowId, tab, saved, options.signal);
+      return options.waitForLoad
+        ? this.waitForTabIn(windowId, tab, options.signal)
+        : tab;
     };
-    await this.openView(windowId, input);
-    this.screenStates.delete(`${windowId}\u0000${id}`);
-    if (!sameExact) {
-      const key = tabUrlKey(url);
-      if (key) state.byUrl.set(key, id);
-      const page = tabPageKey(url);
-      if (page) state.byPage.set(page, id);
+    const task = open();
+    if (!options.separate) state.pending.set(key, task);
+    try {
+      return await task;
+    } finally {
+      state.opening.delete(id);
+      if (state.pending.get(key) === task) state.pending.delete(key);
     }
-    // open 命令同步发布壳层快照，异步返回时用户可能已经切换或关闭标签。
-    const tab = state.tabs.get(id);
-    if (!tab) throw new Error('网页标签已关闭');
-    return tab;
   }
 
   /** 助手把打开结果交给下一步操作前，等待首屏和主文档重定向。 */
-  async waitForTabIn(
+  private async waitForTabIn(
     windowId: string,
     tab: BrowserTab,
     signal?: AbortSignal,
@@ -548,62 +592,62 @@ export class BrowserCapability {
     if (!loaded.ok) throw new Error(loaded.error || '页面未加载完成');
     const current = this.tabsOf(windowId).tabs.get(tab.id);
     if (!current) throw new Error('网页标签已关闭');
+    if (tabUrlKey(loaded.url) !== tabUrlKey(current.url))
+      throw new Error('网页目标已变化，请重新核对');
     return current;
   }
 
-  /**
-   * 打开一个已保存网页对应的实时状态：
-   *   - 普通 URL 页：直接打开 url；
-   *   - 操作序列屏：复用已打开的应用标签（不重载文档），或打开 entry 后
-   *     按 steps 用真实鼠标事件重放，最终停在目标屏并记下屏状态。
-   */
-  async openSavedIn(
+  private async restoreSaved(
     windowId: string,
-    target: {
-      url: string;
-      title?: string;
-      route?: readonly string[];
-      entry?: string;
-      steps?: readonly SnapshotStep[];
-    },
-    options: { background?: boolean } = {},
+    tab: BrowserTab,
+    target: SavedTarget,
+    signal?: AbortSignal,
   ): Promise<BrowserTab> {
-    if (!this.host) notImplemented('browser/openSaved');
+    const host = this.host!;
     const steps = [...(target.steps ?? [])];
-    const entryUrl = target.entry ?? target.url;
-    let tab =
-      this.findReusableTab(windowId, target.url, false, false) ??
-      this.findReusableTab(windowId, entryUrl, false, false);
-    if (!tab) {
-      tab = await this.openIn(windowId, entryUrl, target.title, {
-        background: options.background === true,
-      });
-      await this.waitForTabIn(windowId, tab);
-      await this.host.waitForRender(windowId, tab.id);
-    } else if (!options.background) {
-      await this.activateIn(windowId, tab.id).catch(() => undefined);
-      await this.host.waitForRender(windowId, tab.id);
-    }
-    if (steps.length === 0) return tab;
+    const entry = target.entry ?? target.url;
+    await this.waitForTabIn(windowId, tab, signal);
+    await host.waitForRender(windowId, tab.id);
+    const verify = (allowEntry = false) => {
+      signal?.throwIfAborted();
+      const current = this.tabsOf(windowId).tabs.get(tab.id);
+      if (
+        !current ||
+        (tabUrlKey(current.url) !== tabUrlKey(target.url) &&
+          !(allowEntry && tabUrlKey(current.url) === tabUrlKey(entry)))
+      ) {
+        throw new Error('网页目标已变化，未到达保存的单据，请重新核对');
+      }
+      return current;
+    };
+    if (!steps.length) return verify();
     for (const step of steps) {
+      verify(true);
       const point = await this.stepPoint(windowId, tab.id, step);
       if (!point) {
         throw new Error(
           `无法重放操作步骤：${step.label || step.selector || step.role}`,
         );
       }
+      verify(true);
       if (step.type === 'hover') {
-        await this.host.hoverView(windowId, tab.id, point.x, point.y);
+        await host.hoverView(windowId, tab.id, point.x, point.y);
       } else {
-        await this.host.clickViewAt(windowId, tab.id, point.x, point.y);
+        await host.clickViewAt(windowId, tab.id, point.x, point.y);
       }
-      await this.host.waitForRender(windowId, tab.id);
+      await host.waitForRender(windowId, tab.id);
     }
-    const page = await this.captureIn(windowId, tab.id).catch(() => null);
-    const current = this.tabsOf(windowId).tabs.get(tab.id) ?? tab;
+    const page = await this.captureIn(windowId, tab.id);
+    const current = verify();
+    if (
+      tabUrlKey(page.url) !== tabUrlKey(target.url) ||
+      (target.fingerprint && page.fingerprint !== target.fingerprint)
+    ) {
+      throw new Error('网页目标已变化，无法确认已保存的操作页面，请重新核对');
+    }
     this.screenStates.set(`${windowId}\u0000${tab.id}`, {
-      url: page?.url ?? current.url ?? target.url,
-      entry: entryUrl,
+      url: current.url,
+      entry,
       steps,
       ...(target.title ? { title: target.title } : {}),
       ...(target.route ? { route: [...target.route] } : {}),
@@ -618,7 +662,9 @@ export class BrowserCapability {
   ): Promise<Point | null> {
     const host = this.host;
     if (!host) return null;
-    if (step.selector) {
+    // 目录重排后 nth-of-type 仍会命中，但可能已是另一单。菜单按采集时的名称和角色定位。
+    // 主控台标签可能只有图标，保留它的专用恢复选择器。
+    if (step.selector && step.role === 'tab') {
       const result = await host
         .evaluateView<Partial<Point> & { error?: string }>(
           windowId,
@@ -641,7 +687,7 @@ export class BrowserCapability {
       .evaluateView<Point | null>(
         windowId,
         tabId,
-        `(${locateInteractive.toString()})(${JSON.stringify(step.label)}, ${JSON.stringify(step.role)})`,
+        `(${locateInteractive.toString()})(${JSON.stringify(step.label)}, ${JSON.stringify(step.role)}, ${JSON.stringify(step.frameUrl)})`,
       )
       .catch(() => null);
   }
@@ -906,7 +952,7 @@ export class BrowserCapability {
     options: CrawlOptions = {},
   ): Promise<number> {
     this.requireHost('browser/crawl');
-    if (this.crawlSession) throw new Error('已有采集任务在进行');
+    if (this.crawls.has(windowId)) throw new Error('已有采集任务在进行');
     const normalized = normalizePageUrl(seed);
     if (!normalized) throw new Error(`不是可采集的网址：${seed}`);
     const limit = Math.max(1, Math.min(max, 200));
@@ -945,14 +991,14 @@ export class BrowserCapability {
       onPage,
       report,
     };
-    this.crawlSession = session;
+    this.crawls.set(windowId, session);
     try {
       this.emitCrawl(session, 'running', '正在发现页面');
       const seeds = await discoverPages(
         normalized,
         limit,
         (url) =>
-          net.fetch(url, {
+          this.host!.webSession(windowId, tab.id).fetch(url, {
             signal: AbortSignal.timeout(5000),
           }) as Promise<Response>,
         { budgetMs: 12_000 },
@@ -966,13 +1012,13 @@ export class BrowserCapability {
       if (session.stopped) return session.done;
       throw error;
     } finally {
-      this.crawlSession = null;
+      this.crawls.delete(windowId);
     }
   }
 
   /** 继续被暂停的采集（登录之后、或者人工暂停之后）。 */
-  resumeCrawl(): void {
-    const session = this.crawlSession;
+  resumeCrawl(windowId: string): void {
+    const session = this.crawls.get(windowId);
     if (!session || !session.paused) return;
     session.paused = false;
     const resume = session.resume;
@@ -982,15 +1028,15 @@ export class BrowserCapability {
   }
 
   /** 暂停：页面与队列都留着，继续时从当前队列往下走。 */
-  pauseCrawl(message = '已暂停'): void {
-    const session = this.crawlSession;
+  pauseCrawl(windowId: string, message = '已暂停'): void {
+    const session = this.crawls.get(windowId);
     if (!session || session.paused || session.stopped) return;
     session.paused = true;
     this.emitCrawl(session, 'paused', message);
   }
 
-  stopCrawl(): void {
-    const session = this.crawlSession;
+  stopCrawl(windowId: string): void {
+    const session = this.crawls.get(windowId);
     if (!session) return;
     session.stopped = true;
     const resume = session.resume;

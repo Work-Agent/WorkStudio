@@ -1,8 +1,8 @@
 /**
  * 快照文档：文件名与正文都由这里生成。
  *
- * 身份 = origin + pathname：query / hash 只是同一页的不同参数，
- * 重抓（哪怕换了 query）都更新同一份快照。文件名 = 域 / 路径 slug + 身份哈希；
+ * 采集按路径与逻辑路由分组，单独保存的单据还保留完整地址。
+ * 文件名 = 域 / 路径 slug + 身份哈希；
  * 正文 = 头部（url / title / excerpt / domain / capturedAt / icon）+ Markdown。
  */
 
@@ -16,23 +16,21 @@ import {
   type SnapshotStep,
 } from '../../shared/snapshots.ts';
 
-/**
- * 快照身份：普通页面是协议 + 主机 + 路径（query / hash 不参与）；
- * 同 URL 的 SPA 屏把逻辑路由一并算进去，避免多个屏互相覆盖。
- */
-export function snapshotKey(url: string, route?: readonly string[]): string {
-  try {
-    new URL(url);
-  } catch {
-    return url;
-  }
-  return snapshotIdentity(url, route);
+/** 旧快照沿用原键。完整地址只进入哈希，不把单据参数写入文件名。 */
+export function snapshotKey(
+  url: string,
+  route?: readonly string[],
+  exactUrl = false,
+): string {
+  const key = snapshotIdentity(url, route);
+  return exactUrl ? `${key}\u0000url\u0000${url}` : key;
 }
 
-/** 文件名 = 域 / 末段 slug + 身份哈希：同一页（含不同 query）只有一份。 */
+/** 文件名 = 域 / 末段 slug + 身份哈希。 */
 export function snapshotFileName(
   url: string,
   route?: readonly string[],
+  exactUrl = false,
 ): string {
   const domain = snapshotSiteDir(snapshotDomain(url));
   const segments = snapshotRouteOf({ url, ...(route ? { route } : {}) });
@@ -43,7 +41,7 @@ export function snapshotFileName(
       .replace(/[^\p{L}\p{N}._-]+/gu, '-')
       .slice(0, 48) || 'index';
   const hash = createHash('sha1')
-    .update(snapshotKey(url, route))
+    .update(snapshotKey(url, route, exactUrl))
     .digest('hex')
     .slice(0, 8);
   return `${domain}/${slug}-${hash}.md`;

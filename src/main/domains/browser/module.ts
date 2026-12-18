@@ -16,10 +16,11 @@ import type { WebCache } from '../../transport/web-cache.ts';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
+import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import { session } from 'electron';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import {
   proxyConfig,
   proxyKey,
@@ -99,13 +100,43 @@ export class BrowserModule implements DomainModule {
     // 数据层白名单：域名已经采过（缓存里有它的页面），后续在这个域里打开的
     // 页面自动补进快照；没采过的域名一律不碰。
     this.offSettled = this.capability.onPageSettled((windowId, viewId) => {
-      void this.autoCapture(windowId, viewId).catch(() => undefined);
+      if (this.registry)
+        void inWorkspace(this.registry, windowId, () =>
+          this.autoCapture(windowId, viewId),
+        ).catch(() => undefined);
     });
     const registry = this.registry;
     if (registry) {
       if (this.layout) {
+        const state = registry.snapshot({
+          domain: 'workspace',
+          resource: 'registry',
+        }) as { current?: { id: string }; workspaces: { id: string }[] } | null;
+        if (state?.current) {
+          try {
+            this.cache.importSharedCache(
+              state.current.id,
+              this.layout.sitesDir,
+              state.workspaces.map((ws) => ws.id),
+            );
+            registry
+              .resolve({ domain: 'web', resource: 'web' })
+              ?.resource.publish();
+          } catch (error) {
+            console.warn('[browser] 网页缓存导入失败', error);
+          }
+        }
         this.applyProxy(readUserPreferences(this.layout).proxy);
       }
+      this.offWorkspace = registry.onUpdate((update) => {
+        if (
+          update.domain === 'workspace' &&
+          update.resource === 'registry' &&
+          this.layout
+        ) {
+          this.applyProxy(readUserPreferences(this.layout).proxy);
+        }
+      });
       // 标签 / 自动化 / 采集按窗口资源化，跟随窗口生命周期。
       this.offWindows = registry.onUpdate((update) => {
         if (update.domain !== 'shell' || update.type !== 'snapshot') return;
@@ -153,12 +184,25 @@ export class BrowserModule implements DomainModule {
   /** 内置浏览器跟随全局代理偏好（默认跟随系统）。 */
   private applyProxy(setting: ProxySetting): void {
     if (!this.layout) return;
-    const key = proxyKey(setting);
+
+    const state = this.registry?.snapshot({
+      domain: 'workspace',
+      resource: 'registry',
+    }) as {
+      workspaces: import('../../../shared/app.ts').WorkspaceMeta[];
+    } | null;
+    const ids = (state?.workspaces ?? [])
+      .filter((ws) => ws.isolatedBrowser)
+      .map((ws) => ws.id);
+    const key = JSON.stringify([proxyKey(setting), ids]);
     if (key === this.appliedProxy) return;
     this.appliedProxy = key;
-    void session.defaultSession
-      .setProxy(proxyConfig(setting))
-      .catch((error: unknown) => {
+    const sessions = [
+      session.defaultSession,
+      ...ids.map((id) => session.fromPartition('persist:workspace-' + id)),
+    ];
+    for (const target of sessions)
+      void target.setProxy(proxyConfig(setting)).catch((error: unknown) => {
         console.warn('[browser] 代理设置失败', key, error);
       });
   }
@@ -211,7 +255,7 @@ export class BrowserModule implements DomainModule {
   /** 已采集域名的新页面自动进快照：单页采集的「顺手版」。 */
   private async autoCapture(windowId: string, viewId: string): Promise<void> {
     // 采集会话在跑：快照由采集自己写（登录页也由它跳过），这里不插手。
-    if (this.capability.crawling) return;
+    if (this.capability.crawling(windowId)) return;
     const page = await this.capability.captureIn(windowId, viewId);
     let host: string;
     try {
@@ -251,7 +295,7 @@ export class BrowserModule implements DomainModule {
     const file = await this.saveSnapshot(
       page.url,
       undefined,
-      undefined,
+      windowId,
       route,
     ).catch(() => null);
     if (file) this.cache.attachFile(page.url, file.ref, route);
@@ -274,35 +318,30 @@ export class BrowserModule implements DomainModule {
     if (!workspaceId || !this.layout) {
       throw new Error('没有可用工作区');
     }
-    const target =
-      ref ??
-      `file://${join(
-        this.layout.sitesDir(workspaceId),
-        snapshotFileName(url, route),
-      )}`;
-    const path = target.startsWith('file://') ? fileURLToPath(target) : target;
+    if (ref) {
+      const target = this.transport.canonical(ref);
+      await this.transport.writeBytes(
+        target,
+        Buffer.from(snapshotMarkdown(doc)),
+      );
+      return { ref: target };
+    }
+    const path = join(
+      this.layout.sitesDir(workspaceId),
+      snapshotFileName(url, route, doc.exactUrl),
+    );
+    const target = pathToFileURL(path).href;
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, snapshotMarkdown(doc));
     return { ref: target };
   }
 
-  /** 删除一个站点在所有已知工作区里的快照目录。 */
   private async removeSite(domain: string): Promise<void> {
-    const layout = this.layout;
-    if (!layout) return;
-    // 缓存是 App 级的，站点删掉就要在所有工作区里一起清，不留孤儿 .md。
-    const snapshot = this.registry?.snapshot({
-      domain: 'workspace',
-      resource: 'registry',
-    }) as { workspaces?: Array<{ id: string }> } | null;
-    const ids = new Set(
-      (snapshot?.workspaces ?? []).map((workspace) => workspace.id),
-    );
-    for (const id of ids) {
-      await rm(join(layout.sitesDir(id), snapshotSiteDir(domain)), {
-        recursive: true,
-        force: true,
-      });
-    }
+    const id = callingWorkspace()?.id;
+    if (!this.layout || !id) throw new Error('没有可用工作区');
+    await rm(join(this.layout.sitesDir(id), snapshotSiteDir(domain)), {
+      recursive: true,
+      force: true,
+    });
   }
 }

@@ -636,3 +636,265 @@ test('网页操作确认支持本会话允许和全部允许设置', async () =>
     server.close();
   }
 });
+
+test('已保存网页和助手定位指定单据，工具之间换单后阻止输入和点击', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ws-agent-record-'));
+  const results: string[] = [];
+  const next = Promise.withResolvers<void>();
+  let redirect = false;
+  const queue: Array<{ name: string; args: Record<string, unknown> }> = [];
+  let seq = 0;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const reply = JSON.parse(raw).messages.at(-1);
+      if (reply.role === 'tool') results.push(String(reply.content));
+      if (seq === 3) await next.promise;
+      const action = queue[seq++];
+      streamReply(
+        res,
+        action ? { ...action, id: 'record-' + seq } : '核对结束。',
+      );
+      return;
+    }
+    if (redirect && req.url === '/detail?id=B') {
+      res.writeHead(302, { location: '/detail?id=A' }).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>核对单据</title><article>
+      <h1></h1><input id="note"><button id="check">核对</button><output></output>
+      <script>
+        const current = () => location.hash.slice(1) || new URLSearchParams(location.search).get('id');
+        const show = () => {
+          document.querySelector('h1').textContent = '当前单据 ' + current();
+          document.querySelector('input').value = '';
+          document.querySelector('output').textContent = '';
+        };
+        show();
+        window.onhashchange = show;
+        const record = (action) => sessionStorage.events = (sessionStorage.events || '') + current() + ':' + action + ';';
+        document.querySelector('input').oninput = () => record('input');
+        document.querySelector('button').onclick = () => {
+          record('click');
+          document.querySelector('output').textContent = current() + '/' + document.querySelector('input').value;
+        };
+      </script></article>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('未启动本地单据站点');
+  const origin = 'http://127.0.0.1:' + addr.port;
+  configureModel(dir, origin);
+  const fixture = await launchApp(dir);
+  try {
+    const shell = await shellWindow(fixture.app);
+    const assistant = await windowByUrl(
+      fixture.app,
+      /^work:\/\/studio\/assistant$/,
+    );
+    const command = (action: string, args: Record<string, string>) =>
+      shell.evaluate(
+        async ({ action, args }) => {
+          const result =
+            action === 'open'
+              ? await window.workStudio.command(
+                  'browser',
+                  `${window.workStudio.workspaceId}/tabs`,
+                  action,
+                  args,
+                )
+              : await window.workStudio.command('web', 'web', action, args);
+          if (!result.ok) throw new Error(result.error.message);
+          return result.data as { id: string; url: string; ref: string };
+        },
+        { action, args },
+      );
+    const url = (id: string) => origin + '/detail?id=' + id;
+    await command('open', { url: url('B') });
+    const page = await windowByUrl(fixture.app, /\/detail\?id=B$/);
+    const current = (id: string) =>
+      expect(page.locator('h1')).toHaveText('当前单据 ' + id);
+    await current('B');
+    const { ref } = await command('captureActive', {});
+    await command('open', { url: url('A') });
+    await current('A');
+    const first = await command('captureActive', {});
+    expect(first.ref).not.toBe(ref);
+    expect((await command('doc', { ref })).url).toBe(url('B'));
+    expect((await command('doc', { ref: first.ref })).url).toBe(url('A'));
+    const opened = await command('openLive', { ref });
+    expect(opened.url).toBe(url('B'));
+    expect(page.url()).toBe(url('B'));
+    await command('open', { url: url('B') + '#D' });
+    await current('D');
+    const hash = await command('captureActive', {});
+    expect(hash.ref).not.toBe(ref);
+    await command('openLive', { ref: first.ref });
+    await current('A');
+    await command('recrawl', { ref: hash.ref, url: url('B') + '#D' });
+    expect((await command('doc', { ref: hash.ref })).url).toBe(url('B') + '#D');
+    expect((await command('doc', { ref })).url).toBe(url('B'));
+    await current('A');
+
+    const click = { name: 'browser_click', args: { selector: '#check' } };
+    const type = {
+      name: 'browser_type',
+      args: { selector: '#note', text: '仅写入乙单' },
+    };
+    queue.push(
+      { name: 'browser_open', args: { ref } },
+      type,
+      click,
+      type,
+      click,
+      { name: 'browser_open', args: { ref: hash.ref } },
+      type,
+      { name: 'browser_click', args: { selector: '#check', submit: true } },
+      { name: 'browser_open', args: { ref } },
+      type,
+    );
+    await assistant.locator('textarea').fill('打开已保存的乙单并核对备注');
+    await assistant
+      .getByRole('button', { name: '发送（Enter）', exact: true })
+      .click();
+    await expect.poll(() => results.length).toBe(3);
+    expect(results[0]).toContain(url('B'));
+    expect(await page.locator('output').textContent()).toBe('B/仅写入乙单');
+    // 同一标签、同一套控件，用户在两次工具调用之间已切换到另一张单据。
+    await page.evaluate(() => {
+      location.hash = 'C';
+    });
+    await current('C');
+    next.resolve();
+    const pending = assistant.getByTestId('permission-card');
+    await expect(pending).toBeVisible();
+    expect(results[3]).toContain('目标已变化');
+    expect(results[4]).toContain('目标已变化');
+    await current('D');
+    expect(results[5]).toContain(url('B') + '#D');
+    await expect(page.locator('#note')).toHaveValue('仅写入乙单');
+    // 确认卡弹出后换单，旧确认不能应用到另一个单据。
+    await page.goto(url('E'));
+    await current('E');
+    redirect = true;
+    await pending.locator('[data-permission=once]').click();
+    await expect(assistant.getByText('核对结束。')).toBeVisible();
+    expect(results[7]).toContain('目标已变化');
+    expect(results[8]).toContain('未到达保存的单据');
+    expect(results[9]).toContain('目标已变化');
+    await current('A');
+    await expect(page.locator('#note')).toHaveValue('');
+    await expect(page.locator('output')).toBeEmpty();
+    expect(await page.evaluate(() => sessionStorage.events)).toBe(
+      'B:input;B:click;D:input;',
+    );
+    await expect(command('recrawl', { ref, url: url('B') })).rejects.toThrow(
+      /未到达保存的单据/,
+    );
+    expect((await command('doc', { ref })).url).toBe(url('B'));
+  } finally {
+    next.resolve();
+    await closeApp(fixture, true, true);
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('助手重放同网址的菜单单据，页面内容换单后不再操作旧目标', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ws-agent-menu-record-'));
+  let ref = '';
+  const results: string[] = [];
+  const resume = Promise.withResolvers<void>();
+  const server = createServer(async (req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const reply = JSON.parse(raw).messages.at(-1);
+      if (reply.role === 'tool') results.push(String(reply.content));
+      if (results.length === 2) await resume.promise;
+      const action = [
+        { name: 'browser_open', args: { ref } },
+        { name: 'browser_click', args: { selector: '#check' } },
+        { name: 'browser_type', args: { selector: '#memo', text: '甲单备注' } },
+      ][results.length];
+      streamReply(
+        res,
+        action ? { ...action, id: 'menu-' + results.length } : '操作已停止。',
+      );
+      return;
+    }
+    if (req.url !== '/portal') return res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>单据工作台</title>
+      <nav><button role="menuitem" onclick="show('单据甲')">单据甲</button>
+      <button role="menuitem" id="b" onclick="show('单据乙')">单据乙</button></nav>
+      <article><h1>工作台</h1><p>单据处理记录和备注</p><input id="memo">
+      <button id="check" onclick="document.body.dataset.last = document.querySelector('h1').textContent">核对</button></article>
+      <script>function show(name){ document.querySelector('h1').textContent = name; }</script>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('未启动菜单测试站点');
+  const origin = 'http://127.0.0.1:' + addr.port;
+  configureModel(dir, origin);
+  const fixture = await launchApp(dir);
+  try {
+    const shell = await shellWindow(fixture.app);
+    const assistant = await windowByUrl(
+      fixture.app,
+      /^work:\/\/studio\/assistant$/,
+    );
+    await shell.evaluate(async (url) => {
+      const result = await window.workStudio.command('web', 'web', 'crawl', {
+        url,
+        max: 3,
+      });
+      if (!result.ok) throw new Error(result.error.message);
+    }, origin + '/portal');
+    await expect
+      .poll(
+        () =>
+          shell.evaluate(async () => {
+            const data = (await window.workStudio.subscribe('web', 'web')) as {
+              crawl?: { status: string };
+            };
+            return data.crawl?.status;
+          }),
+        { timeout: 30000 },
+      )
+      .toBe('done');
+    ref = await shell.evaluate(async () => {
+      const result = await window.workStudio.command('web', 'web', 'list', {});
+      if (!result.ok) throw new Error(result.error.message);
+      return (
+        (result.data as { title: string; ref: string }[]).find(
+          (item) => item.title === '单据甲',
+        )?.ref ?? ''
+      );
+    });
+    expect(ref).toBeTruthy();
+    await assistant.locator('textarea').fill('打开保存的单据甲并核对。');
+    await assistant
+      .getByRole('button', { name: '发送（Enter）', exact: true })
+      .click();
+    await expect.poll(() => results.length).toBe(2);
+    expect(results[0]).toContain('state=saved');
+    expect(results[1]).toContain('clicked:');
+    const page = await windowByUrl(fixture.app, /\/portal$/);
+    await expect(page.locator('body')).toHaveAttribute('data-last', '单据甲');
+    await page.locator('#b').click();
+    await expect(page.locator('h1')).toHaveText('单据乙');
+    expect(page.url()).toBe(origin + '/portal');
+    resume.resolve();
+    await expect(assistant.getByText('操作已停止。')).toBeVisible();
+    expect(results[2]).toContain('目标已变化');
+    await expect(page.locator('#memo')).toHaveValue('');
+  } finally {
+    resume.resolve();
+    await closeApp(fixture, true, true);
+    server.closeAllConnections();
+    server.close();
+  }
+});

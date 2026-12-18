@@ -52,6 +52,7 @@ import { WORKSPACE_ARG } from '../../../shared/channels.ts';
 import {
   clearWebMarker,
   previewAction,
+  verifyWebTarget,
   type WebActionReview,
 } from './web-action.ts';
 import { CdpClient } from './cdp.ts';
@@ -75,6 +76,7 @@ export interface ShellHostOptions {
   welcomeUrl?: string;
   openWebLink?: (windowId: string, url: string, background: boolean) => void;
   captureUrl?: string;
+  isolatedBrowser?: (workspaceId: string) => boolean;
   window?: ShellWindowOptions;
 }
 
@@ -87,6 +89,7 @@ export interface ViewOpenInput {
 }
 
 interface WindowEntry {
+  window: BrowserWindow;
   pendingOpen?: symbol;
   record: WindowRecord;
   content: View;
@@ -142,6 +145,9 @@ type Rect = { x: number; y: number; width: number; height: number };
 /** 首屏结束后再观望一会儿：SPA 常在首屏之后才跳去统一登录页。 */
 const REDIRECT_GRACE_MS = 600;
 
+/** 主文档仍未提交时，地址栏接管加载反馈，打开命令不再阻塞界面。 */
+const LOADING_INDICATOR_MS = 200;
+
 /** 页面 onClose 收尾的时限：到点就销毁，不让一个卡住的页面拖住关闭。 */
 const CLOSE_HOOK_TIMEOUT_MS = 1000;
 
@@ -194,7 +200,8 @@ function isLoopbackCallback(value: string): boolean {
 export class ShellHost {
   /** 网页自动化的 CDP 会话（点击 / 输入 / 求值 / 截图）。 */
   private readonly cdp = new CdpClient();
-  private workbench: BrowserWindow | null = null;
+  /** 每扇原生窗口只挂一个工作台，未挂载的工作台仍保留会话和页面。 */
+  private readonly displayed = new Map<BrowserWindow, string>();
   private activeWorkspaceId: string | null = null;
   private readonly windows = new Map<string, WindowEntry>();
   /** key = `${windowId}\u0000${viewId}`：同一 contentPath 可在不同窗口各自成页。 */
@@ -314,13 +321,27 @@ export class ShellHost {
     void win.loadURL('work://studio/logs');
   }
 
-  openWindow(workspaceId: string): WindowRecord {
+  openWindow(
+    workspaceId: string,
+    sourceId?: string,
+    newWindow = false,
+  ): WindowRecord {
     const existing = this.windows.get(workspaceId);
-    if (existing) {
+    if (existing && this.displayed.get(existing.window) === workspaceId) {
       this.focusWindow(workspaceId);
       return existing.record;
     }
-    const window = this.workbench ?? this.createWorkbench();
+    const source = sourceId
+      ? this.windows.get(sourceId)
+      : this.activeWindowEntry();
+    const window = (!newWindow && source?.window) || this.createWorkbench();
+    if (existing) {
+      existing.window = window;
+      this.focusWindow(workspaceId);
+      if (this.options.window?.show !== false && !window.isVisible())
+        window.show();
+      return existing.record;
+    }
     const shellView = new WebContentsView({
       webPreferences: {
         ...(this.options.preload ? { preload: this.options.preload } : {}),
@@ -337,7 +358,13 @@ export class ShellHost {
     content.addChildView(shellView);
     const record: WindowRecord = { id: workspaceId, workspaceId, active: true };
     const senderId = String(shellView.webContents.id);
-    const entry: WindowEntry = { record, content, shell: shellView, senderId };
+    const entry: WindowEntry = {
+      window,
+      record,
+      content,
+      shell: shellView,
+      senderId,
+    };
     this.windows.set(workspaceId, entry);
     this.registerShellOrigin(senderId, workspaceId);
     this.focusWindow(workspaceId);
@@ -375,7 +402,7 @@ export class ShellHost {
     const window = new BrowserWindow({
       width: this.options.window?.width ?? 1440,
       height: this.options.window?.height ?? 900,
-      minWidth: 960,
+      minWidth: 700,
       minHeight: 600,
       show: false,
       title: PRODUCT_NAME,
@@ -398,20 +425,33 @@ export class ShellHost {
       webPreferences: { contextIsolation: true, sandbox: true },
     });
     hardenWebContents(window.webContents);
-    this.workbench = window;
     window.on('focus', () => {
-      if (this.activeWorkspaceId) this.activateWindow(this.activeWorkspaceId);
+      const id = this.displayed.get(window);
+      if (id) this.activateWindow(id);
     });
     window.on('resize', () => {
-      const id = this.activeWorkspaceId;
+      const id = this.displayed.get(window);
       if (!id) return;
       for (const listener of this.windowResizedListeners) listener(id);
       this.resizeWindow(id);
     });
     window.on('closed', () => {
-      this.workbench = null;
-      this.activeWorkspaceId = null;
-      for (const id of this.windows.keys()) this.forgetWindow(id);
+      const closed = this.displayed.get(window);
+      this.displayed.delete(window);
+      const remaining = this.displayed.keys().next().value;
+      // 仍有其他窗口时保留工作台，避免关窗打断后台网页操作或丢失草稿。
+      for (const [id, entry] of this.windows) {
+        if (entry.window !== window) continue;
+        if (remaining) entry.window = remaining;
+        else this.forgetWindow(id);
+      }
+      if (remaining) {
+        const active =
+          closed === this.activeWorkspaceId
+            ? this.displayed.get(remaining)
+            : this.activeWorkspaceId;
+        if (active) this.activateWindow(active);
+      }
     });
     return window;
   }
@@ -439,24 +479,26 @@ export class ShellHost {
 
   focusWindow(id: string): void {
     const entry = this.windows.get(id);
-    const window = this.workbench;
-    if (!entry || !window || window.isDestroyed()) return;
-    if (this.activeWorkspaceId !== id) {
-      const previous = this.activeWindowEntry();
+    if (!entry || entry.window.isDestroyed()) return;
+    const window = entry.window;
+    const displayed = this.displayed.get(window);
+    if (displayed !== id) {
+      const previous = displayed && this.windows.get(displayed);
       if (previous) window.contentView.removeChildView(previous.content);
-      this.activeWorkspaceId = id;
+      this.displayed.set(window, id);
       window.contentView.addChildView(entry.content);
       this.resizeWindow(id);
       for (const listener of this.windowResizedListeners) listener(id);
-      this.activateWindow(id);
       entry.shell.webContents.focus();
     }
+    this.activateWindow(id);
+    if (window.isMinimized()) window.restore();
     if (window.isVisible()) window.focus();
   }
 
   windowSize(id: string): { width: number; height: number } | null {
-    const window = this.workbench;
-    if (!this.windows.has(id) || !window || window.isDestroyed()) return null;
+    const window = this.windows.get(id)?.window;
+    if (!window || window.isDestroyed()) return null;
     const [width = 0, height = 0] = window.getContentSize();
     return { width, height };
   }
@@ -509,7 +551,8 @@ export class ShellHost {
       title: '保存文件',
       ...(defaultPath ? { defaultPath } : {}),
     };
-    const window = BrowserWindow.getFocusedWindow() ?? this.workbench;
+    const window =
+      BrowserWindow.getFocusedWindow() ?? this.activeWindowEntry()?.window;
     const result = window
       ? await dialog.showSaveDialog(window, options)
       : await dialog.showSaveDialog(options);
@@ -538,20 +581,30 @@ export class ShellHost {
   }
 
   windowCursor(id: string): { x: number; y: number } | null {
-    const window = this.workbench;
-    if (!this.windows.has(id) || !window || window.isDestroyed()) return null;
+    const window = this.windows.get(id)?.window;
+    if (!window || window.isDestroyed()) return null;
     const bounds = window.getContentBounds();
     const point = screen.getCursorScreenPoint();
     return { x: point.x - bounds.x, y: point.y - bounds.y };
   }
 
   closeWindow(id: string): void {
+    const window = this.windows.get(id)?.window;
     this.forgetWindow(id);
-    if (this.windows.size === 0) this.workbench?.close();
+    if (!window || this.displayed.has(window) || window.isDestroyed()) return;
+    // 移除当前工作区时，最后一个窗口仍然可以承载之前切走的工作台。
+    const fallback =
+      this.displayed.size === 0 &&
+      [...this.windows.values()].find((entry) => entry.window === window);
+    if (fallback) this.focusWindow(fallback.record.id);
+    else window.close();
   }
 
   listWindows(): WindowRecord[] {
-    return [...this.windows.values()].map((entry) => entry.record);
+    return [...this.windows.values()].map(({ record, window }) => ({
+      ...record,
+      visible: this.displayed.get(window) === record.id,
+    }));
   }
 
   activeWindow(): string | null {
@@ -562,7 +615,9 @@ export class ShellHost {
   openView(windowId: string, input: ViewOpenInput): ViewRecord {
     const windowEntry = this.windows.get(windowId);
     if (!windowEntry) throw new Error(`没有可用的工作区窗口：${windowId}`);
-    return this.mountView(windowEntry, input);
+    const record = this.mountView(windowEntry, input);
+    // 后台网页尚未激活时，原生导航不能先改掉壳层的旧地址，否则重定向事件会被当成无变化。
+    return record.type === 'web' ? { ...record } : record;
   }
 
   lockPluginViews(pluginId: string, label: string): () => void {
@@ -624,6 +679,9 @@ export class ShellHost {
             : {}),
         contextIsolation: true,
         sandbox: true,
+        ...(input.type === 'web' && this.options.isolatedBrowser?.(windowId)
+          ? { partition: 'persist:workspace-' + windowId }
+          : {}),
         additionalArguments: [
           `${WORKSPACE_ARG}${windowEntry.record.workspaceId}`,
         ],
@@ -668,9 +726,9 @@ export class ShellHost {
       load: null,
     };
     this.views.set(ShellHost.viewKey(windowId, id), entry);
-    if (content && this.workbench) {
+    if (content && !windowEntry.window.isDestroyed()) {
       view.setBounds(
-        this.boundsOf(entry, this.layouts.get(windowId), this.workbench),
+        this.boundsOf(entry, this.layouts.get(windowId), windowEntry.window),
       );
     } else this.resizeWindow(windowId);
     // 插件页身份只从 URL 推导；页面自身与页面来源都改不了它。
@@ -781,7 +839,7 @@ export class ShellHost {
       // 只为慢页面显示加载提示，快速打开时避免指示器闪烁。
       const timer = setTimeout(() => {
         if (this.viewOf(windowId, id) === entry) input.onLoading?.(true);
-      }, 200);
+      }, LOADING_INDICATOR_MS);
       // 首个文档就绪只解除显示限制，不能把迟到的后台页重新切到前台。
       const ready = (): void => {
         if (entry.ready || this.viewOf(windowId, id) !== entry) return;
@@ -811,7 +869,8 @@ export class ShellHost {
       load.url = url;
       load.committed = true;
       load.error = null;
-      load.settledAt = null;
+      // history / hash 切换可能没有后续 did-stop-loading。
+      load.settledAt = entry.view.webContents.isLoading() ? null : Date.now();
     }
     for (const listener of this.webNavigatedListeners)
       listener(entry.windowId, entry.record.id, url);
@@ -1030,8 +1089,8 @@ export class ShellHost {
     nativeTheme.themeSource = source ?? theme;
     const effective = this.effectiveTheme();
     const background = effective === 'dark' ? '#1a1c1d' : '#f4f4f5';
-    const window = this.workbench;
-    if (window && !window.isDestroyed()) {
+    for (const window of this.displayed.keys()) {
+      if (window.isDestroyed()) continue;
       window.setBackgroundColor(background);
       if (process.platform !== 'darwin') {
         try {
@@ -1060,6 +1119,27 @@ export class ShellHost {
 
   private backgroundColor(): string {
     return this.effectiveTheme() === 'dark' ? '#1a1c1d' : '#f4f4f5';
+  }
+
+  pendingNavigation(windowId: string, id: string): boolean {
+    const load = this.viewOf(windowId, id)?.load;
+    return !!load && !load.committed && !load.error;
+  }
+
+  /** 普通标签等主文档提交即可。慢页返回后仍处于导航中，不能拿来打开别的单据。 */
+  async waitForNavigation(windowId: string, id: string): Promise<void> {
+    if (!this.pendingNavigation(windowId, id)) return;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        off();
+        resolve();
+      };
+      const timer = setTimeout(finish, LOADING_INDICATOR_MS);
+      const off = this.onWebNavigated((window, view) => {
+        if (window === windowId && view === id) finish();
+      });
+    });
   }
 
   /** 应用布局快照到当前窗口的原生视图。 */
@@ -1101,11 +1181,7 @@ export class ShellHost {
         // 页面自己的跳转（SPA 登录）也算结果：这里的 url 已经是最终文档。
         return { ok: true, url: load.url };
       }
-      if (
-        !load &&
-        stripHash(contents.getURL()) === target &&
-        !contents.isLoading()
-      ) {
+      if (!load && contents.getURL() === url && !contents.isLoading()) {
         // 已经在这一页上了（例如重复采集同一地址）：不用另开一次加载。
         return { ok: true, url: contents.getURL() };
       }
@@ -1203,6 +1279,7 @@ export class ShellHost {
     review: WebActionReview,
   ): Promise<void> {
     const wc = this.webViewOf(windowId, id);
+    verifyWebTarget(wc, review);
     await this.ensureTargetReachable(wc, selector);
     await previewAction(wc, selector, 'highlight', review);
   }
@@ -1223,6 +1300,7 @@ export class ShellHost {
     review?: WebActionReview,
   ): Promise<ClickOutcome> {
     const wc = this.webViewOf(windowId, id);
+    verifyWebTarget(wc, review);
     await this.ensureTargetReachable(wc, selector);
     const validate = review
       ? await previewAction(wc, selector, 'click', review)
@@ -1235,7 +1313,7 @@ export class ShellHost {
       const hit = await this.actionPoint(wc, selector);
       if (hit.occluded || hit.x !== point.x || hit.y !== point.y)
         throw new Error('点击目标已改变，已取消点击');
-      review?.signal?.throwIfAborted();
+      verifyWebTarget(wc, review);
     }
     await this.pointerInput(wc, 'mousePressed', point.x, point.y);
     await this.pointerInput(wc, 'mouseReleased', point.x, point.y);
@@ -1292,7 +1370,7 @@ export class ShellHost {
         throw new Error('输入焦点已变化，已取消输入');
       }
     }
-    review?.signal?.throwIfAborted();
+    verifyWebTarget(wc, review);
     await this.cdp.send(wc, 'Input.insertText', { text });
   }
 
@@ -1315,7 +1393,7 @@ export class ShellHost {
       : undefined;
     const nodeId = await this.nodeIdOf(wc, selector);
     await validate?.();
-    review?.signal?.throwIfAborted();
+    verifyWebTarget(wc, review);
     await this.cdp.send(wc, 'DOM.setFileInputFiles', { nodeId, files });
   }
 
@@ -1401,7 +1479,11 @@ export class ShellHost {
   setViewDirty(_windowId: string, _id: string, _dirty: boolean): void {}
 
   dispose(): void {
-    this.workbench?.close();
+    for (const window of this.displayed.keys()) window.close();
+  }
+
+  webSession(windowId: string, id: string) {
+    return this.webViewOf(windowId, id).session;
   }
 
   /** 网页视图的 WebContents；缺视图 / 已关闭都给出能看懂的错。 */
@@ -1625,6 +1707,7 @@ export class ShellHost {
   private activateWindow(id: string): void {
     // 已销毁窗口的迟到 focus / 打开事件不能把活着的窗口全清成 inactive。
     if (!this.windows.has(id)) return;
+    this.activeWorkspaceId = id;
     for (const [key, entry] of this.windows) {
       entry.record.active = key === id;
     }
@@ -1634,11 +1717,12 @@ export class ShellHost {
   private forgetWindow(id: string): void {
     const entry = this.windows.get(id);
     if (!entry) return;
-    const wasActive = this.activeWorkspaceId === id;
-    if (wasActive) {
-      this.workbench?.contentView.removeChildView(entry.content);
-      this.activeWorkspaceId = null;
+    if (this.displayed.get(entry.window) === id) {
+      this.displayed.delete(entry.window);
+      if (!entry.window.isDestroyed())
+        entry.window.contentView.removeChildView(entry.content);
     }
+    if (this.activeWorkspaceId === id) this.activeWorkspaceId = null;
     this.options.origins.remove(entry.senderId);
     this.windows.delete(id);
     this.layouts.delete(id);
@@ -1657,10 +1741,8 @@ export class ShellHost {
       }
     }
     for (const listener of this.windowClosedListeners) listener(id);
-    // 关掉的是活动窗口时把活动标记交给剩下的窗口：否则壳层记录里全是
-    // active=false，跨域开视图（设置页、插件页）会一直报「没有活动窗口」。
-    const next = wasActive ? this.windows.keys().next().value : undefined;
-    if (next) this.focusWindow(next);
+    const next = this.displayed.values().next().value;
+    if (!this.activeWorkspaceId && next) this.activateWindow(next);
   }
 
   private registerShellOrigin(senderId: string, workspaceId: string): void {
@@ -1674,7 +1756,7 @@ export class ShellHost {
 
   private resizeWindow(windowId: string): void {
     const windowEntry = this.windows.get(windowId);
-    const window = this.workbench;
+    const window = windowEntry?.window;
     if (!windowEntry || !window || window.isDestroyed()) return;
     const [width = 0, height = 0] = window.getContentSize();
     const bounds = { x: 0, y: 0, width, height };

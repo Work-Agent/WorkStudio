@@ -279,15 +279,15 @@ export function SnapshotsPanel() {
 
   const openLive = (item: SnapshotEntry): void => {
     if (!wsId) return;
-    void command('browser', `${wsId}/tabs`, 'open', {
-      url: item.url,
+    void command('web', 'web', 'openLive', {
+      ref: item.ref,
     }).catch((reason: unknown) => notifyError(errorText(reason), 'snapshots'));
   };
 
   const maxForRecrawl = (): number =>
     Math.max(1, Math.min(Number(maxPages) || 50, 200));
 
-  /** 重新采集单条快照：删掉这条旧快照，再按同一地址重采。 */
+  /** 传入这条快照的引用，区分同一路径下的不同单据。 */
   const recrawlSnapshot = (item: SnapshotEntry): void => {
     setBusy('capture');
     void command('web', 'web', 'recrawl', {

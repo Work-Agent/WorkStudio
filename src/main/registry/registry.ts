@@ -8,6 +8,7 @@
 
 import type { CallResult, ChangeType, DomainUpdate } from '../contract.ts';
 import { errorResult, failure } from '../contract.ts';
+import { inWorkspace } from '../workspace-context.ts';
 import type { Address } from './address.ts';
 import { commandDenialOf } from './authorization.ts';
 import {
@@ -307,7 +308,17 @@ export class DomainRegistry {
         : undefined;
     let result: CallResult;
     try {
-      result = { ok: true, data: await entry.run(coerced, ctx) };
+      const id =
+        ctx.origin.type === 'service' ? undefined : ctx.origin.workspaceId;
+      result = {
+        ok: true,
+        data: await inWorkspace(
+          this,
+          id,
+          () => entry.run(coerced, ctx),
+          ctx.origin.type === 'tool',
+        ),
+      };
     } catch (error) {
       result = errorResult(error);
     }

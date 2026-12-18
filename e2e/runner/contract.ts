@@ -57,7 +57,7 @@ export interface E2EContext {
 
   waitForPage(
     pattern: RegExp,
-    options?: { text?: string },
+    options?: { text?: string; workspaceId?: string },
   ): Promise<PageHandle>;
   /** 当前 Electron 中所有页面 URL（含壳层、设置页、助手等）。 */
   windowUrls(): Promise<string[]>;

@@ -40,14 +40,22 @@ export class TransportRouter {
     this.workspace.setRoot(root);
   }
 
-  /** 已登记的工作区根：读操作可跨工作区（多窗口并行）。 */
+  /** 已登记的工作区根，供无工作区来源的宿主操作使用。 */
   setWorkspaceRoots(roots: readonly string[]): void {
     this.workspace.setRoots(roots);
   }
 
+  checkLocal(ref: string, access: 'read' | 'write' = 'read'): Promise<void> {
+    return this.workspace.checkLocal(ref, access);
+  }
+
+  forgetWorkspace(id: string): void {
+    this.workspace.forgetWorkspace(id);
+  }
+
   /** 用户显式附加的外部文件：只放开这些路径的读取。 */
-  allowRead(paths: readonly string[]): void {
-    this.workspace.allowRead(paths);
+  allowRead(workspaceId: string, paths: readonly string[]): void {
+    this.workspace.allowRead(workspaceId, paths);
   }
 
   /** 域注册自己的传输适配器；同一域可覆盖旧实现（热更新）。 */

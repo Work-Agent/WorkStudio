@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { WorkspaceMenu } from './WorkspaceMenu.tsx';
 import { Check, FileText, Package, Pin, PinOff, X } from 'lucide-react';
 import { parsePluginUrl, type ViewMenuAnchor } from '../../../shared/pages.ts';
 import {
@@ -21,7 +22,9 @@ export function ViewMenu() {
     resource,
     { anchor: null },
   );
-  return resource && anchor ? (
+  if (resource && anchor && !('pluginId' in anchor))
+    return <WorkspaceMenu anchor={anchor} resource={resource} />;
+  return resource && anchor && 'pluginId' in anchor ? (
     <PageList anchor={anchor} resource={resource} />
   ) : null;
 }
@@ -30,7 +33,7 @@ function PageList({
   anchor,
   resource,
 }: {
-  anchor: ViewMenuAnchor;
+  anchor: Extract<ViewMenuAnchor, { pluginId: string }>;
   resource: string;
 }) {
   const { views, ready } = useViewsReady();

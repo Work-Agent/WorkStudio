@@ -116,4 +116,7 @@ export function groupViews<T extends { url?: string; type: string }>(
   return groups;
 }
 
-export type ViewMenuAnchor = { pluginId: string; x: number; y: number };
+export type ViewMenuAnchor = (
+  | { pluginId: string; type?: 'plugin' }
+  | { type: 'workspaces' | 'activity' }
+) & { x: number; y: number };

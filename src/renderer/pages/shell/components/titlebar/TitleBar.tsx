@@ -15,7 +15,7 @@ import { useLayout } from '../../domains/layout.ts';
 import { useScene } from '../../domains/scene.ts';
 import { useSidebarStore, type SearchMode } from '../../domains/sidebar.ts';
 import { useOpenTask } from '../../domains/tasks.ts';
-import { WorkspaceSelect } from './WorkspaceSelect.tsx';
+import { WorkspaceSelect, ActivityButton } from './WorkspaceSelect.tsx';
 
 const logoUrl = new URL('../../../../../../build/icon.svg', import.meta.url)
   .href;
@@ -61,13 +61,16 @@ export function TitleBar() {
 
   useEffect(() => {
     const focusSearch = (): void => {
-      searchInput.current?.focus();
-      searchInput.current?.click();
+      if (!searchInput.current?.offsetWidth) patch({ sidebarCollapsed: false });
+      requestAnimationFrame(() => {
+        searchInput.current?.focus();
+        searchInput.current?.click();
+      });
     };
     window.addEventListener(FOCUS_WORKSPACE_SEARCH, focusSearch);
     return () =>
       window.removeEventListener(FOCUS_WORKSPACE_SEARCH, focusSearch);
-  }, []);
+  }, [patch]);
 
   const openSearch = (): void => {
     if (collapsed) patch({ sidebarCollapsed: false });
@@ -89,7 +92,7 @@ export function TitleBar() {
 
   return (
     <div
-      className={`titlebar items-center gap-2 border-b border-zinc-200 bg-[#f6f7fa] select-none dark:border-zinc-800 dark:bg-[#1a1c1d] ${workspaceVisible ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,34vw)_minmax(0,1fr)]' : 'flex'}`}
+      className={`titlebar items-center gap-2 border-b border-zinc-200 bg-[#f6f7fa] select-none dark:border-zinc-800 dark:bg-[#1a1c1d] ${workspaceVisible ? 'flex justify-between' : 'flex'}`}
     >
       {workspaceVisible ? (
         <>
@@ -113,7 +116,7 @@ export function TitleBar() {
           <form
             role="search"
             aria-label="工作区搜索"
-            className="no-drag flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-zinc-300/80 bg-white px-2 focus-within:border-[#4F6BED] dark:border-zinc-700 dark:bg-[#202124]"
+            className={`no-drag flex h-8 min-w-0 max-w-[34vw] flex-1 ${collapsed ? 'max-[959px]:hidden' : ''} items-center gap-1.5 rounded-md border border-zinc-300/80 bg-white px-2 focus-within:border-[#4F6BED] dark:border-zinc-700 dark:bg-[#202124]`}
             onSubmit={(event) => {
               event.preventDefault();
               openSearch();
@@ -154,7 +157,7 @@ export function TitleBar() {
             <div
               role="group"
               aria-label="搜索类型"
-              className="flex shrink-0 items-center gap-0.5"
+              className="hidden shrink-0 items-center gap-0.5 min-[1280px]:flex"
             >
               {modes.map((option) => (
                 <button
@@ -183,10 +186,11 @@ export function TitleBar() {
             </kbd>
           </form>
           <div className="flex items-center justify-self-end gap-2">
+            <ActivityButton />
             <div
               role="group"
               aria-label="工作台布局"
-              className="flex gap-0.5 rounded-lg bg-zinc-200/60 p-0.5 dark:bg-zinc-800"
+              className="flex gap-0.5 max-[840px]:hidden rounded-lg bg-zinc-200/60 p-0.5 dark:bg-zinc-800"
             >
               {layouts.map(([id, label, Icon]) => (
                 <button
@@ -226,7 +230,12 @@ export function TitleBar() {
           </div>
         </>
       ) : (
-        brand
+        <>
+          {brand}
+          <WorkspaceSelect />
+          <div className="flex-1" />
+          <ActivityButton />
+        </>
       )}
     </div>
   );

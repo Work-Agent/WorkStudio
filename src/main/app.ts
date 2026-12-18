@@ -14,6 +14,7 @@
  */
 
 import type { PluginPageOpenInput } from '@work-studio/sdk';
+import { callingWorkspace } from './workspace-context.ts';
 import type { DomainUpdate } from './contract.ts';
 import type { ResourceNode } from '../shared/resources.ts';
 import type { SnapshotDoc } from './transport/web-cache.ts';
@@ -138,9 +139,14 @@ export class NextApp {
     this.storage = createStorageLayout(options.dataRoot);
     this.appearance = createAppearanceStore(this.storage);
     this.protocols = new Protocols(options.rendererRoot, options.devBase);
-    this.cache = new WebCache(this.storage.webCacheRoot);
+    this.cache = new WebCache(this.storage.webCacheRoot, (id) =>
+      join(this.storage.workspaceBase(id), 'web-cache'),
+    );
 
-    const files = new WorkspaceFiles(options.workspaceRoot ?? process.cwd());
+    const files = new WorkspaceFiles(
+      options.workspaceRoot ?? process.cwd(),
+      this.storage.sitesDir,
+    );
     this.transport = new TransportRouter(files);
     // 内建传输适配器：工作区文件与站点快照；内容读取经由 ref → 域 → adapter。
     this.transport.register('files', files, [{ prefixes: ['file://'] }]);
@@ -178,6 +184,19 @@ export class NextApp {
       ? new ShellHost({
           ...options.shell,
           origins: this.origins,
+          isolatedBrowser: (id) => {
+            const state = this.registry.snapshot({
+              domain: 'workspace',
+              resource: 'registry',
+            }) as {
+              workspaces: import('../shared/app.ts').WorkspaceMeta[];
+            } | null;
+            return (
+              state?.workspaces.some(
+                (ws) => ws.id === id && ws.isolatedBrowser === true,
+              ) ?? false
+            );
+          },
           openWebLink: (windowId, url, background) => {
             void this.openWebLink(windowId, url, background).catch(
               (error: unknown) => createLog('browser').warn(String(error)),
@@ -256,7 +275,10 @@ export class NextApp {
     locator?: string,
     fromWorkspaceId?: string,
   ): Promise<unknown> {
-    const workspaceId = fromWorkspaceId ?? this.shellHost?.activeWindow();
+    const workspaceId =
+      fromWorkspaceId ??
+      callingWorkspace()?.id ??
+      this.shellHost?.activeWindow();
     if (!workspaceId) throw new Error('没有活动窗口');
     return this.openResourceNode(
       {
@@ -420,7 +442,8 @@ export class NextApp {
     if (surface === 'settings' && !pkg.settingsPage) {
       throw new Error(`插件没有自定义设置页：${pluginId}`);
     }
-    const workspaceId = this.shellHost?.activeWindow();
+    const workspaceId =
+      callingWorkspace()?.id ?? this.shellHost?.activeWindow();
     if (!workspaceId) throw new Error('没有活动窗口');
 
     const current = this.shellHost?.beginViewOpen(workspaceId);
@@ -475,8 +498,9 @@ export class NextApp {
     this.started = true;
     this.ipc.attach();
 
-    this.capture.attach((_senderId, message) => {
-      const windowId = this.shellHost?.activeWindow();
+    this.capture.attach((senderId, message) => {
+      const origin = this.origins.of(String(senderId));
+      const windowId = origin?.type === 'view' ? origin.workspaceId : undefined;
       if (!windowId) return;
       const action =
         message.type === 'up'

@@ -8,6 +8,7 @@
 import { app as electronApp, webContents, type WebContents } from 'electron';
 import { TitanReports } from './reports.ts';
 import type { PluginViewState } from '../plugin/domains.ts';
+import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -93,7 +94,20 @@ export class AgentModule implements DomainModule {
   private readonly restoredAttachments = new Set<string>();
   private readonly models: ModelsState = createModelsState();
   private modelResources: ModelResources | null = null;
-  private readonly skills: SkillsState = createSkillsState();
+  private readonly skillsByWorkspace = new Map<string, SkillsState>();
+  private get skills(): SkillsState {
+    const id = callingWorkspace()?.id ?? this.currentWorkspaceId ?? '';
+    let state = this.skillsByWorkspace.get(id);
+    if (!state) {
+      state = createSkillsState();
+      this.skillsByWorkspace.set(id, state);
+    }
+    return state;
+  }
+  private cancelSkillPermissions(): void {
+    const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
+    if (id) this.permissions.cancel(id);
+  }
   /** Ask Card：待答卡与结算（一次一卡、fail-closed）。 */
   private readonly asks = new AskHost({
     onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
@@ -168,7 +182,8 @@ export class AgentModule implements DomainModule {
 
   /** 插件引擎命令的开关：已激活插件技能所属的插件。 */
   activeSkillOwners(): string[] {
-    return this.app?.skills.activeOwners() ?? [];
+    const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
+    return id ? (this.app?.skillsFor(id).activeOwners() ?? []) : [];
   }
 
   /** 插件写凭证：校验 provider 存在 + 落主进程存储 + 刷新投影。 */
@@ -200,7 +215,7 @@ export class AgentModule implements DomainModule {
   ): Promise<AskAnswer> {
     const problem = validateAskRequest(request);
     if (problem) throw new CallFailure('invalid', problem);
-    const skills = this.app?.skills;
+    const skills = this.app?.skillsFor(workspaceId);
     const domain = request.about?.domain;
     let skill = request.about?.skill ?? null;
     if (!skill && domain) {
@@ -255,7 +270,7 @@ export class AgentModule implements DomainModule {
 
   /** 当前工作区的活动会话 agent（App 级视图 / 设置用）。 */
   private host(): SessionAgent | null {
-    const workspaceId = this.currentWorkspaceId;
+    const workspaceId = callingWorkspace()?.id ?? this.currentWorkspaceId;
     if (!workspaceId) return null;
     const key = this.sessionResources?.stateOf(workspaceId).current ?? null;
     return key ? this.agents.get(workspaceId, key) : null;
@@ -347,7 +362,7 @@ export class AgentModule implements DomainModule {
     }
     await applyActiveSkills(this.skills, next, {
       host: () => this.host(),
-      onChanged: () => this.permissions.cancelAll(),
+      onChanged: () => this.cancelSkillPermissions(),
     });
     this.registry?.domainOf('agent')?.resourceOf('skills')?.publish();
   }
@@ -358,7 +373,7 @@ export class AgentModule implements DomainModule {
   }
 
   private allowAttachment(workspaceId: string, path: string): void {
-    this.tools.allowRead([path]);
+    this.tools.allowRead(workspaceId, [path]);
     const file = this.attachmentsFile(workspaceId);
     const existing = readStringList(file);
     const next = [...existing.filter((item) => item !== path), path].slice(
@@ -376,7 +391,10 @@ export class AgentModule implements DomainModule {
   private restoreAttachments(workspaceId: string): void {
     if (this.restoredAttachments.has(workspaceId)) return;
     this.restoredAttachments.add(workspaceId);
-    this.tools.allowRead(readStringList(this.attachmentsFile(workspaceId)));
+    this.tools.allowRead(
+      workspaceId,
+      readStringList(this.attachmentsFile(workspaceId)),
+    );
   }
 
   attach(registry: DomainRegistry): void {
@@ -410,9 +428,9 @@ export class AgentModule implements DomainModule {
     );
     defineSkillsResource(
       registry,
-      this.skills,
+      () => this.skills,
       () => this.host(),
-      () => this.permissions.cancelAll(),
+      () => this.cancelSkillPermissions(),
     );
     defineCommandGrantsResource(registry, this.commandGrants);
     defineToolsResource(registry, this.tools);
@@ -484,8 +502,14 @@ export class AgentModule implements DomainModule {
       }
       const current = (update.data as { current: WorkspaceMeta | null })
         .current;
-      if (!current?.id || !current.path) return;
-      void this.switchWorkspace(current.id);
+      if (!current?.id || !current.path) {
+        this.currentWorkspaceId = null;
+        void this.syncSessionResources();
+        return;
+      }
+      void inWorkspace(registry, current.id, () =>
+        this.switchWorkspace(current.id),
+      );
     });
     this.app.restoreModelConnections();
     if (current?.id && current.path) {
@@ -523,25 +547,29 @@ export class AgentModule implements DomainModule {
       ) {
         return;
       }
-      this.skills.sources = this.plugins?.skillSources() ?? [];
       if (this.pluginReloadTimer) clearTimeout(this.pluginReloadTimer);
       this.pluginReloadTimer = setTimeout(() => {
         this.pluginReloadTimer = null;
-        void this.host()
-          ?.reloadResources()
-          .then(() => this.syncSkills())
-          .catch((error) => console.warn('[agent] skill reload failed', error));
+        for (const [id, agents] of this.agents.entries()) {
+          void inWorkspace(registry, id, () =>
+            Promise.all(agents.map((agent) => agent.reloadResources()))
+              .then(() => this.syncSkills())
+              .catch((error) =>
+                console.warn('[agent] skill reload failed', error),
+              ),
+          );
+        }
       }, 150);
     });
   }
 
   private currentWorkspacePath(): string {
-    const workspaceId = this.currentWorkspaceId;
+    const workspaceId = callingWorkspace()?.id ?? this.currentWorkspaceId;
     return workspaceId ? (this.workspaceMeta(workspaceId)?.path ?? '') : '';
   }
 
   private currentSettingsManager(): SettingsManager | null {
-    const workspaceId = this.currentWorkspaceId;
+    const workspaceId = callingWorkspace()?.id ?? this.currentWorkspaceId;
     return workspaceId && this.app
       ? this.app.settingsManagerFor(workspaceId)
       : null;
@@ -643,8 +671,19 @@ export class AgentModule implements DomainModule {
     this.syncSkills();
   }
 
+  private readonly startingSessions = new Map<string, Promise<void>>();
+  private ensureCurrentSession(workspaceId: string): Promise<void> {
+    let pending = this.startingSessions.get(workspaceId);
+    if (!pending) {
+      pending = this.createCurrentSession(workspaceId).finally(() =>
+        this.startingSessions.delete(workspaceId),
+      );
+      this.startingSessions.set(workspaceId, pending);
+    }
+    return pending;
+  }
   /** 当前工作区还没有活动会话时，建一个草稿会话供助手使用。 */
-  private async ensureCurrentSession(workspaceId: string): Promise<void> {
+  private async createCurrentSession(workspaceId: string): Promise<void> {
     const state = this.sessionResources?.stateOf(workspaceId);
     const registry = this.registry;
     if (!state || !registry || state.current) return;
@@ -677,6 +716,12 @@ export class AgentModule implements DomainModule {
     for (const workspaceId of Array.from(this.registeredWorkspaces)) {
       if (known.has(workspaceId)) continue;
       this.registeredWorkspaces.delete(workspaceId);
+      this.permissions.cancel(workspaceId);
+      this.asks.cancel(workspaceId);
+      this.skillsByWorkspace.delete(workspaceId);
+      this.restoredAttachments.delete(workspaceId);
+      this.tools.forgetWorkspace(workspaceId);
+      this.app?.forgetSkills(workspaceId);
       void this.agents.disposeWorkspace(workspaceId);
       resources.remove(workspaceId);
     }
@@ -690,7 +735,7 @@ export class AgentModule implements DomainModule {
       const sessions = resources.stateOf(meta.id);
       sessions.items = await this.sessionPort().listItems(meta.id);
     }
-    resources.publish(state?.current?.id ?? '');
+    if (state?.current?.id) resources.publish(state.current.id);
   }
 
   private refreshAppModels(): void {
@@ -727,13 +772,22 @@ export class AgentModule implements DomainModule {
   private syncSkills(): void {
     const app = this.app;
     if (!app) return;
-    this.skills.catalog = app.skills.getSkillInfos().map((skill) => ({
-      name: skill.name,
-      description: skill.description,
-      ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
-      ...(skill.path ? { path: skill.path } : {}),
-      askGuide: skill.askGuide,
-    }));
+    const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
+    if (!id) return;
+    this.skills.catalog = app
+      .skillsFor(id)
+      .getSkillInfos()
+      .map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
+        ...(skill.path ? { path: skill.path } : {}),
+        askGuide: skill.askGuide,
+      }));
+    this.tools.allowRead(
+      id,
+      this.skills.catalog.flatMap((skill) => (skill.path ? [skill.path] : [])),
+    );
     this.skills.sources = this.plugins?.skillSources() ?? [];
     this.applyDefaultSkills();
     this.registry?.define('agent').resource('skills').publish();
@@ -855,10 +909,7 @@ export class AgentModule implements DomainModule {
     this.models.available = [];
     this.models.config = { providers: {} };
     this.modelResources = null;
-    this.skills.active = new Set();
-    this.skills.disabled = new Set();
-    this.skills.catalog = [];
-    this.skills.picked = false;
+    this.skillsByWorkspace.clear();
     this.asks.cancelAll();
     this.permissions.cancelAll();
     this.tools.bindPermission(null);

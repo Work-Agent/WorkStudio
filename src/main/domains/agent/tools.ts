@@ -41,6 +41,11 @@ import {
   parseCommandLine,
   validateCommandInput,
 } from '../../registry/command.ts';
+import {
+  outsideWorkspace,
+  workspaceManagement,
+} from '../../registry/authorization.ts';
+import { inWorkspace } from '../../workspace-context.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type {
   ImageSearchResult,
@@ -81,6 +86,7 @@ export interface WebActionPolicyPort {
 type WebToolCall = {
   sessionId: string;
   toolCallId: string;
+  expected?: { id: string; url: string; active: boolean; fingerprint?: string };
   signal?: AbortSignal;
   submit?: boolean;
   target: (id: string, label: string) => void;
@@ -146,6 +152,10 @@ const TOOLS: readonly ToolInfo[] = [
 ];
 
 export class ToolSurface implements ResourceAccess {
+  inWorkspace<T>(id: string, run: () => T): T {
+    return inWorkspace(this.registry, id, run, true);
+  }
+
   /** 插件引擎命令的开关：已激活的插件技能所属插件。 */
   private skillOwners: () => readonly string[] = () => [];
   /** 授权卡：组合根在 agent 模块装配完成后回填。 */
@@ -212,9 +222,16 @@ export class ToolSurface implements ResourceAccess {
     return this.transport.resourceRoots();
   }
 
-  /** 用户显式附加的外部文件：登记后本次运行内可直接读。 */
-  allowRead(paths: readonly string[]): void {
-    this.transport.allowRead(paths);
+  forgetWorkspace(id: string): void {
+    this.transport.forgetWorkspace(id);
+    for (const key of this.webActionSessionGrants)
+      if (key.startsWith(id + '\u0000'))
+        this.webActionSessionGrants.delete(key);
+  }
+
+  /** 用户显式附加的外部文件只在所属工作区开放读取。 */
+  allowRead(workspaceId: string, paths: readonly string[]): void {
+    this.transport.allowRead(workspaceId, paths);
   }
 
   /**
@@ -227,22 +244,27 @@ export class ToolSurface implements ResourceAccess {
     workspaceId?: string,
   ): Promise<unknown> {
     if (!this.openLocation) throw new CallFailure('failed', '打开能力未接入');
+    await this.transport.checkLocal(ref);
     return this.openLocation(ref, locator, workspaceId);
   }
 
-  ls(ref: string, options?: ListOptions): Promise<Entry[]> {
+  async ls(ref: string, options?: ListOptions): Promise<Entry[]> {
+    await this.transport.checkLocal(ref);
     return this.access.ls(ref, options);
   }
 
-  find(ref: string, query: string): Promise<Entry[]> {
+  async find(ref: string, query: string): Promise<Entry[]> {
+    await this.transport.checkLocal(ref);
     return this.access.find(ref, query);
   }
 
-  read(ref: string, options?: ReadOptions): Promise<Item[]> {
+  async read(ref: string, options?: ReadOptions): Promise<Item[]> {
+    await this.transport.checkLocal(ref);
     return this.access.read(ref, options);
   }
 
-  grep(ref: string, query: string): Promise<Item[]> {
+  async grep(ref: string, query: string): Promise<Item[]> {
+    await this.transport.checkLocal(ref);
     return this.access.grep(ref, query);
   }
 
@@ -261,6 +283,16 @@ export class ToolSurface implements ResourceAccess {
     return (
       this.registry
         .commandTable()
+        .filter((entry) => !workspaceManagement(entry))
+        .filter(
+          (entry) =>
+            !workspaceId ||
+            !outsideWorkspace(
+              workspaceId,
+              entry.address.domain,
+              entry.address.resource,
+            ),
+        )
         // 系统命令保持缺省开放；插件命令的技能激活后可见，执行时再按授权判断。
         .filter(
           (entry) =>
@@ -364,6 +396,7 @@ export class ToolSurface implements ResourceAccess {
     toolCallId?: string,
   ): Promise<CommandOutcome> {
     input = this.canonicalInput(input);
+    if (input.ref) await this.transport.checkLocal(input.ref);
     let result = await this.registry.dispatchCommand(
       address,
       action,
@@ -530,9 +563,12 @@ export class ToolSurface implements ResourceAccess {
     call: WebToolCall,
   ): Promise<BrowserTab> {
     call.signal?.throwIfAborted();
-    const tab = await this.browser.openIn(workspaceId, url);
+    const tab = await this.browser.openIn(workspaceId, url, undefined, {
+      waitForLoad: true,
+      signal: call.signal,
+    });
     call.target(tab.id, '');
-    return this.browser.waitForTabIn(workspaceId, tab, call.signal);
+    return tab;
   }
 
   /**
@@ -543,7 +579,7 @@ export class ToolSurface implements ResourceAccess {
     workspaceId: string,
     ref: string,
     call: WebToolCall,
-  ): Promise<BrowserTab> {
+  ): Promise<BrowserTab & { fingerprint?: string }> {
     call.signal?.throwIfAborted();
     const outcome = await this.dispatch(
       { domain: 'web', resource: 'web' },
@@ -559,17 +595,23 @@ export class ToolSurface implements ResourceAccess {
       route?: string[];
       entry?: string;
       steps?: SnapshotStep[];
+      fingerprint?: string;
     } | null;
     if (!doc?.url) throw new Error(`没有网页快照：${ref}`);
-    const tab = await this.browser.openSavedIn(workspaceId, {
-      url: doc.url,
-      ...(doc.title ? { title: doc.title } : {}),
-      ...(doc.route ? { route: doc.route } : {}),
-      ...(doc.entry ? { entry: doc.entry } : {}),
-      ...(doc.steps?.length ? { steps: doc.steps } : {}),
-    });
+    const tab = await this.browser.openSavedIn(
+      workspaceId,
+      {
+        url: doc.url,
+        ...(doc.title ? { title: doc.title } : {}),
+        ...(doc.route ? { route: doc.route } : {}),
+        ...(doc.entry ? { entry: doc.entry } : {}),
+        ...(doc.steps?.length ? { steps: doc.steps } : {}),
+        ...(doc.fingerprint ? { fingerprint: doc.fingerprint } : {}),
+      },
+      { signal: call.signal },
+    );
     call.target(tab.id, doc.title ?? '');
-    return tab;
+    return doc.steps?.length ? { ...tab, fingerprint: doc.fingerprint } : tab;
   }
 
   /** 当前窗口的网页标签列表（含活动标签）：多标签任务的入口。 */
@@ -603,9 +645,31 @@ export class ToolSurface implements ResourceAccess {
     call: WebToolCall,
     files?: string[],
   ): import('../shell/web-action.ts').WebActionReview {
+    const expected = call.expected;
     return {
       signal: call.signal,
       submit: call.submit,
+      verifyTarget: (url) => {
+        if (
+          !expected ||
+          expected.id !== id ||
+          url !== expected.url ||
+          !this.browser.matchesTarget(workspaceId, id, url, expected.active)
+        ) {
+          throw new Error(
+            '网页目标已变化，请用 browser_read 重新核对单据后再操作',
+          );
+        }
+      },
+      verifyScreen: expected?.fingerprint
+        ? async () => {
+            const page = await this.browser.captureIn(workspaceId, id);
+            if (page.fingerprint !== expected.fingerprint)
+              throw new Error(
+                '网页目标已变化，请用 browser_read 重新核对当前操作页面',
+              );
+          }
+        : undefined,
       target: (label) => call.target(id, label),
       confirm: async ({ origin, label, destination }) => {
         if (!call.sessionId)
@@ -743,6 +807,11 @@ export class ToolSurface implements ResourceAccess {
     const target = this.browser.resolveTargetId(workspaceId, id);
     if (files.length === 0) throw new Error('至少需要一个文件路径');
     const workspacePath = this.workspacePathOf(workspaceId);
+    await Promise.all(
+      files.map((file) =>
+        this.transport.checkLocal(localFileOf(file, workspacePath)),
+      ),
+    );
     const resolved = files.map((file) =>
       realpathSync(localFileOf(file, workspacePath)),
     );

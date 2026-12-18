@@ -53,6 +53,7 @@ export interface WindowRecord {
   id: string;
   workspaceId: string;
   active: boolean;
+  visible?: boolean;
 }
 
 export interface WindowState {
@@ -71,7 +72,7 @@ export function defineWindowsResource(
 ): void {
   const resource = registry.define('shell').resource('windows');
   resource.snapshot(() => {
-    const windows = [...state.records.values()];
+    const windows = host?.listWindows() ?? [...state.records.values()];
     return {
       active: windows.find((item) => item.active)?.id ?? null,
       windows,
@@ -79,10 +80,24 @@ export function defineWindowsResource(
   });
   resource.command('open', {
     summary: '打开工作区窗口',
-    args: { workspaceId: { type: 'string', required: true } },
-    run: (input) => {
+    args: {
+      workspaceId: { type: 'string', required: true },
+      sourceId: { type: 'string' },
+      newWindow: { type: 'boolean' },
+    },
+    run: (input, ctx) => {
       const workspaceId = String(input.workspaceId);
-      const record = host?.openWindow(workspaceId) ?? {
+      const sourceId =
+        ctx.origin.type === 'view'
+          ? ctx.origin.workspaceId
+          : typeof input.sourceId === 'string'
+            ? input.sourceId
+            : undefined;
+      const record = host?.openWindow(
+        workspaceId,
+        sourceId,
+        input.newWindow === true,
+      ) ?? {
         id: workspaceId,
         workspaceId,
         active: true,
@@ -890,7 +905,7 @@ function defaultScene(): SceneState {
 }
 
 function sceneOf(record: LayoutRecord): NativeScene {
-  return sceneOfState(record.scene);
+  return sceneOfState(record.snapshot.scene);
 }
 
 function sceneOfState(scene: SceneState): NativeScene {
@@ -926,15 +941,29 @@ export function defineLayoutResources(
   refreshResourceLayout: (windowId: string) => void;
   remove: (windowId: string) => void;
 } {
+  // 并排工作时先收起侧栏。窄窗内的展开操作不改写宽窗偏好。
+  const expandedInCompact = new Set<string>();
+  const compact = (width: number) => width < 960;
+  function sidebarPatch(record: LayoutRecord, collapsed: boolean | undefined) {
+    if (typeof collapsed !== 'boolean') return {};
+    if (!compact(record.snapshot.window.width))
+      return { sidebarCollapsed: collapsed };
+    if (collapsed) expandedInCompact.delete(record.windowId);
+    else expandedInCompact.add(record.windowId);
+    return {};
+  }
   function snapshotOf(
     windowId: string,
     scene: SceneState,
     preview: InteractionPreview | null,
   ): LayoutRecord {
     const size = host?.windowSize(windowId) ?? { width: 1440, height: 900 };
+    const visibleScene = compact(size.width)
+      ? { ...scene, sidebarCollapsed: !expandedInCompact.has(windowId) }
+      : scene;
     const layout = computeLayout(
       size,
-      sceneOfState(scene),
+      sceneOfState(visibleScene),
       preview,
       options.resourceLayout?.(windowId),
     );
@@ -944,7 +973,7 @@ export function defineLayoutResources(
       preview,
       input: null,
       cursor: null,
-      snapshot: { ...layout, scene },
+      snapshot: { ...layout, scene: visibleScene },
     };
   }
 
@@ -979,7 +1008,10 @@ export function defineLayoutResources(
     const name = layoutResourceName(windowId);
     if (domain.resourceOf(name)) return;
     const resource = domain.resource(name);
-    resource.snapshot(() => recordOf(windowId));
+    resource.snapshot(() => {
+      const record = recordOf(windowId);
+      return record ? { ...record, scene: record.snapshot.scene } : null;
+    });
 
     resource.command('scene', {
       summary: '更新窗口场景',
@@ -992,9 +1024,7 @@ export function defineLayoutResources(
             : {};
         const next: SceneState = {
           ...current.scene,
-          ...(typeof patch.sidebarCollapsed === 'boolean'
-            ? { sidebarCollapsed: patch.sidebarCollapsed }
-            : {}),
+          ...sidebarPatch(current, patch.sidebarCollapsed),
           ...(isSplitMode(patch.splitMode)
             ? { splitMode: patch.splitMode }
             : {}),
@@ -1111,9 +1141,7 @@ export function defineLayoutResources(
         }>;
         const next: SceneState = {
           ...current.scene,
-          ...(committed.sidebarCollapsed !== undefined
-            ? { sidebarCollapsed: committed.sidebarCollapsed }
-            : {}),
+          ...sidebarPatch(current, committed.sidebarCollapsed),
           ...(current.preview?.type === 'pane-resize' &&
           current.preview.side === 'right'
             ? { splitMode: 'manual' as const }
@@ -1173,6 +1201,7 @@ export function defineLayoutResources(
       publish({ ...current, snapshot: next.snapshot }, false);
     },
     remove: (windowId: string) => {
+      expandedInCompact.delete(windowId);
       registry.define('shell').remove(layoutResourceName(windowId));
       state.records.delete(windowId);
     },
@@ -1620,6 +1649,24 @@ export function defineDialogsResources(
         if (!hasDialog())
           setMenu({
             pluginId: String(input.pluginId),
+            x: Number(input.x),
+            y: Number(input.y),
+          });
+        return null;
+      },
+    });
+    menu.command('workspaceMenu', {
+      summary: '显示工作区和任务菜单',
+      agentExposed: false,
+      args: {
+        type: { enum: ['workspaces', 'activity'], required: true },
+        x: { type: 'number', required: true },
+        y: { type: 'number', required: true },
+      },
+      run: (input) => {
+        if (!hasDialog())
+          setMenu({
+            type: input.type === 'activity' ? 'activity' : 'workspaces',
             x: Number(input.x),
             y: Number(input.y),
           });

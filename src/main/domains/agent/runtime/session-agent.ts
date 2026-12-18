@@ -187,7 +187,7 @@ export class SessionAgent {
   }
 
   skillsRef() {
-    return this.app.skills;
+    return this.app.skillsFor(this.workspaceId);
   }
 
   resolveSessionsDir(): string {
@@ -434,8 +434,8 @@ export class SessionAgent {
     const space = text.indexOf(' ');
     const name = space === -1 ? text.slice(7) : text.slice(7, space);
     if (!name) return text;
-    if (!this.options.app.skills.isVisible(name)) return text;
-    const skill = this.options.app.skills
+    if (!this.skillsRef().isVisible(name)) return text;
+    const skill = this.skillsRef()
       .getSkillInfos()
       .find((item) => item.name === name);
     if (!skill?.path) return text;
@@ -833,7 +833,7 @@ export class SessionAgent {
         modelRuntime: this.app.modelRuntime,
         sessionManager,
         settingsManager,
-        skills: this.app.skills,
+        skills: this.skillsRef(),
         ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
         additionalSkillPaths,
         resourceRoots: this.options.resourceRoots?.() ?? [],

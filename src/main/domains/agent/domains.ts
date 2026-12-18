@@ -41,7 +41,11 @@ import type {
   ProviderInfoView,
   SessionMeta,
 } from '../../../shared/types.ts';
-import type { SessionTask } from '../../../shared/session-task.ts';
+import { isPluginManagementPage } from '../../../shared/pages.ts';
+import type {
+  SessionTask,
+  WorkspaceActivity,
+} from '../../../shared/session-task.ts';
 import {
   renameSessionFile,
   stringifyToolResult,
@@ -409,6 +413,102 @@ export function defineSessionsResources(
     return state;
   };
 
+  const activity = domain.resource('activity');
+  const collectActivity = (): WorkspaceActivity[] => {
+    const rows: WorkspaceActivity[] = [];
+    for (const [workspaceId, state] of states) {
+      const card = permissions?.pending(workspaceId);
+      const ask = asks?.pending(workspaceId);
+      for (const { key, task } of state.sessions.values()) {
+        if (!task || !resolveAgent(workspaceId, key)) continue;
+        const status =
+          card?.sessionId === key
+            ? 'permission'
+            : ask && state.current === key
+              ? 'ask'
+              : task.status;
+        const name = state.items.find(
+          (item) => encodeURIComponent(item.path) === key,
+        )?.name;
+        rows.push({
+          workspaceId,
+          taskId: task.id,
+          status,
+          title:
+            name && name !== '新任务'
+              ? name
+              : task.request.trim().split('\n')[0]?.slice(0, 60) || 'AI 任务',
+        });
+      }
+    }
+    return rows;
+  };
+  activity.snapshot(collectActivity);
+  let lastActivity = '';
+  function publishActivity() {
+    const next = JSON.stringify(collectActivity());
+    if (next === lastActivity) return;
+    lastActivity = next;
+    activity.publish();
+  }
+  activity.command('select', {
+    summary: '定位到正在处理的工作区任务',
+    agentExposed: false,
+    args: {
+      workspaceId: { type: 'string', required: true },
+      taskId: { type: 'number', required: true },
+    },
+    run: async (input, ctx) => {
+      if (ctx.origin.type !== 'view' || ctx.origin.viewType !== 'overlay')
+        throw new CallFailure('denied', '请从任务面板打开');
+      const id = String(input.workspaceId);
+      const state = states.get(id);
+      const entry =
+        state &&
+        [...state.sessions.values()].find(
+          (item) => item.task?.id === input.taskId,
+        );
+      const path = port.workspacePath(id);
+      if (!state || !path || !entry || !resolveAgent(id, entry.key))
+        throw new CallFailure('not_found', '任务已关闭');
+      const opened = await registry.dispatchCommand(
+        { domain: 'workspace', resource: 'registry' },
+        'open',
+        { path },
+        ctx,
+      );
+      if (!opened.ok) throw new CallFailure('failed', opened.error.message);
+      state.current = entry.key;
+      publish(id, entry.key);
+      const shell = async (
+        resource: string,
+        action: string,
+        args: CommandInput,
+      ) => {
+        const result = await registry.dispatchCommand(
+          { domain: 'shell', resource: id + '/' + resource },
+          action,
+          args,
+          { ...ctx, origin: { type: 'service', id: 'agent' } },
+        );
+        if (!result.ok) throw new CallFailure('failed', result.error.message);
+      };
+      const views = registry.snapshot({
+        domain: 'shell',
+        resource: id + '/views',
+      }) as { active: boolean; url?: string }[] | null;
+      if (views?.some((v) => v.active && isPluginManagementPage(v.url ?? '')))
+        await shell('views', 'open', {
+          id: 'welcome',
+          type: 'page',
+          url: 'work://studio/welcome',
+          title: '我的工作',
+        });
+      await shell('layout', 'scene', { patch: { aiOpen: true } });
+      return null;
+    },
+  });
+
   const publish = (workspaceId: string, key?: string): void => {
     const card = permissions?.pending(workspaceId);
     if (
@@ -417,6 +517,7 @@ export function defineSessionsResources(
     ) {
       permissions?.cancel(workspaceId);
     }
+    publishActivity();
     domain.resourceOf(`${workspaceId}/sessions`)?.publish();
     if (key) {
       domain.resourceOf(`${workspaceId}/session/${key}`)?.publish();
@@ -524,6 +625,75 @@ export function defineSessionsResources(
     return true;
   };
 
+  const promptSession = async (agent: SessionAgent, input: CommandInput) => {
+    const { workspaceId, sessionKey: key } = agent;
+    const state = stateOf(workspaceId);
+    const entry = sessionEntryOf(state, key);
+    const text = String(input.text);
+    // 新一轮：上一轮的跳过计数不再延续。
+    if (state.current === key) asks?.reset(workspaceId);
+    const images = readImages(input.images);
+    const task: SessionTask = {
+      id: ++state.taskSeq,
+      sessionFile: agent.getSnapshot().sessionFile,
+      status: 'running',
+      request: text,
+      attempt: 1,
+      stage: '正在执行',
+      error: null,
+      mayHaveSideEffects: false,
+      artifacts: [],
+      tools: [],
+    };
+    entry.task = task;
+    publish(workspaceId, agent.sessionKey);
+    try {
+      // 技能选择先落地：这一轮的 system prompt 需要技能文档。
+      await applyPromptSkills(input);
+      await agent.prompt({
+        text,
+        ...(input.newSession === true ? { newSession: true } : {}),
+        ...(images ? { images } : {}),
+      });
+      if (task.status === 'running') {
+        task.status = agent.getSnapshot().isStreaming ? 'unconfirmed' : 'done';
+        task.stage = task.status === 'done' ? '本轮结束' : '等待执行结果';
+      }
+    } catch (error) {
+      if (task.status !== 'running') throw error;
+      task.status = 'failed';
+      task.error = error instanceof Error ? error.message : String(error);
+      task.stage = '本轮失败';
+      throw error;
+    } finally {
+      // 刷新列表投影：首条消息写入的会话名与最新预览要回到会话标签上。
+      state.items = await port.listItems(workspaceId).catch(() => state.items);
+      publish(workspaceId, agent.sessionKey);
+    }
+  };
+  const abortSession = async (agent: SessionAgent, input: CommandInput) => {
+    const { workspaceId, sessionKey: key } = agent;
+    const state = stateOf(workspaceId);
+    const entry = sessionEntryOf(state, key);
+    if (input.taskId !== undefined && input.taskId !== entry.task?.id)
+      throw new CallFailure('invalid', '当前任务已切换');
+    // 等人作答 / 等确认的卡片随回合一起作废：工具必须拿到结果，不能挂住。
+    if (state.current === key) asks?.cancel(workspaceId);
+    if (permissions?.pending(workspaceId)?.sessionId === key)
+      permissions?.cancel(workspaceId);
+    const task = entry.task;
+    if (task) {
+      task.status = 'stopping';
+      task.stage = '正在停止';
+      publish(workspaceId, agent.sessionKey);
+    }
+    await agent.abort();
+    if (task) {
+      task.status = agent.getSnapshot().isStreaming ? 'unconfirmed' : 'stopped';
+      task.stage = task.status === 'stopped' ? '已停止' : '已请求停止';
+    }
+    publish(workspaceId, agent.sessionKey);
+  };
   const defineSession = (workspaceId: string, key: string): void => {
     const name = `${workspaceId}/session/${key}`;
     if (domain.resourceOf(name)) return;
@@ -541,22 +711,15 @@ export function defineSessionsResources(
       args: { text: { type: 'string', required: true } },
       run: async (input) => {
         const agent = guard();
-        const images = readImages(input.images);
-        await applyPromptSkills(input);
-        await agent.prompt({
-          text: String(input.text),
-          ...(images ? { images } : {}),
-        });
-        publish(workspaceId, key);
-        return entrySnapshot(state, key);
+        await promptSession(agent, input);
+        return entrySnapshot(state, agent.sessionKey);
       },
     });
     resource.command('abort', {
       summary: '中止该会话当前回合',
-      args: {},
-      run: async () => {
-        await guard().abort();
-        publish(workspaceId, key);
+      args: { taskId: { type: 'number' } },
+      run: async (input) => {
+        await abortSession(guard(), input);
         return null;
       },
     });
@@ -682,6 +845,7 @@ export function defineSessionsResources(
     };
 
     resource.command('attach', {
+      agentExposed: false,
       summary:
         '把附件挂到当前消息：有路径的文件只记原路径（工作区内相对、工作区外绝对），无路径的才写入工作区',
       args: {
@@ -734,6 +898,7 @@ export function defineSessionsResources(
      * `citations` 后用 takeCitations 取走，落进当前会话的待发附件。
      */
     resource.command('cite', {
+      agentExposed: false,
       summary: '把资源引用到助手输入框',
       args: {
         ref: { type: 'string', required: true },
@@ -822,7 +987,17 @@ export function defineSessionsResources(
      * `entry.messages` 平时只随实时事件增长（`reduceSessionFrame` 的 sync 会重读）；
      * 打开历史会话时没有任何实时事件，不在这里显式灌一次，标签在而对话是空的。
      */
+    const checkSession = (file: string) => {
+      if (
+        file &&
+        !state.items.some((item) => item.path === file) &&
+        !state.opened.includes(file) &&
+        !resolveAgent(workspaceId, encodeURIComponent(file))
+      )
+        throw new CallFailure('denied', '会话不属于此工作区');
+    };
     const activate = async (file: string): Promise<string> => {
+      checkSession(file);
       const agent = await port.ensureAgent(workspaceId, { sessionFile: file });
       const key = agent.sessionKey;
       const entry = sessionEntryOf(state, key);
@@ -883,53 +1058,7 @@ export function defineSessionsResources(
         newSession: { type: 'boolean' },
       },
       run: async (input) => {
-        const agent = agentFor(currentKey());
-        const entry = sessionEntryOf(state, state.current!);
-        const text = String(input.text);
-        // 新一轮：上一轮的跳过计数不再延续。
-        asks?.reset(workspaceId);
-        const images = readImages(input.images);
-        const task: SessionTask = {
-          id: ++state.taskSeq,
-          sessionFile: agent.getSnapshot().sessionFile,
-          status: 'running',
-          request: text,
-          attempt: 1,
-          stage: '正在执行',
-          error: null,
-          mayHaveSideEffects: false,
-          artifacts: [],
-          tools: [],
-        };
-        entry.task = task;
-        publish(workspaceId, state.current ?? undefined);
-        try {
-          // 技能选择先落地：这一轮的 system prompt 需要技能文档。
-          await applyPromptSkills(input);
-          await agent.prompt({
-            text,
-            ...(input.newSession === true ? { newSession: true } : {}),
-            ...(images ? { images } : {}),
-          });
-          if (task.status === 'running') {
-            task.status = agent.getSnapshot().isStreaming
-              ? 'unconfirmed'
-              : 'done';
-            task.stage = task.status === 'done' ? '本轮结束' : '等待执行结果';
-          }
-        } catch (error) {
-          if (task.status !== 'running') throw error;
-          task.status = 'failed';
-          task.error = error instanceof Error ? error.message : String(error);
-          task.stage = '本轮失败';
-          throw error;
-        } finally {
-          // 刷新列表投影：首条消息写入的会话名与最新预览要回到会话标签上。
-          state.items = await port
-            .listItems(workspaceId)
-            .catch(() => state.items);
-          publish(workspaceId, state.current ?? undefined);
-        }
+        await promptSession(agentFor(currentKey()), input);
         return aggregateSnapshot(workspaceId);
       },
     });
@@ -937,28 +1066,7 @@ export function defineSessionsResources(
       summary: '中止当前回合',
       args: { taskId: { type: 'number' } },
       run: async (input) => {
-        const agent = agentFor(currentKey());
-        const entry = sessionEntryOf(state, state.current!);
-        if (input.taskId !== undefined && input.taskId !== entry.task?.id)
-          throw new CallFailure('invalid', '当前任务已切换');
-        // 等人作答 / 等确认的卡片随回合一起作废：工具必须拿到结果，不能挂住。
-        asks?.cancel(workspaceId);
-        if (permissions?.pending(workspaceId)?.sessionId === state.current)
-          permissions?.cancel(workspaceId);
-        const task = entry.task;
-        if (task) {
-          task.status = 'stopping';
-          task.stage = '正在停止';
-          publish(workspaceId, state.current ?? undefined);
-        }
-        await agent.abort();
-        if (task) {
-          task.status = agent.getSnapshot().isStreaming
-            ? 'unconfirmed'
-            : 'stopped';
-          task.stage = task.status === 'stopped' ? '已停止' : '已请求停止';
-        }
-        publish(workspaceId, state.current ?? undefined);
+        await abortSession(agentFor(currentKey()), input);
         return null;
       },
     });
@@ -1098,6 +1206,7 @@ export function defineSessionsResources(
       },
       run: async (input) => {
         const file = String(input.id ?? input.path ?? '');
+        checkSession(file);
         const key = file ? encodeURIComponent(file) : currentKey();
         const name = String(input.name);
         // 未打开的会话没有驻留 agent：直接往会话文件追加命名条目。
@@ -1152,6 +1261,7 @@ export function defineSessionsResources(
       },
       run: async (input) => {
         const file = String(input.id ?? input.path ?? '');
+        checkSession(file);
         const key = file ? encodeURIComponent(file) : currentKey();
         const agent = resolveAgent(workspaceId, key);
         if (agent) {
@@ -1276,6 +1386,7 @@ export function defineSessionsResources(
         }
       }
       states.delete(workspaceId);
+      publishActivity();
       domain.remove(`${workspaceId}/sessions`);
     },
     publish,
@@ -1790,30 +1901,33 @@ export async function applyActiveSkills(
 
 export function defineSkillsResource(
   registry: DomainRegistry,
-  state: SkillsState,
+  stateOf: () => SkillsState,
   host?: () => SessionAgent | null,
   /** 技能集合变化后回调：授权卡等的等待上下文随之失效。 */
   onChanged?: () => void,
 ): void {
   const domain = registry.define('agent');
   const resource = domain.resource('skills');
-  resource.snapshot(() => ({
-    active: [...state.active],
-    disabled: [...state.disabled],
-    catalog: state.catalog,
-    sources: state.sources,
-  }));
+  resource.snapshot(
+    () => ({
+      active: [...stateOf().active],
+      disabled: [...stateOf().disabled],
+      catalog: stateOf().catalog,
+      sources: stateOf().sources,
+    }),
+    'workspace',
+  );
   resource.command('list', {
     summary:
       '列出技能目录：名称、所属插件、是否禁用 / 已激活（激活用 setActive）',
     args: {},
     run: () =>
-      state.catalog.map((skill) => ({
+      stateOf().catalog.map((skill) => ({
         name: skill.name,
         description: skill.description,
         ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
-        enabled: !state.disabled.has(skill.name),
-        active: state.active.has(skill.name),
+        enabled: !stateOf().disabled.has(skill.name),
+        active: stateOf().active.has(skill.name),
       })),
   });
   resource.command('setActive', {
@@ -1834,7 +1948,10 @@ export function defineSkillsResource(
       if (names.length === 0 && ctx.origin.type === 'tool') {
         throw new CallFailure('invalid', 'names 不能为空');
       }
-      const result = await applyActiveSkills(state, names, { host, onChanged });
+      const result = await applyActiveSkills(stateOf(), names, {
+        host,
+        onChanged,
+      });
       resource.publish();
       return result;
     },
@@ -1847,24 +1964,24 @@ export function defineSkillsResource(
     },
     run: async (input) => {
       const name = String(input.name);
-      if (input.enabled === true) state.disabled.delete(name);
+      if (input.enabled === true) stateOf().disabled.delete(name);
       else {
-        state.disabled.add(name);
-        state.active.delete(name);
+        stateOf().disabled.add(name);
+        stateOf().active.delete(name);
       }
       onChanged?.();
       const runtime = host?.();
-      runtime?.skillsRef().setDisabled([...state.disabled]);
+      runtime?.skillsRef().setDisabled([...stateOf().disabled]);
       // 停用一个已激活的技能时 active 也变了：不一起同步，命令闸门会沿用旧的
       // 激活集合，被禁用的技能仍然能开它的插件引擎。
-      runtime?.skillsRef().setActive([...state.active]);
+      runtime?.skillsRef().setActive([...stateOf().active]);
       await runtime?.reloadResources();
       resource.publish();
       return {
-        active: [...state.active],
-        disabled: [...state.disabled],
-        catalog: state.catalog,
-        sources: state.sources,
+        active: [...stateOf().active],
+        disabled: [...stateOf().disabled],
+        catalog: stateOf().catalog,
+        sources: stateOf().sources,
       };
     },
   });
@@ -1899,7 +2016,7 @@ export function defineSkillsResource(
       const runtime = host?.();
       if (runtime) {
         await runtime.reloadResources();
-        state.catalog = runtime
+        stateOf().catalog = runtime
           .skillsRef()
           .getSkillInfos()
           .map((skill) => ({
@@ -1909,7 +2026,7 @@ export function defineSkillsResource(
             ...(skill.path ? { path: skill.path } : {}),
           }));
         resource.publish();
-        return state.catalog;
+        return stateOf().catalog;
       }
       throw new CallFailure('failed', 'agent runtime 未启动');
     },

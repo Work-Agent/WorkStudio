@@ -6,6 +6,7 @@
  * 才能作为读操作的例外。
  */
 
+import { callingWorkspace } from '../workspace-context.ts';
 import type { Stats } from 'node:fs';
 import {
   mkdir,
@@ -44,19 +45,28 @@ const MAX_GREP_BYTES = 4 * 1024 * 1024;
 
 export class WorkspaceFiles implements ResourceAdapter {
   private root: string;
-  /** 已登记的工作区根：读操作可跨工作区（多窗口并行）。 */
+  /** 没有工作区来源的宿主操作可读取已登记目录。 */
   private roots: string[];
   /** 用户显式附加的工作区外文件：只放开这些路径的读取。 */
-  private readonly allowed = new Set<string>();
+  private readonly allowed = new Map<string, Set<string>>();
 
-  constructor(root: string) {
+  constructor(
+    root: string,
+    private readonly sitesDir?: (id: string) => string,
+  ) {
     this.root = resolve(root);
     this.roots = [this.root];
   }
 
+  forgetWorkspace(id: string): void {
+    this.allowed.delete(id);
+  }
+
   /** 登记附件路径：工作区外文件只有被用户附加过才可读。 */
-  allowRead(paths: readonly string[]): void {
-    for (const path of paths) this.allowed.add(resolve(path));
+  allowRead(workspaceId: string, paths: readonly string[]): void {
+    const allowed = this.allowed.get(workspaceId) ?? new Set<string>();
+    for (const path of paths) allowed.add(resolve(path));
+    this.allowed.set(workspaceId, allowed);
   }
 
   /** 工作区切换：只换根，不重建适配器。 */
@@ -322,28 +332,63 @@ export class WorkspaceFiles implements ResourceAdapter {
   }
 
   async writeBytes(ref: string, bytes: Uint8Array): Promise<void> {
+    await this.checkLocal(ref, 'write');
     const path = this.pathOf(ref, 'write');
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, bytes);
   }
 
   /**
-   * 读操作认所有已登记工作区，外加用户显式附加的外部文件；
-   * 写操作只认当前工作区。
+   * 按调用方的工作区解析读写路径，显式附件只在所属工作区开放读取。
    */
   private pathOf(ref: string, access: 'read' | 'write' = 'write'): string {
     const absolute = this.absoluteOf(ref);
     if (access === 'write') {
-      if (!isWithin(this.root, absolute)) {
+      if (!isWithin(callingWorkspace()?.path ?? this.root, absolute)) {
         throw new CallFailure('denied', `路径不在工作区：${ref}`);
       }
       return absolute;
     }
-    const known = this.roots.some((root) => isWithin(root, absolute));
-    if (!known && !this.allowed.has(absolute)) {
+    const scope = callingWorkspace();
+    const known = scope
+      ? isWithin(scope.path, absolute) ||
+        (this.sitesDir && isWithin(this.sitesDir(scope.id), absolute))
+      : this.roots.some((root) => isWithin(root, absolute));
+    if (!known && !(scope && this.allowed.get(scope.id)?.has(absolute))) {
       throw new CallFailure('denied', `路径不在工作区：${ref}`);
     }
     return absolute;
+  }
+
+  /** 在格式插件或原生浏览器接手文件之前核对实际目录，包含符号链接。 */
+  async checkLocal(ref: string, access: 'read' | 'write'): Promise<void> {
+    const scope = callingWorkspace();
+    if (!scope || !isLocalRef(ref)) return;
+    const path = this.pathOf(ref, access);
+    if (access === 'read' && this.allowed.get(scope.id)?.has(path)) return;
+    const sites = this.sitesDir?.(scope.id);
+    const root =
+      access === 'read' && sites && isWithin(sites, path) ? sites : scope.path;
+    const actualRoot = await realpath(root);
+    let current = path;
+    while (true) {
+      try {
+        const resolved = await realpath(current);
+        if (!isWithin(actualRoot, resolved))
+          throw new CallFailure('denied', `路径不在工作区：${ref}`);
+        return;
+      } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+          current === dirname(current) ||
+          current === resolve(root)
+        )
+          throw error;
+        if (await lstat(current).catch(() => null))
+          throw new CallFailure('denied', '目标链接不可用');
+        current = dirname(current);
+      }
+    }
   }
 
   /** ref 可以是 file:// 地址，也可以是工作区相对路径或绝对路径。 */
@@ -355,7 +400,9 @@ export class WorkspaceFiles implements ResourceAdapter {
         throw new CallFailure('invalid', `不是 file:// 地址：${ref}`);
       }
     }
-    return isAbsolute(ref) ? resolve(ref) : resolve(this.root, ref);
+    return isAbsolute(ref)
+      ? resolve(ref)
+      : resolve(callingWorkspace()?.path ?? this.root, ref);
   }
 
   private async walk(

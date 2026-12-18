@@ -30,6 +30,7 @@ interface WorkspaceFile {
   name?: string;
   createdAt?: number;
   lastOpenedAt?: number;
+  isolatedBrowser?: boolean;
 }
 
 export class WorkspaceRepository {
@@ -75,7 +76,9 @@ export class WorkspaceRepository {
     if (isFilesystemRoot(path))
       throw new Error('不能把文件系统根目录作为工作区');
     if (!isDirectory(path)) throw new Error('工作区目录不存在或不可访问');
-    const id = workspaceIdOf(path);
+    const id =
+      this.list().find((ws) => resolve(ws.path) === resolve(path))?.id ??
+      workspaceIdOf(resolve(path));
     const base = this.layout.workspaceBase(id);
     const file = join(base, 'workspace.json');
     const previous = readWorkspaceFile(file);
@@ -85,17 +88,29 @@ export class WorkspaceRepository {
       name: previous?.name || basename(path) || path,
       createdAt: previous?.createdAt ?? now,
       lastOpenedAt: now,
+      isolatedBrowser: previous?.isolatedBrowser === true,
     };
     mkdirSync(this.layout.sessionsDir(id), { recursive: true });
     writeFileSync(file, `${JSON.stringify(meta, null, 2)}\n`, 'utf-8');
     return this.toView(id, meta);
   }
 
+  setBrowser(id: string, isolatedBrowser: boolean): WorkspaceMeta | null {
+    return this.update(id, { isolatedBrowser });
+  }
+
   rename(id: string, name: string): WorkspaceMeta | null {
+    return this.update(id, { name });
+  }
+
+  private update(
+    id: string,
+    patch: Partial<WorkspaceFile>,
+  ): WorkspaceMeta | null {
     const file = this.fileOf(id);
     const current = readWorkspaceFile(file);
     if (!current) return null;
-    const next = { ...current, name };
+    const next = { ...current, ...patch };
     writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
     return this.toView(id, next);
   }
@@ -126,6 +141,7 @@ export class WorkspaceRepository {
       createdAt: raw.createdAt ?? now,
       lastOpenedAt: raw.lastOpenedAt ?? now,
       exists: isDirectory(raw.path),
+      isolatedBrowser: raw.isolatedBrowser === true,
     };
   }
 
@@ -152,6 +168,7 @@ function readWorkspaceFile(file: string): WorkspaceFile | null {
     if (typeof value['path'] !== 'string') return null;
     return {
       path: value['path'],
+      isolatedBrowser: value['isolatedBrowser'] === true,
       ...(typeof value['name'] === 'string' ? { name: value['name'] } : {}),
       ...(typeof value['createdAt'] === 'number'
         ? { createdAt: value['createdAt'] }

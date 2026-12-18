@@ -8,6 +8,7 @@
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import { pathToFileURL } from 'node:url';
 import type { ResourceNode } from '../../../shared/resources.ts';
+import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import { CallFailure } from '../../contract.ts';
 import { pending } from '../../registry/command.ts';
 import type { TransportRouter } from '../../transport/router.ts';
@@ -111,7 +112,15 @@ export class WorkspaceScope {
   }
 
   rename(id: string, name: string): WorkspaceMeta | null {
-    const meta = this.repo.rename(id, name);
+    return this.update(this.repo.rename(id, name));
+  }
+
+  setBrowser(id: string, isolated: boolean): WorkspaceMeta | null {
+    if (!this.known.has(id)) throw new CallFailure('not_found', '工作区不存在');
+    return this.update(this.repo.setBrowser(id, isolated));
+  }
+
+  private update(meta: WorkspaceMeta | null): WorkspaceMeta | null {
     if (!meta) return null;
     this.known.set(meta.id, meta);
     if (this.current?.id === meta.id) this.current = meta;
@@ -159,12 +168,14 @@ export class WorkspaceScope {
       args: {},
       run: () => this.refreshRef(workspaceId, ref),
     });
-    // 内容页按裸 ref 订阅（`workspace/<ref>`）：同一份快照挂两个地址，
-    // 免得多工作区同开一个 ref 时各自维护一份。
+    // 同名站点地址可以在多个工作区打开，裸 ref 按订阅方选择快照。
     if (!domain.resourceOf(ref)) {
-      domain
-        .resource(ref)
-        .snapshot(() => this.opened.get(name)?.snapshot ?? null);
+      domain.resource(ref).snapshot(() => {
+        const id = callingWorkspace()?.id;
+        return id
+          ? (this.opened.get(refResourceName(id, ref))?.snapshot ?? null)
+          : null;
+      }, 'workspace');
     }
     void this.refreshRef(workspaceId, ref);
   }
@@ -174,11 +185,14 @@ export class WorkspaceScope {
     const name = refResourceName(workspaceId, ref);
     const opened = this.opened.get(name);
     if (!opened) return null;
-    const snapshot = this.transport
-      ? await this.transport.read(ref).catch((error: unknown) => ({
-          error: error instanceof Error ? error.message : String(error),
-        }))
-      : null;
+    const snapshot =
+      this.transport && this.registry
+        ? await inWorkspace(this.registry, workspaceId, () =>
+            this.transport!.read(ref),
+          ).catch((error: unknown) => ({
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        : null;
     if (this.opened.get(name) !== opened) return null;
     opened.snapshot = snapshot;
     const domain = this.registry?.define('workspace');
@@ -216,13 +230,49 @@ export class WorkspaceScope {
 export function defineWorkspaceRegistryResource(
   registry: DomainRegistry,
   scope: WorkspaceScope,
+  show: (
+    meta: WorkspaceMeta,
+    sourceId?: string,
+    newWindow?: boolean,
+  ) => Promise<void>,
 ): void {
   const resource = registry.define('workspace').resource('registry');
   resource.snapshot(() => scope.snapshot());
   resource.command('open', {
     summary: '打开工作区',
-    args: { path: { type: 'string', required: true } },
-    run: (input) => scope.open(String(input.path)),
+    agentExposed: false,
+    args: {
+      path: { type: 'string', required: true },
+      newWindow: { type: 'boolean' },
+    },
+    run: async (input, ctx) => {
+      const meta = scope.open(String(input.path));
+      await show(
+        meta,
+        ctx.origin.type === 'view' ? ctx.origin.workspaceId : undefined,
+        input.newWindow === true,
+      );
+      return meta;
+    },
+  });
+  resource.command('setBrowser', {
+    summary: '设置本工作区的网页登录环境',
+    agentExposed: false,
+    args: { isolated: { type: 'boolean', required: true } },
+    run: (input, ctx) => {
+      const id = ctx.origin.type === 'view' && ctx.origin.workspaceId;
+      if (!id) throw new CallFailure('denied', '请从工作区设置浏览器环境');
+      const views = registry.snapshot({
+        domain: 'shell',
+        resource: id + '/views',
+      }) as { type: string }[] | null;
+      if (views?.some((v) => v.type === 'web'))
+        throw new CallFailure(
+          'invalid',
+          '请先关闭此工作区的所有网页，再切换浏览器环境。',
+        );
+      return scope.setBrowser(id, input.isolated === true);
+    },
   });
   resource.command('close', {
     summary: '关闭工作区',
@@ -244,7 +294,10 @@ export function defineWorkspaceRegistryResource(
     summary: '移除工作区',
     args: { id: { type: 'string', required: true } },
     run: (input) => {
-      scope.remove(String(input.id));
+      const id = String(input.id);
+      const current = scope.current?.id === id;
+      scope.remove(id);
+      if (current && scope.current) return show(scope.current).then(() => null);
       return null;
     },
   });
@@ -254,11 +307,13 @@ export function defineWorkspaceRegistryResource(
       ref: { type: 'string', required: true },
       workspaceId: { type: 'string' },
     },
-    run: (input) => {
+    run: (input, ctx) => {
       const workspaceId =
-        typeof input.workspaceId === 'string' && input.workspaceId
-          ? input.workspaceId
-          : (scope.current?.id ?? '');
+        ctx.origin.type !== 'service' && ctx.origin.workspaceId
+          ? ctx.origin.workspaceId
+          : typeof input.workspaceId === 'string' && input.workspaceId
+            ? input.workspaceId
+            : (scope.current?.id ?? '');
       scope.openRef(workspaceId, String(input.ref));
       return null;
     },
@@ -269,11 +324,13 @@ export function defineWorkspaceRegistryResource(
       ref: { type: 'string', required: true },
       workspaceId: { type: 'string' },
     },
-    run: (input) => {
+    run: (input, ctx) => {
       const workspaceId =
-        typeof input.workspaceId === 'string' && input.workspaceId
-          ? input.workspaceId
-          : (scope.current?.id ?? '');
+        ctx.origin.type !== 'service' && ctx.origin.workspaceId
+          ? ctx.origin.workspaceId
+          : typeof input.workspaceId === 'string' && input.workspaceId
+            ? input.workspaceId
+            : (scope.current?.id ?? '');
       scope.closeRef(workspaceId, String(input.ref));
       return null;
     },

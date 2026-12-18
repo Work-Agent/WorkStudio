@@ -638,7 +638,10 @@ function WorkspacesCard() {
     workspaces?: WorkspaceMeta[];
   }>('workspace', 'registry', {});
   const list = registry.workspaces ?? [];
-  const current = registry.current ?? null;
+  const current =
+    list.find((ws) => ws.id === window.workStudio?.workspaceId) ??
+    registry.current ??
+    null;
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const openDirectory = async (): Promise<void> => {
     const path = await run<string | null>(

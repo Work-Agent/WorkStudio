@@ -32,15 +32,19 @@ export default defineCase({
           'workspace',
           'registry',
           'open',
-          { path },
+          { path, newWindow: true },
         );
         if (!result.ok) throw new Error(result.error.message);
         return (result.data as { id: string }).id;
       }, directory);
+      const otherShell = await ctx.waitForPage(
+        /^(work:\/\/studio\/shell|.*pages\/shell\/index\.html)/,
+        { workspaceId: second },
+      );
 
       // 新工作区的会话投影独立存在，且带上自己的 wsId。
       await ctx.expect.poll(async () => {
-        const snapshot = (await ctx.evaluate(async (id) => {
+        const snapshot = (await otherShell.evaluate(async (id) => {
           return (await window.workStudio.subscribe(
             'agent',
             `${id}/sessions`,
@@ -49,6 +53,14 @@ export default defineCase({
         return snapshot?.workspaceId === second;
       }, '第二个工作区没有独立的 agent 会话投影');
 
+      const foreign = await ctx.evaluate(
+        (id) =>
+          window.workStudio
+            .subscribe('agent', String(id) + '/sessions')
+            .catch(() => null),
+        second,
+      );
+      if (foreign) throw new Error('原窗口可以订阅其他工作区的会话');
       // 原工作区的会话投影保留。
       const first = (await ctx.evaluate(async (id) => {
         return (await window.workStudio.subscribe(

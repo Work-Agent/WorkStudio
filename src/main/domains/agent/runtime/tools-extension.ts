@@ -42,6 +42,29 @@ export function createAgentToolsExtension(
         onTarget?.(session, toolCallId, id, label),
     };
   };
+  // 每个会话只记住明确打开或读过的地址。后台快照刷新不能把旧指令改绑到新单据。
+  const observed = new Map<string, { url: string; fingerprint?: string }>();
+  let selected: string | undefined;
+  let failedOpen = false;
+  const remember = (id: string, url: string, fingerprint?: string) => {
+    observed.set(id, { url: new URL(url).href, fingerprint });
+    selected = id;
+    failedOpen = false;
+  };
+  const actionCall = (
+    toolCallId: string,
+    input: { id?: string; submit?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const id = input.id ?? tools.activeWebTab(workspaceId);
+    const target = id && observed.get(id);
+    if (failedOpen || !id || !target || (!input.id && selected !== id))
+      throw new Error('网页目标已变化，请用 browser_read 重新核对单据后再操作');
+    return {
+      ...webCall(toolCallId, signal, input.submit),
+      expected: { id, ...target, active: !input.id },
+    };
+  };
   const definitions: ToolDefinition[] = [
     defineTool({
       name: 'ls',
@@ -192,6 +215,7 @@ export function createAgentToolsExtension(
         if (!input.url && !input.ref) {
           throw new Error('browser_open 需要 url 或已保存网页 ref');
         }
+        failedOpen = true;
         const tab = input.ref
           ? await tools.browserOpenSaved(
               workspaceId,
@@ -203,6 +227,14 @@ export function createAgentToolsExtension(
               input.url!,
               webCall(id, signal),
             );
+        // 重定向后的最终地址会返回给模型，先读取核对后才可操作新页面。
+        remember(
+          tab.id,
+          input.ref ? tab.url : input.url!,
+          'fingerprint' in tab && typeof tab.fingerprint === 'string'
+            ? tab.fingerprint
+            : undefined,
+        );
         const mode = input.ref ? ' state=saved' : '';
         return text(
           `opened id=${tab.id} url=${tab.url} title=${tab.title}${mode}`,
@@ -218,6 +250,9 @@ export function createAgentToolsExtension(
       parameters: Type.Object({}),
       execute: async () => {
         const view = await tools.browserTabs(workspaceId);
+        for (const tab of view.tabs) {
+          if (!observed.has(tab.id)) observed.set(tab.id, { url: tab.url });
+        }
         return text(formatTabs(view), view);
       },
     }),
@@ -229,6 +264,7 @@ export function createAgentToolsExtension(
       parameters: Type.Object({ id: Type.String() }),
       execute: async (_id, input) => {
         const view = await tools.browserActivate(workspaceId, input.id);
+        selected = input.id;
         return text(`activated: ${input.id}\n${formatTabs(view)}`, view);
       },
     }),
@@ -239,6 +275,8 @@ export function createAgentToolsExtension(
       parameters: Type.Object({ id: Type.String() }),
       execute: async (_id, input) => {
         const view = await tools.browserClose(workspaceId, input.id);
+        observed.delete(input.id);
+        if (selected === input.id) selected = view.activeId ?? undefined;
         return text(`closed: ${input.id}\n${formatTabs(view)}`, view);
       },
     }),
@@ -257,7 +295,7 @@ export function createAgentToolsExtension(
             workspaceId,
             input.id,
             input.selector,
-            webCall(id, signal),
+            actionCall(id, input, signal),
           ),
         ),
     }),
@@ -276,7 +314,7 @@ export function createAgentToolsExtension(
           workspaceId,
           input.id,
           input.selector,
-          webCall(_id, signal, input.submit),
+          actionCall(_id, input, signal),
         );
         const note = result.occluded
           ? `\n注意：落点被 ${result.occluded} 遮挡，点击落在它上面`
@@ -303,7 +341,7 @@ export function createAgentToolsExtension(
           input.id,
           input.selector,
           input.text,
-          webCall(_id, signal),
+          actionCall(_id, input, signal),
         );
         return text(`typed: ${input.selector}`);
       },
@@ -324,7 +362,7 @@ export function createAgentToolsExtension(
           input.id,
           input.selector ?? 'input[type="file"]',
           input.files,
-          webCall(_id, signal),
+          actionCall(_id, input, signal),
         );
         return text(
           `selected ${result.files.length} file(s) in file input (server receipt unverified) → ${result.selector}\n${result.files.join('\n')}`,
@@ -462,7 +500,14 @@ export function createAgentToolsExtension(
         'Read the current page as Markdown (body + accessibility index). For a replayed saved operation screen the result also carries route/entry/steps; use browser_save to keep the page metadata.',
       parameters: Type.Object({ id: Type.Optional(Type.String()) }),
       execute: async (_id, input) => {
-        const page = await tools.browserReadPage(workspaceId, input.id);
+        const id = input.id ?? tools.activeWebTab(workspaceId);
+        if (!id) throw new Error('没有活动网页');
+        const page = await tools.browserReadPage(workspaceId, id);
+        remember(
+          id,
+          page.url,
+          page.steps?.length ? page.fingerprint : undefined,
+        );
         const meta: string[] = [];
         if (page.route?.length) meta.push(`route: ${page.route.join(' / ')}`);
         if (page.entry || page.steps?.length) {
@@ -508,17 +553,30 @@ export function createAgentToolsExtension(
         event.headers['X-Titan-Client'] = 'desktop';
     });
     // 请求级标签快照：只随这一次调用发出，不进 transcript，也不触发回合。
-    pi.on('context_with_system', (event) => ({
-      messages: [
-        ...event.messages,
-        {
-          role: 'system' as const,
-          content: `当前窗口打开的标签（★ 为活动标签；仅本次请求的快照）：\n${formatViews(tools.tabs(workspaceId))}`,
-          timestamp: Date.now(),
-        },
-      ],
-    }));
-    for (const tool of definitions) pi.registerTool(tool);
+    pi.on('context_with_system', (event) => {
+      const views = tools.tabs(workspaceId);
+      for (const view of views) {
+        if (view.viewType !== 'web' || !view.url) continue;
+        if (!observed.has(view.id)) observed.set(view.id, { url: view.url });
+        if (view.active) selected ??= view.id;
+      }
+      return {
+        messages: [
+          ...event.messages,
+          {
+            role: 'system' as const,
+            content: `当前窗口打开的标签（★ 为活动标签；仅本次请求的快照）：\n${formatViews(views)}`,
+            timestamp: Date.now(),
+          },
+        ],
+      };
+    });
+    for (const tool of definitions)
+      pi.registerTool({
+        ...tool,
+        execute: (...args: Parameters<ToolDefinition['execute']>) =>
+          tools.inWorkspace(workspaceId, () => tool.execute(...args)),
+      });
   };
 }
 

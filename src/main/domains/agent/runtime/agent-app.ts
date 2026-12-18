@@ -1,8 +1,7 @@
 /**
  * Agent 的 App 级服务：模型、凭证、设置存储、技能与会话列表。
  *
- * 工作区之间共享同一份 ModelRuntime / SkillsManager；每个工作区只持有自己的
- * AgentSessionRuntime（cwd 与会话不同）。
+ * 工作区共享模型目录和凭证。技能管理按工作区划分，会话运行时绑定自己的工作目录。
  */
 
 import { isAbsolute, join } from 'node:path';
@@ -92,7 +91,6 @@ export interface AgentAppOptions {
   storage: StorageLayout;
   /** App 级密钥库；供应商凭证落在 `agent` 域。 */
   vault: SecretVault;
-  skills?: SkillsManager;
   /** 按会话装配内联扩展：工具要拿会话绑定的工作区，不能做成 App 级单例。 */
   extensionFactories?: (scope: {
     workspaceId: string;
@@ -115,7 +113,18 @@ type PageLoginAttempt = {
 export class AgentApp {
   readonly agentDir: string;
   readonly storage: StorageLayout;
-  readonly skills: SkillsManager;
+  private readonly workspaceSkills = new Map<string, SkillsManager>();
+  skillsFor(id: string): SkillsManager {
+    let skills = this.workspaceSkills.get(id);
+    if (!skills) {
+      skills = new SkillsManager();
+      this.workspaceSkills.set(id, skills);
+    }
+    return skills;
+  }
+  forgetSkills(id: string): void {
+    this.workspaceSkills.delete(id);
+  }
   readonly modelRuntime: ModelRuntime;
   readonly modelStore: ModelConfigStore;
   /** 凭证只落主进程：页面能提交，不能读回。 */
@@ -145,7 +154,6 @@ export class AgentApp {
   ) {
     this.storage = options.storage;
     this.agentDir = options.storage.dataRoot;
-    this.skills = options.skills ?? new SkillsManager();
     this.modelRuntime = modelRuntimeValue;
     this.modelStore = modelStore;
     this.credentials = credentials;

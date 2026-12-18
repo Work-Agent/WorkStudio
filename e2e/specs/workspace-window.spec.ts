@@ -59,17 +59,6 @@ test('工作区选择器在同一个原生窗口切换资料、助手和标签�
 
   const fixture = await launchApp(data);
   try {
-    await fixture.app.evaluate(({ Menu }) => {
-      const popup = Menu.prototype.popup;
-      // 让同一个原生菜单回调选择另一项，Playwright 只点击真实的工作区按钮。
-      Menu.prototype.popup = function (options) {
-        const item = this.items.find(
-          (entry) => entry.enabled && entry.label.startsWith('验收工作区'),
-        );
-        if (!item) return popup.call(this, options);
-        Reflect.apply(item.click, item, []);
-      };
-    });
     const firstShell = await shellWindow(fixture.app);
     const nativeWorkbench = () =>
       fixture.app.evaluate(async ({ BrowserWindow, WebContentsView }) => {
@@ -152,6 +141,12 @@ test('工作区选择器在同一个原生窗口切换资料、助手和标签�
     );
 
     await firstShell.getByTestId('workspace-select').click();
+    const firstMenu = await pageFor(
+      fixture.app,
+      'work://studio/overlay',
+      first.id,
+    );
+    await firstMenu.getByTestId('workspace-open-' + second.id).click();
     const secondShell = await pageFor(
       fixture.app,
       'work://studio/shell',
@@ -178,6 +173,12 @@ test('工作区选择器在同一个原生窗口切换资料、助手和标签�
     );
 
     await secondShell.getByTestId('workspace-select').click();
+    const secondMenu = await pageFor(
+      fixture.app,
+      'work://studio/overlay',
+      second.id,
+    );
+    await secondMenu.getByTestId('workspace-open-' + first.id).click();
     await expect
       .poll(() =>
         firstShell.evaluate(async () => {
