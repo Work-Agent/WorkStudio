@@ -5,12 +5,23 @@
  * prompts / themes / thinking / extensions 都是该服务的 resource。
  */
 
-import { app as electronApp, webContents, type WebContents } from 'electron';
+import {
+  app as electronApp,
+  dialog,
+  webContents,
+  type WebContents,
+} from 'electron';
 import { TitanReports } from './reports.ts';
 import type { PluginViewState } from '../plugin/domains.ts';
 import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
@@ -43,6 +54,7 @@ import {
   type SessionAgentInput,
 } from './runtime/session-agents.ts';
 import { SessionAgent } from './runtime/session-agent.ts';
+import { readSessionMeta } from './runtime/session-index.ts';
 import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
 import {
@@ -338,6 +350,7 @@ export class AgentModule implements DomainModule {
       disposeAgent: (workspaceId, key) => this.agents.dispose(workspaceId, key),
       allowAttachment: (workspaceId, path) =>
         this.allowAttachment(workspaceId, path),
+      exportSession: (path) => this.exportSession(path),
       activateSkills: (names) => this.activateSkills(names),
     };
   }
@@ -385,6 +398,39 @@ export class AgentModule implements DomainModule {
     } catch (error) {
       console.warn('[agent] attachment allow-list write failed', error);
     }
+  }
+
+  /**
+   * 导出原始会话文件：弹保存对话框，用户选定后原样拷贝 JSONL。
+   * 不修改源会话文件；流式中的会话导出的也是此刻已落盘的内容。
+   */
+  private async exportSession(path: string): Promise<string | null> {
+    if (!existsSync(path)) {
+      throw new CallFailure('not_found', '会话文件不存在');
+    }
+    const name = exportFileName(readSessionMeta(path).name);
+    const defaultPath = join(
+      electronApp.getPath('downloads'),
+      `${name}-${exportStamp(new Date())}.jsonl`,
+    );
+    const result = await dialog.showSaveDialog({
+      title: '导出会话',
+      defaultPath,
+      filters: [{ name: '会话文件', extensions: ['jsonl'] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    const target = result.filePath.toLowerCase().endsWith('.jsonl')
+      ? result.filePath
+      : `${result.filePath}.jsonl`;
+    try {
+      copyFileSync(path, target);
+    } catch (error) {
+      throw new CallFailure(
+        'failed',
+        `导出失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return target;
   }
 
   /** 打开工作区时恢复允许清单：重载后旧会话里的附件仍然可读。 */
@@ -929,6 +975,26 @@ export class AgentModule implements DomainModule {
 
 /** 附件允许清单有界：只留最近附加的原路径。 */
 const MAX_ATTACHMENT_PATHS = 200;
+
+/** 导出默认文件名：去掉路径分隔符、保留字与控制字符，并限长。 */
+function exportFileName(name: string): string {
+  const cleaned = [...name]
+    .filter((ch) => ch.charCodeAt(0) >= 0x20)
+    .join('')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/g, '')
+    .trim()
+    .slice(0, 60)
+    .trim();
+  return cleaned || '会话';
+}
+
+/** 导出默认文件名时间戳：本地时间 YYYYMMDD-HHmm。 */
+function exportStamp(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
 
 function readStringList(file: string): string[] {
   try {

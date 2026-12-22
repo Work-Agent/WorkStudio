@@ -816,6 +816,28 @@ function SessionsCard() {
               重命名
             </Button>
             <Button
+              onClick={() => {
+                void run<{ cancelled: boolean; path?: string }>(
+                  'agent',
+                  sessionsResource(),
+                  'export',
+                  { path: session.path },
+                )
+                  .then((result) => {
+                    if (!result.cancelled && result.path) {
+                      window.alert(`已导出到：\n${result.path}`);
+                    }
+                  })
+                  .catch((error: unknown) => {
+                    window.alert(
+                      error instanceof Error ? error.message : String(error),
+                    );
+                  });
+              }}
+            >
+              导出
+            </Button>
+            <Button
               disabled={current?.isStreaming}
               onClick={() => {
                 if (!window.confirm(`删除会话「${session.name}」？`)) return;

@@ -346,6 +346,8 @@ export interface SessionsPort {
   disposeAgent(workspaceId: string, key: string): Promise<void>;
   /** 用户显式附加的工作区外文件：登记后本次及后续运行都能读。 */
   allowAttachment(workspaceId: string, path: string): void;
+  /** 导出原始会话 JSONL：弹保存对话框并原样拷贝；用户取消返回 null。 */
+  exportSession(path: string): Promise<string | null>;
   /**
    * 发消息时随带的技能选择：与 `agent/skills setActive` 走同一条写入点。
    *
@@ -1225,6 +1227,26 @@ export function defineSessionsResources(
           .catch(() => state.items);
         publish(workspaceId, key);
         return aggregateSnapshot(workspaceId);
+      },
+    });
+    resource.command('export', {
+      summary: '导出会话原始 JSONL',
+      agentExposed: false,
+      args: {
+        id: { type: 'string' },
+        path: { type: 'string' },
+      },
+      run: async (input) => {
+        const file = String(input.id ?? input.path ?? '');
+        if (!file) throw new CallFailure('invalid', '缺少会话文件');
+        checkSession(file);
+        if (!existsSync(file)) {
+          throw new CallFailure('not_found', '会话文件不存在');
+        }
+        const target = await port.exportSession(file);
+        return target
+          ? { cancelled: false, path: target }
+          : { cancelled: true };
       },
     });
     resource.command('setTaskTags', {

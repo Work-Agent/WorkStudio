@@ -81,7 +81,7 @@ export const DEFAULT_SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'sessions',
     label: '会话历史',
-    desc: '会话列表 · 切换 · 删除与停止',
+    desc: '会话列表 · 切换 · 导出与删除',
     icon: 'messages',
   },
   {
