@@ -38,6 +38,7 @@ import type {
 } from '../../../../shared/types.ts';
 import { failureCode } from '../reports.ts';
 import { EventBridge } from './event-bridge.ts';
+import { createHttpTraceExtension } from './http-trace.ts';
 import { SettingsService } from './config-service.ts';
 import { loadedResources } from './resources-view.ts';
 import { listSessions } from './session-list.ts';
@@ -817,10 +818,13 @@ export class SessionAgent {
     return async ({ cwd, sessionManager }) => {
       const workspaceId = this.options.workspaceId ?? workspaceIdOf(cwd);
       const settingsManager = this.app.settingsManagerFor(workspaceId);
-      const extensionFactories = this.app.extensionFactoriesFor(
-        workspaceId,
-        () => this.sessionKey,
-      );
+      const tracesDir = this.options.storage.tracesDir(workspaceId);
+      const extensionFactories = [
+        ...this.app.extensionFactoriesFor(workspaceId, () => this.sessionKey),
+        createHttpTraceExtension(() =>
+          join(tracesDir, `${sessionManager.getSessionId()}.http.jsonl`),
+        ),
+      ];
       const additionalSkillPaths = this.app.additionalSkillPaths();
       // 保存引用：ResourceLoader 之后按这个数组 reload，不能换成新数组。
       // 即使当前为空也要传下去，让 pi 持有的就是这里的数组；否则空数组时

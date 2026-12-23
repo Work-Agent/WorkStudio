@@ -81,6 +81,8 @@ interface ModelConfig {
 
 interface SessionItem {
   path: string;
+  /** JSONL 头部的会话 id（Trace 窗口按它定位会话）。 */
+  id?: string;
   name: string;
   preview?: string;
   createdAt: number;
@@ -814,6 +816,20 @@ function SessionsCard() {
               }
             >
               重命名
+            </Button>
+            <Button
+              onClick={() => {
+                void run('shell', 'native', 'openTrace', {
+                  sessionId: session.id ?? session.path,
+                  title: session.name,
+                }).catch((error: unknown) => {
+                  window.alert(
+                    error instanceof Error ? error.message : String(error),
+                  );
+                });
+              }}
+            >
+              Trace
             </Button>
             <Button
               onClick={() => {

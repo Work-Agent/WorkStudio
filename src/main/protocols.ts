@@ -23,6 +23,7 @@ const SYSTEM_PAGES = new Set([
   'settings',
   'snapshot',
   'logs',
+  'trace',
 ]);
 
 const ASSET_EXT =

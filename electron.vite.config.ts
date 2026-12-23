@@ -149,6 +149,7 @@ export default defineConfig({
           ),
           capture: resolve(__dirname, 'src/renderer/pages/capture/index.html'),
           logs: resolve(__dirname, 'src/renderer/pages/logs/index.html'),
+          trace: resolve(__dirname, 'src/renderer/pages/trace/index.html'),
         },
       },
     },

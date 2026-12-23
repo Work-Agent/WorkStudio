@@ -38,6 +38,8 @@ export interface StorageLayout {
   workspaceBase(workspaceId: string): string;
   workspaceSettingsFile(workspaceId: string): string;
   sessionsDir(workspaceId: string): string;
+  /** 会话 Trace 侧车数据（LLM HTTP 请求 / 响应）；独立目录避免被会话扫描误认。 */
+  tracesDir(workspaceId: string): string;
   sitesDir(workspaceId: string): string;
 }
 
@@ -64,6 +66,7 @@ export function createStorageLayout(dataRoot: string): StorageLayout {
     workspaceSettingsFile: (workspaceId) =>
       join(workspacesRoot, workspaceId, 'settings.json'),
     sessionsDir: (workspaceId) => join(workspacesRoot, workspaceId, 'sessions'),
+    tracesDir: (workspaceId) => join(workspacesRoot, workspaceId, 'traces'),
     sitesDir: (workspaceId) => join(workspacesRoot, workspaceId, 'sites'),
   };
 }

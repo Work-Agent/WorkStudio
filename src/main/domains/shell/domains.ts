@@ -22,6 +22,7 @@ import { createLog } from '../../log.ts';
 import {
   groupViews,
   parsePluginUrl,
+  workUrl,
   type ViewMenuAnchor,
 } from '../../../shared/pages.ts';
 import type { Protocols } from '../../protocols.ts';
@@ -1345,6 +1346,39 @@ export function defineNativeResource(
     run: (input) => {
       host?.copyPath(String(input.ref));
       return null;
+    },
+  });
+  resource.command('openTrace', {
+    summary: '打开会话 Trace 标签页',
+    args: {
+      sessionId: { type: 'string', required: true },
+      title: { type: 'string' },
+    },
+    run: async (input, ctx) => {
+      const sessionId = String(input.sessionId ?? '').trim();
+      if (!sessionId) throw new CallFailure('invalid', '缺少会话标识');
+      const windowId = activeWindowId(registry, ctx.origin);
+      if (!windowId) throw new CallFailure('failed', '没有活动窗口');
+      const name = typeof input.title === 'string' ? input.title.trim() : '';
+      const result = await registry.dispatchCommand(
+        { domain: 'shell', resource: `${windowId}/views` },
+        'open',
+        {
+          id: `trace:${sessionId}`,
+          type: 'page',
+          title: name ? `Trace · ${name}` : '会话 Trace',
+          url: `${workUrl('trace')}?session=${encodeURIComponent(sessionId)}`,
+        },
+        {
+          origin: ctx.origin,
+          changed: (ref, type) => registry.changed(ref, type),
+          log: createLog('trace'),
+        },
+      );
+      if (!result.ok) {
+        throw new CallFailure(result.error.code, result.error.message);
+      }
+      return result.data;
     },
   });
   resource.command('popupMenu', {

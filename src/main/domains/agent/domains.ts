@@ -40,6 +40,7 @@ import type {
   PiEventFrame,
   ProviderInfoView,
   SessionMeta,
+  SessionTrace,
 } from '../../../shared/types.ts';
 import { isPluginManagementPage } from '../../../shared/pages.ts';
 import type {
@@ -348,6 +349,10 @@ export interface SessionsPort {
   allowAttachment(workspaceId: string, path: string): void;
   /** 导出原始会话 JSONL：弹保存对话框并原样拷贝；用户取消返回 null。 */
   exportSession(path: string): Promise<string | null>;
+  /** 读取会话 Trace（按原始 JSONL 条目平铺，附带 LLM HTTP 侧车记录）。 */
+  readTrace(workspaceId: string, path: string, name?: string): SessionTrace;
+  /** 读取会话 Trace 当前修订指纹，供页面轮询判断是否需要重读。 */
+  readTraceRevision(workspaceId: string, path: string): string;
   /**
    * 发消息时随带的技能选择：与 `agent/skills setActive` 走同一条写入点。
    *
@@ -1247,6 +1252,46 @@ export function defineSessionsResources(
         return target
           ? { cancelled: false, path: target }
           : { cancelled: true };
+      },
+    });
+    resource.command('trace', {
+      summary: '读取会话 Trace',
+      agentExposed: false,
+      args: {
+        id: { type: 'string', required: true },
+      },
+      run: (input) => {
+        const key = String(input.id ?? '').trim();
+        if (!key) throw new CallFailure('invalid', '缺少会话标识');
+        const item = state.items.find(
+          (entry) => entry.id === key || entry.path === key,
+        );
+        const file = item?.path ?? key;
+        checkSession(file);
+        if (!existsSync(file)) {
+          throw new CallFailure('not_found', '会话文件不存在');
+        }
+        return port.readTrace(workspaceId, file, item?.name);
+      },
+    });
+    resource.command('traceRevision', {
+      summary: '读取会话 Trace 文件修订',
+      agentExposed: false,
+      args: {
+        id: { type: 'string', required: true },
+      },
+      run: (input) => {
+        const key = String(input.id ?? '').trim();
+        if (!key) throw new CallFailure('invalid', '缺少会话标识');
+        const item = state.items.find(
+          (entry) => entry.id === key || entry.path === key,
+        );
+        const file = item?.path ?? key;
+        checkSession(file);
+        if (!existsSync(file)) return { revision: '' };
+        return {
+          revision: port.readTraceRevision(workspaceId, file),
+        };
       },
     });
     resource.command('setTaskTags', {

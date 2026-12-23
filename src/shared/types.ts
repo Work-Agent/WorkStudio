@@ -183,6 +183,8 @@ export interface LoadedResourcesView {
 /** Session 元数据（来自会话索引 / JSONL 落盘）。 */
 export type SessionMeta = {
   path: string;
+  /** JSONL 头部的会话 id（Trace 窗口按它定位会话）。 */
+  id?: string;
   name: string;
   createdAt: number;
   updatedAt?: number;
@@ -218,6 +220,146 @@ export type ParsedMessage = {
   /** pi JSONL 消息条目 id；用于从该消息 fork。 */
   entryId?: string;
   blocks: ParsedBlock[];
+};
+
+/** 会话 Trace 的 token 与费用汇总。 */
+export type TraceUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+  totalTokens: number;
+  cost: number;
+};
+
+/** 会话 Trace 条目：原始 JSONL 一条一行，按文件顺序平铺。 */
+export type TraceEntry = {
+  index: number;
+  id: string;
+  parentId: string | null;
+  /** JSONL 条目的 type（message / model_change / compaction / session ...）。 */
+  type: string;
+  /** message 条目的角色（user / assistant / toolResult / system）。 */
+  role?: string;
+  timestamp: number | null;
+  label: string;
+  summary: string;
+  model?: string;
+  provider?: string;
+  stopReason?: string;
+  toolName?: string;
+  toolCallId?: string;
+  toolCallIds?: string[];
+  isError?: boolean;
+  durationMs?: number;
+  usage?: TraceUsage;
+  /** 脱敏后的原始 JSONL 条目（base64 图片数据替换为占位）。 */
+  raw: Record<string, unknown>;
+};
+
+/** 会话 Trace 统计。 */
+export type TraceStats = {
+  entries: number;
+  messages: number;
+  userMessages: number;
+  assistantMessages: number;
+  toolResults: number;
+  systemMessages: number;
+  toolCalls: number;
+  toolErrors: number;
+  tokens: TraceUsage;
+  durationMs: number;
+};
+
+export type TraceHttpContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'toolCall'; name: string; input: unknown };
+
+/** 从原始流事件还原出的最终模型响应。 */
+export type TraceHttpFinalResponse = {
+  responseId?: string;
+  stopReason?: string;
+  model?: string;
+  content: TraceHttpContentBlock[];
+  usage?: unknown;
+  error?: string;
+};
+
+/** 一次 LLM HTTP 调用的原始请求 / 响应记录（provider 层捕获）。 */
+export type TraceHttpExchange = {
+  id: string;
+  /** 发起请求的时间戳（毫秒）。 */
+  timestamp: number;
+  /** 请求耗时（毫秒）。 */
+  durationMs: number | null;
+  provider?: string;
+  api?: string;
+  model?: string;
+  baseUrl?: string;
+  /** 请求头（凭证类字段已脱敏）。 */
+  requestHeaders?: Record<string, string>;
+  /** 请求体（图片 base64 已替换为占位）。 */
+  requestBody?: unknown;
+  status?: number;
+  /** 响应头（set-cookie 等已脱敏）。 */
+  responseHeaders?: Record<string, string>;
+  /** provider 原始流事件（规范化前）。 */
+  stream: unknown[];
+  /** 流事件超过上限被截断。 */
+  streamTruncated?: boolean;
+  /** 从流事件提取的响应文本（供搜索与摘要）。 */
+  responseText?: string;
+  /** 从流事件还原的最终响应（文本 / 思考 / 工具调用）。 */
+  finalResponse?: TraceHttpFinalResponse;
+  /** 把全部流式事件组装成完整的非流式响应 JSON 体。 */
+  responseBody?: unknown;
+  responseId?: string;
+  stopReason?: string;
+  error?: string;
+};
+
+/** 会话 JSONL 文件中的一行（未加工的文件视角）。 */
+export type TraceJsonlLine = {
+  /** 文件行号，从 1 开始（空行也占行号）。 */
+  line: number;
+  /** 解析成功时对应的条目索引。 */
+  entryIndex?: number;
+  /** 条目 type；解析失败时为 unknown。 */
+  type: string;
+  /** message 条目的角色。 */
+  role?: string;
+  id?: string;
+  parentId?: string;
+  /** 原始行字节数。 */
+  bytes: number;
+  /** 单行 JSON 文本（图片 base64 已脱敏）；解析失败时保留原文。 */
+  raw: string;
+  /** 解析失败原因。 */
+  error?: string;
+};
+
+/** 会话 Trace 快照。 */
+export type SessionTrace = {
+  sessionId: string;
+  title: string;
+  cwd: string;
+  version: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  durationMs: number;
+  leafId: string | null;
+  entries: TraceEntry[];
+  stats: TraceStats;
+  /** 无法解析的 JSONL 行数。 */
+  skippedLines: number;
+  /** JSONL 文件逐行内容（含解析失败的行）。 */
+  jsonl: TraceJsonlLine[];
+  /** 会话文件与 HTTP 侧车的修订指纹（mtime / size），用于增量刷新检测。 */
+  revision: string;
+  /** 原始 LLM HTTP 请求 / 响应（按调用顺序）。 */
+  http: TraceHttpExchange[];
 };
 
 // ─── 用户操作状态（UiState，主进程 ui-state.json 持久化） ─────

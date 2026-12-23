@@ -55,6 +55,7 @@ import {
 } from './runtime/session-agents.ts';
 import { SessionAgent } from './runtime/session-agent.ts';
 import { readSessionMeta } from './runtime/session-index.ts';
+import { buildSessionTrace, traceRevision } from './runtime/session-trace.ts';
 import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
 import {
@@ -351,6 +352,10 @@ export class AgentModule implements DomainModule {
       allowAttachment: (workspaceId, path) =>
         this.allowAttachment(workspaceId, path),
       exportSession: (path) => this.exportSession(path),
+      readTrace: (workspaceId, path, name) =>
+        buildSessionTrace(path, name, this.storage.tracesDir(workspaceId)),
+      readTraceRevision: (workspaceId, path) =>
+        traceRevision(path, this.storage.tracesDir(workspaceId)),
       activateSkills: (names) => this.activateSkills(names),
     };
   }

@@ -13,6 +13,7 @@ export async function listSessions(
       const meta = readSessionMeta(info.path);
       return {
         path: info.path,
+        ...(meta.id ? { id: meta.id } : {}),
         name: info.name ?? meta.name,
         createdAt: info.created.getTime(),
         updatedAt: meta.updatedAt ?? info.created.getTime(),

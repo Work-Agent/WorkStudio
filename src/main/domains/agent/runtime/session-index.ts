@@ -188,10 +188,18 @@ function readFirstUserMessage(entries: JsonlEntry[]): string {
 /** 会话文件 → UI 元数据。 */
 export function readSessionMeta(path: string): SessionMeta {
   const entries = readEntries(path);
+  let id: string | undefined;
   let createdAt = 0;
   let name: string | undefined;
   let messageCount = 0;
   for (const entry of entries) {
+    if (
+      entry.type === 'session' &&
+      typeof entry.id === 'string' &&
+      entry.id.trim()
+    ) {
+      id = entry.id;
+    }
     createdAt ||= Number(entry.timestamp ?? 0);
     if (entry.type === 'session_info' && typeof entry.name === 'string')
       name = entry.name;
@@ -220,6 +228,7 @@ export function readSessionMeta(path: string): SessionMeta {
   const tokens = readSessionTokens(path);
   return {
     path,
+    ...(id ? { id } : {}),
     name: name ?? fallback,
     createdAt,
     ...(typeof updatedAt === 'number' ? { updatedAt } : {}),
