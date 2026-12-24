@@ -75,6 +75,14 @@ export interface UserPreferences {
   showActivity: boolean;
   /** 网页写入类操作前是否弹出确认卡；默认开启，关闭即全部允许。 */
   webActionConfirm: boolean;
+  /** 任务完成时提醒；默认开启。 */
+  taskNotifyDone: boolean;
+  /** 任务失败时提醒；默认开启。 */
+  taskNotifyFailed: boolean;
+  /** 任务提醒时播放提示音；默认开启。 */
+  taskNotifySound: boolean;
+  /** 任务提醒时弹出系统通知；默认开启。 */
+  taskNotifySystem: boolean;
 }
 
 function clampInt(
@@ -202,6 +210,10 @@ export function readUserPreferences(layout: StorageLayout): UserPreferences {
     webSearch: parseWebSearchPreferences(raw['webSearch']),
     showActivity: raw['showActivity'] === true,
     webActionConfirm: raw['webActionConfirm'] !== false,
+    taskNotifyDone: raw['taskNotifyDone'] !== false,
+    taskNotifyFailed: raw['taskNotifyFailed'] !== false,
+    taskNotifySound: raw['taskNotifySound'] !== false,
+    taskNotifySystem: raw['taskNotifySystem'] !== false,
   };
 }
 

@@ -76,6 +76,12 @@ export async function bootstrapNext(
   });
   // 在 Electron 初始化 Safe Storage 前指定运行档名称。
   electronApp.setName(profile.name);
+  // Windows 系统通知按 AppUserModelID 归属应用，必须与打包配置的 appId 一致。
+  if (process.platform === 'win32') {
+    electronApp.setAppUserModelId(
+      profile.dev ? 'com.qingo.workstudio.dev' : 'com.qingo.workstudio',
+    );
+  }
   mkdirSync(join(profile.dir, 'logs'), { recursive: true });
   electronApp.setPath('userData', profile.dir);
   // 日志跟档走，不落系统级的 `~/Library/Logs/<app>`。

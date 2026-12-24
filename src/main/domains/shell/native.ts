@@ -9,12 +9,15 @@ import type { PluginViewCloseReason } from '@work-studio/sdk';
 import {
   BRIDGE_CHANNELS,
   FOCUS_WORKSPACE_SEARCH,
+  TASK_REMINDER_SOUND,
+  type TaskReminderSoundDetail,
 } from '../../../shared/channels.ts';
 import {
   BrowserWindow,
   Menu,
   View,
   WebContentsView,
+  app,
   clipboard,
   dialog,
   nativeTheme,
@@ -898,6 +901,43 @@ export class ShellHost {
     if (!shell || shell.isDestroyed()) return;
     shell.focus();
     shell.send(FOCUS_WORKSPACE_SEARCH);
+  }
+
+  /** 任一应用窗口正处于前台：任务提醒据此避免打扰正在看的用户。 */
+  hasFocusedWindow(): boolean {
+    for (const { window } of this.windows.values()) {
+      if (!window.isDestroyed() && window.isFocused()) return true;
+    }
+    return false;
+  }
+
+  /** 任务结果提示音：只发给活动窗口壳层，多工作区窗口不会重复响。 */
+  playReminderSound(outcome: TaskReminderSoundDetail['outcome']): boolean {
+    const active = this.activeWindowEntry()?.shell.webContents;
+    const target =
+      active && !active.isDestroyed()
+        ? active
+        : [...this.windows.values()]
+            .map(({ shell }) => shell.webContents)
+            .find((contents) => !contents.isDestroyed());
+    if (!target) return false;
+    target.send(TASK_REMINDER_SOUND, { outcome });
+    return true;
+  }
+
+  /** 点击系统通知：唤起任务所在工作区，窗口不存在时回到当前窗口。 */
+  revealWorkspace(workspaceId: string): void {
+    const id = this.windows.has(workspaceId)
+      ? workspaceId
+      : (this.activeWindow() ?? this.windows.keys().next().value ?? null);
+    if (!id) return;
+    const window = this.windows.get(id)?.window;
+    if (!window || window.isDestroyed()) return;
+    // macOS 应用被隐藏（Cmd+H）时先让应用重新可见，再展示窗口。
+    if (process.platform === 'darwin') app.show();
+    if (window.isMinimized()) window.restore();
+    if (!window.isVisible()) window.show();
+    this.focusWindow(id);
   }
 
   activeContentWebContents(): WebContents | null {

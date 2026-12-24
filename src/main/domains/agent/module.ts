@@ -27,6 +27,7 @@ import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { ToolSurface } from './tools.ts';
 import type { SecretVault } from '../../platform/vault.ts';
+import type { TaskNotifier } from '../../platform/task-notify.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import { readJson, writeJson } from '../../platform/json.ts';
 import type { SettingsManager } from '@earendil-works/pi-coding-agent';
@@ -180,6 +181,8 @@ export class AgentModule implements DomainModule {
     private readonly openUrl?: OpenAuthorizationPage,
     /** 命令授权存储：设置页的授权列表与撤销入口。 */
     private readonly commandGrants?: CommandGrantStore,
+    /** 任务收尾提醒（系统通知 + 提示音），由组合根注入。 */
+    private readonly notifyTask?: TaskNotifier,
   ) {
     this.reports = new TitanReports(
       storage.dataRoot,
@@ -357,6 +360,9 @@ export class AgentModule implements DomainModule {
       readTraceRevision: (workspaceId, path) =>
         traceRevision(path, this.storage.tracesDir(workspaceId)),
       activateSkills: (names) => this.activateSkills(names),
+      notifyTask: (workspaceId, outcome, title, error) => {
+        this.notifyTask?.({ workspaceId, outcome, title, error });
+      },
     };
   }
 

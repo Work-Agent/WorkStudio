@@ -22,3 +22,10 @@ export function workspaceIdOfArgv(
 }
 
 export const FOCUS_WORKSPACE_SEARCH = 'workstudio:focus-workspace-search';
+
+/** 任务结果提示音：主进程 → 活动窗口壳层，由渲染进程合成并播放一次。 */
+export const TASK_REMINDER_SOUND = 'workstudio:task-reminder-sound';
+
+export interface TaskReminderSoundDetail {
+  outcome: 'done' | 'failed';
+}

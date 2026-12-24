@@ -15,6 +15,7 @@ import type { WebCache } from './transport/web-cache.ts';
 import { BrowserCapability } from './domains/browser/capability.ts';
 import { WebCapability, configureWebSearch } from './domains/web/capability.ts';
 import { readUserPreferences } from './platform/preferences.ts';
+import { createTaskNotifier } from './platform/task-notify.ts';
 import { BrowserModule } from './domains/browser/module.ts';
 import { AgentModule } from './domains/agent/module.ts';
 import type { OpenAuthorizationPage } from './domains/agent/runtime/page-login.ts';
@@ -258,6 +259,7 @@ export function registerSystemModules(
     options.plugins,
     createPageOpener(registry, options.shellHost),
     commandGrants,
+    createTaskNotifier(registry, options.shellHost),
   );
   registry.registerModule(agent);
   // 技能层是插件引擎命令的开关：技能未选中时，它的域不进命令表也拒绝执行。

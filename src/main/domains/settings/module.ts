@@ -188,6 +188,10 @@ export class SettingsModule implements DomainModule {
     this.preferences.webSearch = preferences.webSearch;
     this.preferences.showActivity = preferences.showActivity;
     this.preferences.webActionConfirm = preferences.webActionConfirm;
+    this.preferences.taskNotifyDone = preferences.taskNotifyDone;
+    this.preferences.taskNotifyFailed = preferences.taskNotifyFailed;
+    this.preferences.taskNotifySound = preferences.taskNotifySound;
+    this.preferences.taskNotifySystem = preferences.taskNotifySystem;
 
     const initial = registry.snapshot({
       domain: 'workspace',
@@ -289,6 +293,10 @@ export class SettingsModule implements DomainModule {
     this.preferences.webSearch = DEFAULT_WEB_SEARCH;
     this.preferences.showActivity = false;
     this.preferences.webActionConfirm = true;
+    this.preferences.taskNotifyDone = true;
+    this.preferences.taskNotifyFailed = true;
+    this.preferences.taskNotifySound = true;
+    this.preferences.taskNotifySystem = true;
     this.updates.status = 'idle';
     this.updates.version = null;
     this.updates.progress = 0;

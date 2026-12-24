@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { bindTitlebarInsets } from './components/titlebar/windowControls.ts';
+import { bindTaskReminderSound } from './task-reminder-sound.ts';
 import { initAppScope } from '../../shared/api/appScope.ts';
 import { initPathDisplay } from '../../shared/api/pathDisplay.ts';
 import '../../shared/styles/index.css';
@@ -14,6 +15,7 @@ async function bootstrap(): Promise<void> {
     await initAppScope();
     await initPathDisplay();
     bindTitlebarInsets();
+    bindTaskReminderSound();
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
         <App />

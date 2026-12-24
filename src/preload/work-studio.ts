@@ -14,6 +14,7 @@ import type {
 import {
   BRIDGE_CHANNELS,
   FOCUS_WORKSPACE_SEARCH,
+  TASK_REMINDER_SOUND,
   workspaceIdOfArgv,
 } from '../shared/channels.ts';
 
@@ -158,4 +159,14 @@ contextBridge.exposeInMainWorld('workStudio', bridge);
 
 ipcRenderer.on(FOCUS_WORKSPACE_SEARCH, () => {
   window.dispatchEvent(new Event(FOCUS_WORKSPACE_SEARCH));
+});
+
+ipcRenderer.on(TASK_REMINDER_SOUND, (_event, detail: unknown) => {
+  const outcome =
+    (detail as { outcome?: unknown } | null)?.outcome === 'failed'
+      ? 'failed'
+      : 'done';
+  window.dispatchEvent(
+    new CustomEvent(TASK_REMINDER_SOUND, { detail: { outcome } }),
+  );
 });

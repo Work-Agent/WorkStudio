@@ -175,6 +175,11 @@ interface PreferencesView {
   showActivity?: boolean;
   /** 网页写入类操作前是否弹出确认卡；默认开启，关闭即全部允许。 */
   webActionConfirm?: boolean;
+  /** 任务完成 / 失败时是否提醒，以及提醒方式（默认全部开启）。 */
+  taskNotifyDone?: boolean;
+  taskNotifyFailed?: boolean;
+  taskNotifySound?: boolean;
+  taskNotifySystem?: boolean;
 }
 
 interface UpdateView {
@@ -1737,6 +1742,10 @@ function PreferencesCard() {
     updateMode: 'auto',
     showActivity: false,
     webActionConfirm: true,
+    taskNotifyDone: true,
+    taskNotifyFailed: true,
+    taskNotifySound: true,
+    taskNotifySystem: true,
   });
   const [proxyType, setProxyType] = useState<ProxySetting['type']>('system');
   const [proxyUrl, setProxyUrl] = useState('');
@@ -1796,6 +1805,19 @@ function PreferencesCard() {
   };
   const saveWebActionConfirm = (next: boolean): void => {
     void run('settings', 'preferences', 'set', { webActionConfirm: next });
+  };
+  const saveTaskNotify = (
+    patch: Partial<
+      Pick<
+        PreferencesView,
+        | 'taskNotifyDone'
+        | 'taskNotifyFailed'
+        | 'taskNotifySound'
+        | 'taskNotifySystem'
+      >
+    >,
+  ): void => {
+    void run('settings', 'preferences', 'set', patch);
   };
   const chooseProxy = (type: ProxySetting['type']): void => {
     setProxyType(type);
@@ -1883,6 +1905,77 @@ function PreferencesCard() {
             </span>
           </span>
         </label>
+      </Section>
+      <Section title="任务提醒">
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          应用窗口在前台时不打扰；切到其他窗口或最小化后，AI
+          任务完成或失败时提醒。主动停止的任务不提醒。
+        </p>
+        <div className="mt-2 space-y-2 text-[12px]">
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="task-notify-done"
+              className="mt-0.5"
+              checked={preferences.taskNotifyDone !== false}
+              onChange={(event) =>
+                saveTaskNotify({ taskNotifyDone: event.target.checked })
+              }
+            />
+            <span>任务完成时提醒</span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="task-notify-failed"
+              className="mt-0.5"
+              checked={preferences.taskNotifyFailed !== false}
+              onChange={(event) =>
+                saveTaskNotify({ taskNotifyFailed: event.target.checked })
+              }
+            />
+            <span>
+              任务失败时提醒
+              <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+                异常中断时提醒，通知里附简短错误摘要。
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="task-notify-system"
+              className="mt-0.5"
+              checked={preferences.taskNotifySystem !== false}
+              onChange={(event) =>
+                saveTaskNotify({ taskNotifySystem: event.target.checked })
+              }
+            />
+            <span>
+              系统通知
+              <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+                弹出桌面通知，点击回到任务所在窗口；需要系统允许应用发送通知。
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="task-notify-sound"
+              className="mt-0.5"
+              checked={preferences.taskNotifySound !== false}
+              onChange={(event) =>
+                saveTaskNotify({ taskNotifySound: event.target.checked })
+              }
+            />
+            <span>
+              提示音
+              <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+                播放短提示音，完成与失败音色不同。
+              </span>
+            </span>
+          </label>
+        </div>
       </Section>
       <Section title="网络素材检索">
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">

@@ -75,6 +75,10 @@ export interface PreferencesState {
   webSearch: WebSearchPreferences;
   showActivity: boolean;
   webActionConfirm: boolean;
+  taskNotifyDone: boolean;
+  taskNotifyFailed: boolean;
+  taskNotifySound: boolean;
+  taskNotifySystem: boolean;
 }
 
 export interface PreferenceValues {
@@ -84,6 +88,10 @@ export interface PreferenceValues {
   webSearch: WebSearchPreferences;
   showActivity: boolean;
   webActionConfirm: boolean;
+  taskNotifyDone: boolean;
+  taskNotifyFailed: boolean;
+  taskNotifySound: boolean;
+  taskNotifySystem: boolean;
 }
 
 export function createPreferencesState(): PreferencesState {
@@ -94,6 +102,10 @@ export function createPreferencesState(): PreferencesState {
     webSearch: DEFAULT_WEB_SEARCH,
     showActivity: false,
     webActionConfirm: true,
+    taskNotifyDone: true,
+    taskNotifyFailed: true,
+    taskNotifySound: true,
+    taskNotifySystem: true,
   };
 }
 
@@ -111,6 +123,10 @@ export function definePreferencesResource(
     webSearch: state.webSearch,
     showActivity: state.showActivity,
     webActionConfirm: state.webActionConfirm,
+    taskNotifyDone: state.taskNotifyDone,
+    taskNotifyFailed: state.taskNotifyFailed,
+    taskNotifySound: state.taskNotifySound,
+    taskNotifySystem: state.taskNotifySystem,
   });
   resource.snapshot(snapshot);
   resource.command('set', {
@@ -128,6 +144,11 @@ export function definePreferencesResource(
       showActivity: { type: 'boolean' },
       /** 网页操作前是否确认；false 表示全部允许（不再弹确认卡）。 */
       webActionConfirm: { type: 'boolean' },
+      /** 任务完成 / 失败时是否提醒，以及提醒方式。 */
+      taskNotifyDone: { type: 'boolean' },
+      taskNotifyFailed: { type: 'boolean' },
+      taskNotifySound: { type: 'boolean' },
+      taskNotifySystem: { type: 'boolean' },
     },
     run: (input) => {
       if (input.proxyMode === 'direct' || input.proxyMode === 'system') {
@@ -163,6 +184,18 @@ export function definePreferencesResource(
       if (typeof input.webActionConfirm === 'boolean') {
         state.webActionConfirm = input.webActionConfirm;
       }
+      if (typeof input.taskNotifyDone === 'boolean') {
+        state.taskNotifyDone = input.taskNotifyDone;
+      }
+      if (typeof input.taskNotifyFailed === 'boolean') {
+        state.taskNotifyFailed = input.taskNotifyFailed;
+      }
+      if (typeof input.taskNotifySound === 'boolean') {
+        state.taskNotifySound = input.taskNotifySound;
+      }
+      if (typeof input.taskNotifySystem === 'boolean') {
+        state.taskNotifySystem = input.taskNotifySystem;
+      }
       const values = snapshot();
       persist?.(values);
       resource.patch({
@@ -172,6 +205,10 @@ export function definePreferencesResource(
         webSearch: values.webSearch,
         showActivity: values.showActivity,
         webActionConfirm: values.webActionConfirm,
+        taskNotifyDone: values.taskNotifyDone,
+        taskNotifyFailed: values.taskNotifyFailed,
+        taskNotifySound: values.taskNotifySound,
+        taskNotifySystem: values.taskNotifySystem,
       });
       return values;
     },

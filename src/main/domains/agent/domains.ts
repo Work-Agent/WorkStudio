@@ -360,6 +360,13 @@ export interface SessionsPort {
    * 只靠 UI 点「技能」菜单的话，直接发消息的用户永远拿不到插件引擎命令。
    */
   activateSkills?(names: readonly string[]): Promise<void>;
+  /** 一轮任务收尾（完成 / 失败）后的提醒出口；用户主动停止不回调。 */
+  notifyTask?(
+    workspaceId: string,
+    outcome: 'done' | 'failed',
+    title: string,
+    error: string | null,
+  ): void;
 }
 
 /** Ask Card 的结算端口：宿主实现（runtime/ask-host.ts）。 */
@@ -421,6 +428,18 @@ export function defineSessionsResources(
   };
 
   const activity = domain.resource('activity');
+  const taskTitleOf = (
+    state: SessionsState,
+    key: string,
+    task: SessionTask,
+  ): string => {
+    const name = state.items.find(
+      (item) => encodeURIComponent(item.path) === key,
+    )?.name;
+    return name && name !== '新任务'
+      ? name
+      : task.request.trim().split('\n')[0]?.slice(0, 60) || 'AI 任务';
+  };
   const collectActivity = (): WorkspaceActivity[] => {
     const rows: WorkspaceActivity[] = [];
     for (const [workspaceId, state] of states) {
@@ -434,17 +453,11 @@ export function defineSessionsResources(
             : ask && state.current === key
               ? 'ask'
               : task.status;
-        const name = state.items.find(
-          (item) => encodeURIComponent(item.path) === key,
-        )?.name;
         rows.push({
           workspaceId,
           taskId: task.id,
           status,
-          title:
-            name && name !== '新任务'
-              ? name
-              : task.request.trim().split('\n')[0]?.slice(0, 60) || 'AI 任务',
+          title: taskTitleOf(state, key, task),
         });
       }
     }
@@ -654,6 +667,7 @@ export function defineSessionsResources(
     };
     entry.task = task;
     publish(workspaceId, agent.sessionKey);
+    let outcome: 'done' | 'failed' | null = null;
     try {
       // 技能选择先落地：这一轮的 system prompt 需要技能文档。
       await applyPromptSkills(input);
@@ -665,17 +679,27 @@ export function defineSessionsResources(
       if (task.status === 'running') {
         task.status = agent.getSnapshot().isStreaming ? 'unconfirmed' : 'done';
         task.stage = task.status === 'done' ? '本轮结束' : '等待执行结果';
+        if (task.status === 'done') outcome = 'done';
       }
     } catch (error) {
       if (task.status !== 'running') throw error;
       task.status = 'failed';
       task.error = error instanceof Error ? error.message : String(error);
       task.stage = '本轮失败';
+      outcome = 'failed';
       throw error;
     } finally {
       // 刷新列表投影：首条消息写入的会话名与最新预览要回到会话标签上。
       state.items = await port.listItems(workspaceId).catch(() => state.items);
       publish(workspaceId, agent.sessionKey);
+      if (outcome) {
+        port.notifyTask?.(
+          workspaceId,
+          outcome,
+          taskTitleOf(state, agent.sessionKey, task),
+          task.error,
+        );
+      }
     }
   };
   const abortSession = async (agent: SessionAgent, input: CommandInput) => {
