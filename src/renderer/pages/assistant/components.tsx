@@ -1,5 +1,6 @@
 /** 助手视图的消息行与浮动缩放把手。 */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookmarkCheck,
   ArrowRight,
@@ -9,8 +10,11 @@ import {
   CornerDownLeft,
   FileText,
   MoveDiagonal2,
+  X,
 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
+import { notifyError } from '../../shared/domains/notices.ts';
+import { openResourceNode } from '../../shared/domains/resources.ts';
 import { assessmentBubble } from './assessment-prompt.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
@@ -183,6 +187,81 @@ function splitAttachments(text: string): {
   return { body: body.join('\n').trim(), files };
 }
 
+/** 历史附件走宿主资源打开链路，由认领该 ref 的插件打开文件。 */
+function openAttachment(file: { name: string; ref: string }): void {
+  void openResourceNode({
+    key: file.ref,
+    type: 'file',
+    title: file.name,
+    meta: { ref: file.ref },
+  }).catch((error: unknown) =>
+    notifyError(error instanceof Error ? error.message : String(error), 'open'),
+  );
+}
+
+/** 对话图片：点击打开大图预览，Esc / 点遮罩 / 关闭按钮退出。 */
+function PreviewableImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string;
+  alt: string;
+  className: string;
+}) {
+  const [previewing, setPreviewing] = useState(false);
+  useEffect(() => {
+    if (!previewing) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setPreviewing(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewing]);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setPreviewing(true)}
+        title="点击预览图片"
+        aria-label={`预览${alt}`}
+        className="block max-w-full cursor-zoom-in rounded focus-visible:ring-2 focus-visible:ring-[#4F6BED]"
+      >
+        <img src={src} alt={alt} className={className} />
+      </button>
+      {previewing &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="图片预览"
+            data-testid="image-preview"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-8"
+            onClick={() => setPreviewing(false)}
+          >
+            <img
+              src={src}
+              alt={alt}
+              className="max-h-full max-w-full rounded object-contain shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            />
+            <button
+              type="button"
+              onClick={() => setPreviewing(false)}
+              aria-label="关闭图片预览"
+              className="absolute right-4 top-4 grid size-8 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 export function MessageRow({
   message,
   onFork,
@@ -216,7 +295,7 @@ export function MessageRow({
       <div className="flex justify-end">
         <div className="max-w-[93%] rounded-[14px] rounded-br-[4px] bg-[#eef1f7] dark:bg-[#2a2d2e] text-[14px] leading-[1.75] text-slate-800 dark:text-zinc-100 px-3.5 py-2.5 space-y-1">
           {images.map((image, index) => (
-            <img
+            <PreviewableImage
               key={`image-${index}`}
               src={`data:${image.mimeType};base64,${image.data}`}
               alt={`图片 ${index + 1}`}
@@ -226,14 +305,16 @@ export function MessageRow({
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {files.map((file) => (
-                <span
+                <button
                   key={file.ref}
+                  type="button"
                   title={file.ref}
-                  className="inline-flex max-w-[220px] items-center gap-1 rounded border border-zinc-200 bg-white px-1.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-600 dark:bg-[#1f2223] dark:text-zinc-300"
+                  onClick={() => openAttachment(file)}
+                  className="inline-flex max-w-[220px] cursor-pointer items-center gap-1 rounded border border-zinc-200 bg-white px-1.5 py-1 text-[11px] text-zinc-600 hover:border-[#4F6BED]/50 hover:text-[#405dde] focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-600 dark:bg-[#1f2223] dark:text-zinc-300 dark:hover:text-[#a9b7ff]"
                 >
-                  <FileText size={12} className="shrink-0" />
+                  <FileText size={12} className="shrink-0" aria-hidden />
                   <span className="truncate">{file.name}</span>
-                </span>
+                </button>
               ))}
             </div>
           )}
@@ -307,7 +388,7 @@ export function MessageRow({
         }
         if (block.type === 'image') {
           return (
-            <img
+            <PreviewableImage
               key={i}
               src={`data:${block.mimeType};base64,${block.data}`}
               alt={`图片 ${i + 1}`}
