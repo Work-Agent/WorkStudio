@@ -7,13 +7,7 @@
 
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import {
-  app as electronApp,
-  BrowserWindow,
-  dialog,
-  nativeImage,
-  session,
-} from 'electron';
+import { app as electronApp, dialog, nativeImage, session } from 'electron';
 import { PRODUCT_NAME } from '../shared/product.ts';
 import { NextApp } from './app.ts';
 import {
@@ -26,6 +20,7 @@ import { createStorageLayout } from './platform/paths.ts';
 import { readAppFlavor, resolveProfile } from './platform/profile.ts';
 import { registerSchemes, serveProtocols } from './protocols.ts';
 import { installApplicationMenu } from './platform/menu.ts';
+import { installBackgroundTray } from './platform/tray.ts';
 import type { ShellHostOptions } from './domains/shell/native.ts';
 
 export interface BootstrapOptions {
@@ -144,15 +139,28 @@ export async function bootstrapNext(
   serveProtocols(session.defaultSession, app.protocols);
   await app.start();
   installApplicationMenu(app.shellHost, appDisplayName);
+  app.shellHost?.setRevealHandler((workspaceId) =>
+    app.reopenWorkspaceWindow(workspaceId),
+  );
 
   electronApp.on('second-instance', () => void activateOrReopen(app));
   electronApp.on('activate', () => void activateOrReopen(app));
   electronApp.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') electronApp.quit();
+    // 订阅但不清空：主进程常驻，后台任务、提醒与托盘都靠它活着；
+    // 真正退出走应用菜单 / 托盘菜单的系统退出（before-quit）。
   });
   electronApp.on('before-quit', () => {
+    app.shellHost?.prepareQuit();
     void app.stop();
   });
+  if (process.platform !== 'darwin') {
+    const disposeTray = installBackgroundTray({
+      appName: appDisplayName,
+      onOpen: () => void activateOrReopen(app),
+      onQuit: () => electronApp.quit(),
+    });
+    if (disposeTray) electronApp.once('will-quit', disposeTray);
+  }
 
   return { app, dataRoot };
 }
@@ -170,29 +178,17 @@ function applyDevDockIcon(): void {
 }
 
 /**
- * Dock / 启动器再次激活：有窗口就抬到前面，没有就按当前工作区重开。
+ * Dock / 托盘 / 启动器再次激活：有工作区窗口就抬到前面，没有就按当前工作区重开。
  *
- * macOS 关掉最后一个窗口后进程按惯例继续驻留（window-all-closed 不退出），
- * 此时 `activate` 只是把焦点给应用；没有窗口可聚焦，点击就表现为「没反应」，
- * 用户只能手动结束进程。这里补上「重新开一扇」的语义。
+ * 主进程常驻，窗口可能只是隐藏（Windows/Linux 收进托盘）或已经关闭（macOS）；
+ * 两种情况都要能把主窗口找回来。日志窗不算工作区窗口，只有日志窗开着时也要
+ * 把主窗口找回来。
  */
 async function activateOrReopen(app: NextApp): Promise<void> {
-  // 有工作区窗口就抬到前面；日志窗不算，只有日志窗开着时也要把主窗口找回来。
-  if ((app.shellHost?.listWindows().length ?? 0) > 0) {
-    focusWindow();
-    return;
-  }
+  if (app.shellHost?.revealActiveWindow() === true) return;
   // 新窗口在首屏加载完成后自己显示（openWindow 的既有逻辑），
   // 这里提前 show 会先闪一帧空白底。
   await app.reopenWorkspaceWindow();
-}
-
-function focusWindow(): void {
-  const window = BrowserWindow.getAllWindows()[0];
-  if (!window) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
 }
 
 function applyRemoteDebugging(port: string | undefined): void {

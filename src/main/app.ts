@@ -530,20 +530,28 @@ export class NextApp {
   }
 
   /**
-   * 关掉最后一个窗口后（macOS 进程仍驻留）再次激活应用：按当前工作区重开窗口。
-   * 没有当前工作区时什么也不做。
+   * 窗口已关闭但进程仍驻留时按工作区重开（缺省用当前工作区）：
+   * 供 Dock / 托盘恢复与通知点击使用。没有可用工作区时什么也不做。
    */
-  async reopenWorkspaceWindow(): Promise<boolean> {
+  async reopenWorkspaceWindow(workspaceId?: string): Promise<boolean> {
     const snapshot = this.registry.snapshot({
       domain: 'workspace',
       resource: 'registry',
-    }) as { current?: { id?: string } | null } | null;
-    const workspaceId = snapshot?.current?.id;
-    if (!workspaceId) return false;
+    }) as {
+      current?: { id?: string } | null;
+      workspaces?: Array<{ id?: string }>;
+    } | null;
+    const requested =
+      workspaceId &&
+      snapshot?.workspaces?.some((item) => item.id === workspaceId)
+        ? workspaceId
+        : undefined;
+    const target = requested ?? snapshot?.current?.id;
+    if (!target) return false;
     const result = await this.registry.dispatchCommand(
       { domain: 'shell', resource: 'windows' },
       'open',
-      { workspaceId },
+      { workspaceId: target },
       {
         origin: { type: 'service', id: 'app' },
         changed: (ref, type) => this.registry.changed(ref, type),

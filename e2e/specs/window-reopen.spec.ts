@@ -3,7 +3,7 @@ import { closeApp, launchApp, shellWindow } from '../support/fixtures.ts';
 
 /**
  * macOS 关掉最后一个窗口后进程按惯例驻留，再次激活应用必须把工作区窗口找回来；
- * 其它平台关窗即退出，不存在这条路径。
+ * Windows / Linux 关窗后收进托盘，窗口实例仍在，不存在这条重开路径。
  */
 test('关掉最后一个窗口后再次激活会重开工作区窗口', async () => {
   test.skip(process.platform !== 'darwin', '仅 macOS 关窗后驻留');

@@ -64,6 +64,9 @@ win:
   icon: icon.ico
   executableName: WorkStudio
   artifactName: WorkStudio-win-${arch}.${ext}
+  extraResources:
+    - from: build/icons/32x32.png
+      to: tray.png
   target:
     - nsis
 
@@ -78,6 +81,9 @@ linux:
   icon: icons
   maintainer: qingo <97383102@qq.com>
   artifactName: ${productName}-linux-${arch}.${ext}
+  extraResources:
+    - from: build/icons/32x32.png
+      to: tray.png
   desktop:
     entry:
       Name: Titan

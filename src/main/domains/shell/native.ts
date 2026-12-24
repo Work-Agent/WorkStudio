@@ -231,6 +231,11 @@ export class ShellHost {
   private readonly layouts = new Map<string, LayoutSnapshot>();
   private logWindow: BrowserWindow | null = null;
   private seq = 0;
+  /** 真正退出中：放行窗口关闭，不再拦截成后台隐藏。 */
+  private quitting = false;
+  /** 业务主动关窗（移除工作区 / 退出清理）：不走收进托盘。 */
+  private readonly closingWindows = new WeakSet<BrowserWindow>();
+  private revealHandler: ((workspaceId: string) => unknown) | null = null;
 
   private static viewKey(windowId: string, viewId: string): string {
     return `${windowId}\u0000${viewId}`;
@@ -428,6 +433,18 @@ export class ShellHost {
       webPreferences: { contextIsolation: true, sandbox: true },
     });
     hardenWebContents(window.webContents);
+    window.on('close', (event) => {
+      // 非 macOS 点叉号只收进托盘：后台任务、提醒和壳层渲染都要继续活着。
+      if (
+        process.platform === 'darwin' ||
+        this.quitting ||
+        this.closingWindows.has(window)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      window.hide();
+    });
     window.on('focus', () => {
       const id = this.displayed.get(window);
       if (id) this.activateWindow(id);
@@ -600,7 +617,10 @@ export class ShellHost {
       this.displayed.size === 0 &&
       [...this.windows.values()].find((entry) => entry.window === window);
     if (fallback) this.focusWindow(fallback.record.id);
-    else window.close();
+    else {
+      this.closingWindows.add(window);
+      window.close();
+    }
   }
 
   listWindows(): WindowRecord[] {
@@ -903,6 +923,16 @@ export class ShellHost {
     shell.send(FOCUS_WORKSPACE_SEARCH);
   }
 
+  /** 点击通知时若主窗口已被销毁，交给宿主按工作区重开。 */
+  setRevealHandler(handler: (workspaceId: string) => unknown): void {
+    this.revealHandler = handler;
+  }
+
+  /** 退出前放行窗口关闭：否则后台驻留的 close 拦截会把退出挡回去。 */
+  prepareQuit(): void {
+    this.quitting = true;
+  }
+
   /** 任一应用窗口正处于前台：任务提醒据此避免打扰正在看的用户。 */
   hasFocusedWindow(): boolean {
     for (const { window } of this.windows.values()) {
@@ -925,19 +955,40 @@ export class ShellHost {
     return true;
   }
 
-  /** 点击系统通知：唤起任务所在工作区，窗口不存在时回到当前窗口。 */
-  revealWorkspace(workspaceId: string): void {
-    const id = this.windows.has(workspaceId)
-      ? workspaceId
-      : (this.activeWindow() ?? this.windows.keys().next().value ?? null);
-    if (!id) return;
+  /** 把指定 / 当前工作区窗口抬到前台；窗口已销毁时返回 false，由调用方决定是否重开。 */
+  revealActiveWindow(workspaceId?: string): boolean {
+    const id =
+      (workspaceId && this.windows.has(workspaceId) ? workspaceId : null) ??
+      this.activeWindow() ??
+      this.windows.keys().next().value ??
+      null;
+    if (!id) return false;
     const window = this.windows.get(id)?.window;
-    if (!window || window.isDestroyed()) return;
+    if (!window || window.isDestroyed()) return false;
     // macOS 应用被隐藏（Cmd+H）时先让应用重新可见，再展示窗口。
     if (process.platform === 'darwin') app.show();
     if (window.isMinimized()) window.restore();
     if (!window.isVisible()) window.show();
     this.focusWindow(id);
+    return true;
+  }
+
+  /** 点击系统通知：唤起任务所在工作区；窗口已关闭（macOS）时按工作区重开。 */
+  revealWorkspace(workspaceId: string): void {
+    if (this.revealActiveWindow(workspaceId)) return;
+    if (process.platform === 'darwin') app.show();
+    const handler = this.revealHandler;
+    if (!handler) return;
+    void (async () => {
+      try {
+        await handler(workspaceId);
+      } catch (error) {
+        console.warn(
+          '[shell] reopen workspace from notification failed',
+          error,
+        );
+      }
+    })();
   }
 
   activeContentWebContents(): WebContents | null {
@@ -1519,6 +1570,7 @@ export class ShellHost {
   setViewDirty(_windowId: string, _id: string, _dirty: boolean): void {}
 
   dispose(): void {
+    this.quitting = true;
     for (const window of this.displayed.keys()) window.close();
   }
 
