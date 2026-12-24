@@ -544,6 +544,15 @@ export function createAgentToolsExtension(
   ];
 
   return (pi) => {
+    // 系统提示只在会话创建时渲染，时钟要按轮注入：每轮追加当前本地时间。
+    pi.on('before_agent_start', (event) => {
+      const now = new Date();
+      const local = now.toLocaleString('zh-CN', { hour12: false });
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return {
+        systemPrompt: `${event.systemPrompt}\n\nCurrent local time: ${local} (${zone}). Use this for "now"; never infer the current time from file timestamps.`,
+      };
+    });
     pi.on('before_provider_headers', (event, ctx) => {
       if (
         reports?.active &&
