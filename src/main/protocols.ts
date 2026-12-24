@@ -5,7 +5,7 @@
  * host 不单独注册，安装插件加一条、卸载删一条。
  */
 
-import { dirname, join, normalize, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { net, protocol, type Session } from 'electron';
 import { existsSync } from 'node:fs';
@@ -195,7 +195,8 @@ async function serve(url: string, protocols: Protocols): Promise<Response> {
 
 function isWithin(root: string, file: string): boolean {
   const rel = relative(root, file);
-  return rel === '' || (!rel.startsWith('..') && !rel.includes(`..${sep}`));
+  // Windows 的不同盘符或共享目录会返回绝对路径，必须排除。
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
 function notFound(): Response {

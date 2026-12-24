@@ -97,7 +97,8 @@ function portablePath(root: string, path: string): string {
 /** 路径是否在工作区根内（`..` 开头的相对路径不算）。 */
 function isWithin(root: string, path: string): boolean {
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !rel.includes(`..${sep}`));
+  // Windows 的不同盘符或共享目录会返回绝对路径，必须排除。
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
 /** 只读文件头认格式：正文可能是 20MB 的 pptx，没必要每次引用都整个读进来。 */
