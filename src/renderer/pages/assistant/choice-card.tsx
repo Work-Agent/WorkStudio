@@ -5,7 +5,7 @@
  * 如实结算——跳过 / 委托都不伪造答案，只回报 status 与已答题。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type {
   AskAnswer,
   AskOption,
@@ -309,11 +309,11 @@ export function AskSnapshot({
               ? '已回答'
               : '';
   const questions = parsed.request?.questions ?? [];
-  const chosen = (questionId: string): string => {
-    const row = parsed.answer?.answers.find(
-      (item) => item.questionId === questionId,
-    );
-    if (!row) return '';
+  const rowOf = (questionId: string) =>
+    parsed.answer?.answers.find((item) => item.questionId === questionId);
+  const rowLabels = (questionId: string): string[] => {
+    const row = rowOf(questionId);
+    if (!row) return [];
     const question = questions.find((item) => item.id === questionId);
     const labels = row.values.map(
       (value) =>
@@ -321,33 +321,96 @@ export function AskSnapshot({
         value,
     );
     if (row.custom) labels.push(row.custom);
-    return labels.join('、');
+    return labels;
   };
+  // 收起时也带上选了什么，选择痕迹不必展开才能看到。
+  const picked = questions
+    .flatMap((question) => rowLabels(question.id))
+    .join('、');
+
+  const title = parsed.request?.title ?? questions[0]?.title ?? '选项式提问';
 
   return (
     <details
       data-tool="ask"
-      className="rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300"
+      className="group rounded-lg border border-zinc-200 bg-zinc-50/60 text-zinc-600 dark:border-zinc-800 dark:bg-white/[0.02] dark:text-zinc-300"
     >
-      <summary className="cursor-pointer select-none px-2 py-1 flex items-baseline gap-1.5 text-[11.5px] hover:bg-zinc-100 dark:hover:bg-zinc-800/50 rounded">
-        <span className="font-medium shrink-0">ask</span>
-        <span className="min-w-0 truncate">
-          {parsed.request?.title ?? questions[0]?.title ?? '选项式提问'}
+      <summary className="flex cursor-pointer select-none list-none items-start gap-2 rounded-lg px-2.5 py-1.5 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden">
+        <span className="mt-0.5 shrink-0 rounded bg-zinc-200/70 px-1 py-px font-mono text-[9.5px] font-medium tracking-wide text-zinc-500 uppercase dark:bg-zinc-700/60 dark:text-zinc-300">
+          ask
         </span>
-        {label && (
-          <span className="shrink-0 text-[10px] text-[#4F6BED]">{label}</span>
-        )}
-        <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
-      </summary>
-      <div className="px-2 pb-1.5 space-y-0.5">
-        {questions.map((question) => (
-          <div key={question.id} className="text-[10.5px]">
-            <span className="text-zinc-500 dark:text-zinc-400">
-              {question.title}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1.5">
+            <span className="min-w-0 truncate text-[11.5px] font-medium">
+              {title}
             </span>
-            <span className="ml-1">{chosen(question.id) || '—'}</span>
-          </div>
-        ))}
+            {label && (
+              <span className="shrink-0 rounded-full bg-[#4F6BED]/10 px-1.5 py-px text-[9.5px] leading-normal text-[#4F6BED]">
+                {label}
+              </span>
+            )}
+          </span>
+          {picked && (
+            <span
+              data-ask-picked
+              className="mt-1 flex min-w-0 items-center gap-1 text-[10.5px] text-zinc-500 group-open:hidden dark:text-zinc-400"
+            >
+              <Check className="w-2.5 h-2.5 shrink-0 text-[#4F6BED]" />
+              <span className="min-w-0 truncate">{picked}</span>
+            </span>
+          )}
+        </span>
+        <ChevronDown className="mt-0.5 w-3 h-3 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="space-y-2 border-t border-zinc-200/80 px-2.5 py-2 dark:border-zinc-800">
+        {questions.map((question) => {
+          const row = rowOf(question.id);
+          const values = row?.values ?? [];
+          const answered = Boolean(values.length || row?.custom);
+          return (
+            <div key={question.id}>
+              <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
+                {question.title}
+              </div>
+              <div
+                data-ask-snapshot-question={question.id}
+                className="mt-1 flex flex-wrap items-center gap-1"
+              >
+                {question.options.map((option) => {
+                  const active = values.includes(option.value);
+                  return (
+                    <span
+                      key={option.value}
+                      data-ask-chosen={active ? option.value : undefined}
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] leading-snug ${
+                        active
+                          ? 'border-[#4F6BED]/40 bg-[#4F6BED]/10 text-[#4F6BED] dark:border-[#4F6BED]/50 dark:bg-[#4F6BED]/15'
+                          : 'border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-500'
+                      }`}
+                    >
+                      {active && <Check className="w-2.5 h-2.5 shrink-0" />}
+                      {option.label}
+                    </span>
+                  );
+                })}
+                {row?.custom && (
+                  <span
+                    data-ask-chosen-custom
+                    className="inline-flex items-center gap-1 rounded-md border border-[#4F6BED]/40 bg-[#4F6BED]/10 px-1.5 py-0.5 text-[10.5px] leading-snug text-[#4F6BED] dark:border-[#4F6BED]/50 dark:bg-[#4F6BED]/15"
+                  >
+                    <Check className="w-2.5 h-2.5 shrink-0" />
+                    {row.custom}
+                  </span>
+                )}
+                {!answered && (
+                  <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                    未回答
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </details>
   );

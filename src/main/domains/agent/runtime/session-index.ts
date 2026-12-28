@@ -24,6 +24,8 @@ type ContentBlock = {
   id?: string;
   name?: string;
   input?: unknown;
+  /** 落盘的工具参数：pi 写 `arguments`，别名兼容 `input`。 */
+  arguments?: unknown;
   data?: string;
   mimeType?: string;
 };
@@ -110,7 +112,7 @@ function extractBlocks(
         type: 'tool',
         toolCallId: id,
         toolName: String(c.name ?? 'unknown'),
-        args: c.input ?? {},
+        args: c.arguments ?? c.input ?? {},
         result: toolResults.get(id)?.text ?? '',
         status: toolResults.has(id)
           ? toolResults.get(id)?.error
