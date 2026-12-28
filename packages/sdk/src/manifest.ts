@@ -6,6 +6,25 @@
 
 import type { Claim } from './resource.ts';
 
+/** 宿主可代管并逐项授权的插件能力。 */
+export const PLUGIN_PERMISSION_TYPES = ['ai', 'sessions'] as const;
+
+export type PluginPermissionType = (typeof PLUGIN_PERMISSION_TYPES)[number];
+
+export function isPluginPermissionType(
+  value: unknown,
+): value is PluginPermissionType {
+  return (PLUGIN_PERMISSION_TYPES as readonly unknown[]).includes(value);
+}
+
+/** 清单申请项：宿主据此展示权限说明，用户可在插件列表逐项开关。 */
+export interface PluginPermissionRequest {
+  /** 权限标识；未声明的权限调用时一律拒绝。 */
+  type: PluginPermissionType;
+  /** 插件自述用途与关闭影响，显示在权限开关旁。 */
+  desc?: string;
+}
+
 export interface WorkStudioManifest {
   /** 域前缀与页面 host。 */
   id: string;
@@ -23,4 +42,6 @@ export interface WorkStudioManifest {
   skills?: string[];
   /** 允许写入凭证的供应商 id；未声明时一律拒绝。 */
   credentials?: string[];
+  /** 申请的宿主权限；安装后默认开启，用户可在插件列表逐项关闭。 */
+  permissions?: PluginPermissionRequest[];
 }

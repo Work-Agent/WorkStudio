@@ -316,8 +316,9 @@ export class ToolSurface implements ResourceAccess {
   async bash(
     argv: readonly string[],
     workspaceId?: string,
-    sessionId?: string,
+    sessionKey?: string,
     toolCallId?: string,
+    sessionId?: string,
   ): Promise<CommandOutcome> {
     const target = argv[1];
     if (argv[0] === 'ws' && (target === '--help' || target === 'help')) {
@@ -336,8 +337,9 @@ export class ToolSurface implements ResourceAccess {
       parsed.input,
       'bash',
       workspaceId,
-      sessionId,
+      sessionKey,
       toolCallId,
+      sessionId,
     );
   }
 
@@ -392,8 +394,9 @@ export class ToolSurface implements ResourceAccess {
     input: CommandInput,
     tool: 'bash',
     workspaceId?: string,
-    sessionId?: string,
+    sessionKey?: string,
     toolCallId?: string,
+    sessionId?: string,
   ): Promise<CommandOutcome> {
     input = this.canonicalInput(input);
     if (input.ref) await this.transport.checkLocal(input.ref);
@@ -401,7 +404,7 @@ export class ToolSurface implements ResourceAccess {
       address,
       action,
       input,
-      this.contextOf(tool, address, workspaceId),
+      this.contextOf(tool, address, workspaceId, sessionId),
     );
 
     if (needsGrant(result) && this.permission && workspaceId) {
@@ -411,8 +414,9 @@ export class ToolSurface implements ResourceAccess {
         input,
         tool,
         workspaceId,
-        sessionId,
+        sessionKey,
         toolCallId,
+        sessionId,
       );
     }
 
@@ -440,6 +444,7 @@ export class ToolSurface implements ResourceAccess {
     tool: 'bash',
     address: { domain: string; resource: string },
     workspaceId?: string,
+    sessionId?: string,
   ): CommandContext {
     return {
       origin: {
@@ -447,6 +452,7 @@ export class ToolSurface implements ResourceAccess {
         name: tool,
         skills: this.skillOwners(),
         ...(workspaceId ? { workspaceId } : {}),
+        ...(sessionId ? { sessionId } : {}),
       },
       changed: (ref, type) => this.registry.changed(ref, type),
       log: createLog(`tool:${tool}:${address.domain}`),
@@ -466,8 +472,9 @@ export class ToolSurface implements ResourceAccess {
     input: CommandInput,
     tool: 'bash',
     workspaceId: string,
-    sessionId?: string,
+    sessionKey?: string,
     toolCallId?: string,
+    sessionId?: string,
   ): Promise<CallResult> {
     const permission = this.permission;
     if (!permission)
@@ -491,7 +498,7 @@ export class ToolSurface implements ResourceAccess {
     let decision: PermissionDecision;
     try {
       decision = await permission.open(workspaceId, {
-        sessionId: sessionId ?? '',
+        sessionId: sessionKey ?? '',
         ...(toolCallId ? { toolCallId } : {}),
         commandSignature: entry.commandSignature ?? '',
         ...(entry.pluginVersion !== undefined
@@ -529,7 +536,7 @@ export class ToolSurface implements ResourceAccess {
       address,
       action,
       coerced,
-      this.contextOf(tool, address, workspaceId),
+      this.contextOf(tool, address, workspaceId, sessionId),
     );
     if (decision === 'once' && !result.ok && result.error.code === 'denied') {
       // 重试未执行：不能把 once 留到技能重新启用后复用。

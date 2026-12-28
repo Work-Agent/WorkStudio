@@ -18,6 +18,7 @@ import type { PluginFiles } from './files.ts';
 import type { PluginFetcher } from './network.ts';
 import type { PluginLifecycle } from './lifecycle.ts';
 import type { PluginPackage } from './manifest.ts';
+import type { PluginPermissionStore } from './permissions.ts';
 import type { PluginCatalogService } from './catalog.ts';
 import type { PluginStore, StagedPlugin } from './store.ts';
 
@@ -53,6 +54,8 @@ export interface PluginServiceOptions {
   files: PluginFiles;
   fetch?: PluginFetcher;
   builtinSources: ReadonlyMap<string, string>;
+  /** 插件权限授权；卸载清理、激活时清理清单已移除权限的记录。 */
+  permissions?: PluginPermissionStore;
   lockPluginViews?(pluginId: string, label: string): (() => void) | undefined;
 }
 
@@ -131,6 +134,10 @@ export class PluginService {
       this.notify('installed');
       throw error;
     }
+    this.options.permissions?.prune(
+      pluginId,
+      (pkg.manifest.permissions ?? []).map((item) => item.type),
+    );
     try {
       await this.options.lifecycle.resolve(pkg);
       const url = pathToFileURL(pkg.entry);
@@ -186,6 +193,7 @@ export class PluginService {
     // 先清内存 token 与导入复制件，再删安装 / 数据目录。
     await this.options.files.removePlugin(pluginId);
     this.options.store.remove(pluginId, purgeData);
+    this.options.permissions?.clearOwner(pluginId);
     this.notify('installed');
   }
 

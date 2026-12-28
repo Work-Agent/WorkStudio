@@ -11,6 +11,7 @@ import type { GrantScope } from './grant.ts';
 import type { PluginResourceGroup } from './resource-tree.ts';
 import type { ResourceAdapter } from './resource.ts';
 import type { PluginScope } from './scope.ts';
+import type { PluginAgentHooks, PluginRuntimeSkillPaths } from './session.ts';
 
 export type PluginCommandInput = { ref: string } & Record<string, unknown>;
 
@@ -41,6 +42,8 @@ export interface PluginLifecycle {
   /** 激活：创建跨命令的运行时；scope 在 deactivate 后失效。 */
   activate?(scope: PluginScope): void | Promise<void>;
   deactivate?(scope: PluginScope): void | Promise<void>;
+  /** 按工作区动态生成的技能目录：目录须在插件数据目录内。 */
+  runtimeSkillPaths?: PluginRuntimeSkillPaths;
 }
 
 export interface PluginContribution {
@@ -53,6 +56,8 @@ export interface PluginContribution {
   /** 是否创建 `<pluginId>/events` 事件资源。 */
   events?: boolean;
   lifecycle?: PluginLifecycle;
+  /** 会话钩子：回合开始前注入上下文、回合结束后只读收集。 */
+  agent?: PluginAgentHooks;
 }
 
 /** 插件入口的登记函数：只返回描述，不执行任何副作用。 */

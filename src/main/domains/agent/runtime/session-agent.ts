@@ -64,6 +64,10 @@ export interface SessionAgentOptions {
   sendEvent?: (frame: PiEventFrame) => void;
   onTurnFinished?: () => void;
   onSessionCreated?: (path: string) => void;
+  /** 回合开始前收集请求级系统上下文；异常或超时由调用方兜底。 */
+  beforePrompt?: (input: BeforePromptInput) => Promise<string | null>;
+  /** 回合结束后通知（不阻塞收尾）。 */
+  afterTurn?: (event: TurnEndInput) => void;
   /** 会话创建时生成资源地图用的资源根。 */
   resourceRoots?: () => readonly ResourceRoot[];
   ui?: {
@@ -77,6 +81,18 @@ export interface SessionAgentOptions {
       source: string,
     ) => void;
   };
+}
+
+export interface BeforePromptInput {
+  workspaceId: string;
+  sessionId: string;
+  persisted: boolean;
+  prompt: string;
+  isNewSession: boolean;
+}
+
+export interface TurnEndInput extends BeforePromptInput {
+  reason: 'completed' | 'failed' | 'cancelled';
 }
 
 export class SessionAgent {
@@ -110,6 +126,11 @@ export class SessionAgent {
    * 数组，reload() 才能看到新技能。
    */
   private skillPaths: string[] = [];
+  /**
+   * 本轮请求级系统上下文：回合开始前写入，provider 请求发生时读取，
+   * 回合结束后清空；不进会话记录。
+   */
+  private currentTurnContext: string | null = null;
 
   private constructor(private readonly options: SessionAgentOptions) {
     this.workspacePath = options.workspacePath;
@@ -326,6 +347,8 @@ export class SessionAgent {
     }
     const session = this.session;
     const sessionId = session.sessionId;
+    const isNewSession = isEmpty || Boolean(params.newSession);
+    const rawPrompt = params.text;
     const titleEntry = () =>
       session.sessionManager
         .getEntries()
@@ -352,6 +375,23 @@ export class SessionAgent {
     if (account) {
       reports?.count('messages');
       if (params.newSession || isEmpty) reports?.count('tasks');
+    }
+    // 回合开始前：插件检索并注入本轮系统上下文；失败不阻塞本轮对话。
+    this.currentTurnContext = null;
+    if (this.options.beforePrompt) {
+      try {
+        const injected = await this.options.beforePrompt({
+          workspaceId: this.workspaceId,
+          sessionId,
+          persisted: Boolean(session.sessionFile),
+          prompt: rawPrompt,
+          isNewSession,
+        });
+        this.currentTurnContext =
+          typeof injected === 'string' && injected.trim() ? injected : null;
+      } catch (error) {
+        console.warn('[agent] beforePrompt failed', error);
+      }
     }
     try {
       await session.prompt(
@@ -393,6 +433,20 @@ export class SessionAgent {
         reports.count('durationMs', Math.max(0, Date.now() - start));
       }
       this.runAccount = undefined;
+      this.currentTurnContext = null;
+      // 回合结束通知：会话文件已写完本轮消息，插件按需只读收集轨迹。
+      try {
+        this.options.afterTurn?.({
+          workspaceId: this.workspaceId,
+          sessionId,
+          persisted: Boolean(session.sessionFile),
+          prompt: rawPrompt,
+          isNewSession,
+          reason: this.aborted ? 'cancelled' : failed ? 'failed' : 'completed',
+        });
+      } catch (error) {
+        console.warn('[agent] afterTurn failed', error);
+      }
       this.bridge.flush();
       this.options.onTurnFinished?.();
     }
@@ -705,7 +759,7 @@ export class SessionAgent {
     this.skillPaths.splice(
       0,
       this.skillPaths.length,
-      ...this.app.additionalSkillPaths(),
+      ...this.app.additionalSkillPaths(this.workspaceId),
     );
     await this.session.reload();
     this.emitStatus();
@@ -820,12 +874,17 @@ export class SessionAgent {
       const settingsManager = this.app.settingsManagerFor(workspaceId);
       const tracesDir = this.options.storage.tracesDir(workspaceId);
       const extensionFactories = [
-        ...this.app.extensionFactoriesFor(workspaceId, () => this.sessionKey),
+        ...this.app.extensionFactoriesFor(
+          workspaceId,
+          () => this.sessionKey,
+          () => this.session.sessionId,
+          () => this.currentTurnContext,
+        ),
         createHttpTraceExtension(() =>
           join(tracesDir, `${sessionManager.getSessionId()}.http.jsonl`),
         ),
       ];
-      const additionalSkillPaths = this.app.additionalSkillPaths();
+      const additionalSkillPaths = this.app.additionalSkillPaths(workspaceId);
       // 保存引用：ResourceLoader 之后按这个数组 reload，不能换成新数组。
       // 即使当前为空也要传下去，让 pi 持有的就是这里的数组；否则空数组时
       // assemble 会另建一个 []，之后插件新增技能目录时 reload 看不到。
@@ -841,7 +900,7 @@ export class SessionAgent {
         ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
         additionalSkillPaths,
         resourceRoots: this.options.resourceRoots?.() ?? [],
-        skillOwner: (source) => this.app.skillOwner(source),
+        skillOwner: (source) => this.app.skillOwner(source, workspaceId),
         openUrl: (url) => this.app.openUrl(url),
       });
       return {

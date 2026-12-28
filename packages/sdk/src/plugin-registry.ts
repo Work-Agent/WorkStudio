@@ -4,11 +4,20 @@
  * 与 workspace 的资源树是两套独立资源；这里不携带 wsId。
  */
 
+import type { PluginPermissionType } from './manifest.ts';
+
 export type PluginRegistryState =
   | 'installed'
   | 'available'
   | 'update'
   | 'broken';
+
+/** 插件申请项的当前授权状态，供插件列表渲染权限开关。 */
+export interface PluginPermissionView {
+  type: PluginPermissionType;
+  desc?: string;
+  granted: boolean;
+}
 
 export interface PluginRegistryEntry {
   id: string;
@@ -23,6 +32,8 @@ export interface PluginRegistryEntry {
   readme?: string;
   builtin?: boolean;
   hasConfig?: boolean;
+  /** 已安装插件清单申请的权限及授权状态；未申请时不带。 */
+  permissions?: PluginPermissionView[];
   error?: string;
 }
 

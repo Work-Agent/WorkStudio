@@ -30,6 +30,16 @@ const STAGE_LABEL: Record<string, string> = {
   broken: '包损坏',
 };
 
+const PERMISSION_LABEL: Record<string, string> = {
+  ai: 'AI 模型调用',
+  sessions: '会话读取',
+};
+
+const PERMISSION_DEFAULT_DESC: Record<string, string> = {
+  ai: '允许调用宿主已登录的 AI 模型。',
+  sessions: '允许读取工作区会话记录。',
+};
+
 const BUTTON =
   'cursor-pointer whitespace-nowrap rounded-md border border-zinc-200 px-1.5 py-0.5 text-[11px] text-zinc-600 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#303436] dark:text-zinc-300 dark:hover:bg-[#23272a]';
 
@@ -118,6 +128,13 @@ export function PluginRegistryView() {
 
   const reload = (entry: PluginRegistryEntry): Promise<void> =>
     act(() => run('reload', { id: entry.id }));
+
+  const setPermission = (
+    entry: PluginRegistryEntry,
+    permission: string,
+    granted: boolean,
+  ): Promise<void> =>
+    act(() => run('setPermission', { id: entry.id, permission, granted }));
 
   const open = (entry: PluginRegistryEntry): Promise<void> =>
     act(() => run('open', { id: entry.id }));
@@ -509,6 +526,78 @@ export function PluginRegistryView() {
                     )}
                   </div>
                 </div>
+                {entry.permissions && entry.permissions.length > 0 && (
+                  <div
+                    className="mt-2 border-t border-zinc-100 pt-1.5 dark:border-[#262a33]"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="mb-1.5 text-[11px] font-semibold text-[#4F6BED] dark:text-indigo-400">
+                      权限 / 隐私
+                    </div>
+                    <div className="space-y-2">
+                      {entry.permissions.map((permission) => (
+                        <div
+                          key={permission.type}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
+                            <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                              {PERMISSION_LABEL[permission.type] ??
+                                permission.type}
+                            </span>
+                            <span>
+                              {' · '}
+                              {permission.desc ||
+                                PERMISSION_DEFAULT_DESC[permission.type] ||
+                                ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={permission.granted}
+                            aria-label={`${
+                              PERMISSION_LABEL[permission.type] ??
+                              permission.type
+                            }权限`}
+                            disabled={locked}
+                            data-testid={`plugin-permission-${entry.id}-${permission.type}`}
+                            title={
+                              permission.granted
+                                ? '点击关闭该权限'
+                                : '点击开启该权限'
+                            }
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void setPermission(
+                                entry,
+                                permission.type,
+                                !permission.granted,
+                              );
+                            }}
+                            className="-m-1 inline-flex shrink-0 cursor-pointer items-center rounded-full p-1 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <span
+                              className={`inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                                permission.granted
+                                  ? 'bg-[#4F6BED]'
+                                  : 'bg-zinc-300 dark:bg-[#3a3f42]'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                                  permission.granted
+                                    ? 'translate-x-[22px]'
+                                    : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

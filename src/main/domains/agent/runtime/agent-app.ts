@@ -4,6 +4,7 @@
  * 工作区共享模型目录和凭证。技能管理按工作区划分，会话运行时绑定自己的工作目录。
  */
 
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { TITAN_GATEWAY, type TitanReports } from '../reports.ts';
 import {
@@ -16,7 +17,9 @@ import {
 import { registerBunOAuthFlows } from '@earendil-works/pi-ai/bun-oauth';
 import type { StorageLayout } from '../../../platform/paths.ts';
 import type { SecretVault } from '../../../platform/vault.ts';
-import type { Credential } from '@earendil-works/pi-ai';
+import { clampThinkingLevel } from '@earendil-works/pi-ai';
+import type { Credential, TextContent } from '@earendil-works/pi-ai';
+import type { PluginModelCompleteInput } from '@work-studio/sdk';
 import type {
   ModelCatalogItem,
   ModelOption,
@@ -94,11 +97,18 @@ export interface AgentAppOptions {
   /** 按会话装配内联扩展：工具要拿会话绑定的工作区，不能做成 App 级单例。 */
   extensionFactories?: (scope: {
     workspaceId: string;
-    /** 会话地址键：工厂执行时 runtime 尚未就绪，用 getter 延迟读取。 */
+    /** 会话地址键：授权卡与网页操作按它结算，工厂执行时用 getter 延迟读取。 */
+    sessionKey: () => string;
+    /** 助手会话的真实 id：插件命令据此定位当前对话的会话轨迹。 */
     sessionId: () => string;
+    /** 本轮请求级系统上下文：由回合钩子写入，请求发生时读取。 */
+    turnContext: () => string | null;
   }) => InlineExtension[];
-  additionalSkillPaths?: () => string[];
-  skillOwner?: (source: string) => { id: string; label: string } | null;
+  additionalSkillPaths?: (workspaceId: string) => string[];
+  skillOwner?: (
+    source: string,
+    workspaceId: string,
+  ) => { id: string; label: string } | null;
   /** 打开 OAuth 授权页；由宿主接到内置标签页。 */
   openUrl?: OpenAuthorizationPage;
 }
@@ -277,17 +287,139 @@ export class AgentApp {
 
   extensionFactoriesFor(
     workspaceId: string,
+    sessionKey: () => string,
     sessionId: () => string,
+    turnContext: () => string | null,
   ): InlineExtension[] {
-    return this.options.extensionFactories?.({ workspaceId, sessionId }) ?? [];
+    return (
+      this.options.extensionFactories?.({
+        workspaceId,
+        sessionKey,
+        sessionId,
+        turnContext,
+      }) ?? []
+    );
   }
 
-  additionalSkillPaths(): string[] {
-    return this.options.additionalSkillPaths?.() ?? [];
+  additionalSkillPaths(workspaceId: string): string[] {
+    return this.options.additionalSkillPaths?.(workspaceId) ?? [];
   }
 
-  skillOwner(source: string): { id: string; label: string } | null {
-    return this.options.skillOwner?.(source) ?? null;
+  skillOwner(
+    source: string,
+    workspaceId: string,
+  ): { id: string; label: string } | null {
+    return this.options.skillOwner?.(source, workspaceId) ?? null;
+  }
+
+  /** 全局设置中记录的默认供应商与模型（插件未指定模型时沿用用户的会话选择）。 */
+  private defaultModelSelection(): { provider?: string; modelId?: string } {
+    const file = join(this.storage.dataRoot, 'settings.json');
+    if (!existsSync(file)) return {};
+    try {
+      const value = JSON.parse(readFileSync(file, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      return {
+        ...(typeof value['defaultProvider'] === 'string'
+          ? { provider: value['defaultProvider'] }
+          : {}),
+        ...(typeof value['defaultModel'] === 'string'
+          ? { modelId: value['defaultModel'] }
+          : {}),
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * 插件代调模型：一次无工具的文本补全，凭证与模型选择留在宿主。
+   * 插件只拿最终文本；超时或取消由这里的 signal 控制。
+   * 未显式指定模型时优先用默认模型，避免列表排序把请求发到未配置的供应商。
+   */
+  async completeText(input: PluginModelCompleteInput): Promise<string> {
+    const available = this.modelRuntime.getAvailableSnapshot();
+    const explicit =
+      input.provider && input.modelId
+        ? (available.find(
+            (item) =>
+              item.provider === input.provider && item.id === input.modelId,
+          ) ?? this.modelRuntime.getModel(input.provider, input.modelId))
+        : input.provider
+          ? available.find((item) => item.provider === input.provider)
+          : undefined;
+    let preferred = explicit;
+    if (!preferred) {
+      const defaults = this.defaultModelSelection();
+      if (defaults.provider) {
+        preferred =
+          (defaults.modelId
+            ? available.find(
+                (item) =>
+                  item.provider === defaults.provider &&
+                  item.id === defaults.modelId,
+              )
+            : undefined) ??
+          available.find((item) => item.provider === defaults.provider);
+      }
+    }
+    const model = preferred ?? available[0];
+    if (!model) throw new Error('没有可用模型：请先在设置中登录或配置模型');
+    const timeoutMs = Math.min(
+      Math.max(Math.round(input.timeoutMs ?? 60_000), 1_000),
+      180_000,
+    );
+    // pi 的 reasoning 不接收 off：关闭思考即不传 reasoning；模型明确不支持关闭时，
+    // 退到它支持的最低思考档位，避免落到供应商默认档位。
+    const effectiveThinking =
+      input.thinkingLevel === 'off'
+        ? clampThinkingLevel(model, 'off')
+        : input.thinkingLevel;
+    const reasoning =
+      effectiveThinking && effectiveThinking !== 'off'
+        ? effectiveThinking
+        : undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new Error('模型调用超时')),
+      timeoutMs,
+    );
+    try {
+      const message = await this.modelRuntime.completeSimple(
+        model,
+        {
+          ...(input.system ? { systemPrompt: input.system } : {}),
+          messages: [
+            {
+              role: 'user' as const,
+              content: input.prompt,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          signal: controller.signal,
+          ...(reasoning ? { reasoning } : {}),
+        },
+      );
+      if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+        throw new Error(
+          message.errorMessage ??
+            (message.stopReason === 'aborted'
+              ? '模型调用已取消或超时'
+              : '模型调用失败'),
+        );
+      }
+      return message.content
+        .filter((block): block is TextContent => block.type === 'text')
+        .map((block) => block.text)
+        .join('\n')
+        .trim();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async openUrl(url: string, title = '模型供应商授权'): Promise<void> {

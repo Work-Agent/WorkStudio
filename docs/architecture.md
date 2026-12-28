@@ -571,19 +571,25 @@ export interface AskAnswer {
     "pages": { "content": "page/index.html" },
     "settings": { "schema": "settings.schema.json" },
     "skills": ["skills/docx"],
+    "permissions": [
+      { "type": "ai", "desc": "调用宿主的 AI 模型；关闭后依赖它的能力不可用" },
+    ],
   },
 }
 ```
 
-| 字段       | 语义                                  | 必填       |
-| ---------- | ------------------------------------- | ---------- |
-| `id`       | 域前缀与页面 host                     | 是         |
-| `label`    | 列表、标签与设置中的名称              | 否         |
-| `icon`     | 名称旁使用的图标                      | 否         |
-| `claims`   | 认领哪些文件；冲突按优先级            | 否         |
-| `pages`    | 内容页与自渲染设置页                  | 内容页必填 |
-| `settings` | 设置 schema；提供后由宿主渲染设置表单 | 否         |
-| `skills`   | 技能目录列表；元数据在 SKILL.md       | 否         |
+| 字段          | 语义                                          | 必填       |
+| ------------- | --------------------------------------------- | ---------- |
+| `id`          | 域前缀与页面 host                             | 是         |
+| `label`       | 列表、标签与设置中的名称                      | 否         |
+| `icon`        | 名称旁使用的图标                              | 否         |
+| `claims`      | 认领哪些文件；冲突按优先级                    | 否         |
+| `pages`       | 内容页与自渲染设置页                          | 内容页必填 |
+| `settings`    | 设置 schema；提供后由宿主渲染设置表单         | 否         |
+| `skills`      | 技能目录列表；元数据在 SKILL.md               | 否         |
+| `permissions` | 申请的宿主权限（`ai` / `sessions`）；逐项开关 | 否         |
+
+权限由清单静态申请，安装与升级后默认开启，内置插件同样如此，用户可在插件列表逐项关闭；未声明或已关闭的调用返回 `denied`。`ai` 约束模型调用，`sessions` 约束会话轨迹读取；关闭某项权限只禁用依赖它的能力，插件其余功能照常运行。卸载清理该插件的关闭记录，升级时清理清单中已移除权限的记录。
 
 入口用标准 `exports` 子路径 `./workstudio` 声明，与导出的名字一致。命令描述与页面类型声明是固定构建产物，按约定位置读取，无需在清单里声明；`skills` 只列目录，技能名称、描述与工作流由 `SKILL.md` 自身的规范结构承载。`pages.settings` 与 `settings.schema` 二选一：插件要自渲染设置页时用前者，否则由宿主按 schema 渲染。
 
@@ -671,6 +677,7 @@ interface PluginContext {
   };
   settings: { get<T>(): T; watch(cb: (next: T) => void): Disposable };
   credentials: PluginCredentials; // 只写不读，范围由清单声明
+  origin?: PluginCommandOrigin;
   changed(ref: string, kind: 'content' | 'structure'): void;
   log: {
     info(message: string): void;
@@ -678,7 +685,15 @@ interface PluginContext {
     error(message: string): void;
   };
 }
+
+interface PluginCommandOrigin {
+  type: 'view' | 'tool' | 'service';
+  workspaceId?: string;
+  sessionId?: string;
+}
 ```
+
+`origin` 由宿主按实际调用来源注入，页面与助手都不能自行声明：`view` 携带窗口所属工作区；`tool` 携带助手工具所属的工作区与当前助手会话的真实 id（会话文件头中的会话 id，不是会话地址键），使插件命令能定位发起调用的那次对话；`service` 不带定位信息。插件只拿到来源类型与工作区 / 会话标识，拿不到窗口、视图或工具名等宿主细节。
 
 `ctx` 里没有绝对路径、没有进程对象、没有窗口。插件能拿到的就是这几项。
 
@@ -698,6 +713,9 @@ interface PluginScope {
   files: PluginFiles;
   pages: PluginPages;
   views: PluginViews;
+  sessions: PluginSessions;
+  model: PluginModel;
+  skills: PluginSkills;
   log: Log;
 }
 ```
@@ -711,6 +729,9 @@ interface PluginScope {
 | files       | 解析页面导入的 `in:` token 与另存为签发的 `save:` token                        |
 | pages       | 打开插件自己的页面入口；目标插件由宿主固定为调用方，参数只含入口、ref 与 query |
 | views       | 本插件页面的只读投影与生命周期事件（跨窗口，带 `windowId`）；不给正文          |
+| sessions    | 读取工作区会话轨迹；需清单声明并授权 `sessions`，否则拒绝                      |
+| model       | 代调宿主已登录的模型；需清单声明并授权 `ai`，否则拒绝                          |
+| skills      | 运行时技能目录变化后通知宿主重载                                               |
 | dataDir     | 库、缓存、设置与密钥密文的家；卸载时整目录删除                                 |
 | tempDir     | 导入复制件、导出附件与内联图片；与数据目录分开、随插件清理                     |
 

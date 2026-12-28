@@ -46,6 +46,9 @@ import { CaptureChannel } from './ipc/capture.ts';
 import { Protocols } from './protocols.ts';
 import { PluginLifecycle } from './plugin/lifecycle.ts';
 import { PluginManager } from './plugin/manager.ts';
+import { PluginPermissionStore } from './plugin/permissions.ts';
+import { readNamespace, writeNamespace } from './platform/json.ts';
+import { SETTINGS_NAMESPACE } from './platform/preferences.ts';
 import { DomainRegistry } from './registry/registry.ts';
 import { createLog } from './log.ts';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -126,6 +129,7 @@ export class NextApp {
   readonly lifecycle: PluginLifecycle;
   readonly pluginStore: PluginStore;
   readonly pluginService: PluginService;
+  readonly pluginPermissions: PluginPermissionStore;
   readonly builtinPluginIds: ReadonlySet<string>;
   readonly pages: PageRouter;
   readonly shellHost: ShellHost | null;
@@ -158,6 +162,19 @@ export class NextApp {
       options.builtinPluginsRoot,
     );
     this.builtinPluginIds = new Set(builtinSources.keys());
+    this.pluginPermissions = new PluginPermissionStore({
+      storage: {
+        load: () =>
+          readNamespace(this.storage.userSettingsFile, SETTINGS_NAMESPACE)[
+            'pluginPermissions'
+          ],
+        save: (value) => {
+          writeNamespace(this.storage.userSettingsFile, SETTINGS_NAMESPACE, {
+            pluginPermissions: value,
+          });
+        },
+      },
+    });
     const pluginFiles = new PluginFiles(this.storage.pluginsTmpRoot);
     this.vault = new SecretVault(this.storage.dataRoot);
     const resources = new ResourceForestService();
@@ -165,6 +182,7 @@ export class NextApp {
       store: this.pluginStore,
       resources,
       files: pluginFiles,
+      permissions: this.pluginPermissions,
       vault: this.vault,
       openPage: (pluginId, input) => this.openPluginPage(pluginId, input),
     });
@@ -177,6 +195,7 @@ export class NextApp {
       files: pluginFiles,
       fetch: pluginFetcher,
       builtinSources,
+      permissions: this.pluginPermissions,
       lockPluginViews: (id, label) =>
         this.shellHost?.lockPluginViews(id, label),
     });
@@ -233,6 +252,7 @@ export class NextApp {
       lifecycle: this.lifecycle,
       pluginStore: this.pluginStore,
       pluginService: this.pluginService,
+      pluginPermissions: this.pluginPermissions,
       pluginFiles,
       resources,
       builtinPluginIds: this.builtinPluginIds,

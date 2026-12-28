@@ -33,6 +33,7 @@ import type { Protocols } from './protocols.ts';
 import type { PluginFiles } from './plugin/files.ts';
 import type { PluginLifecycle } from './plugin/lifecycle.ts';
 import type { PluginManager } from './plugin/manager.ts';
+import type { PluginPermissionStore } from './plugin/permissions.ts';
 import type { PluginService } from './plugin/service.ts';
 import type { PluginStore } from './plugin/store.ts';
 import { pluginIconUrl } from './plugin/manifest.ts';
@@ -60,6 +61,7 @@ export interface SystemModulesOptions {
   lifecycle: PluginLifecycle;
   pluginStore: PluginStore;
   pluginService: PluginService;
+  pluginPermissions: PluginPermissionStore;
   pluginFiles: PluginFiles;
   resources: ResourceForestService;
   builtinPluginIds?: ReadonlySet<string>;
@@ -235,6 +237,7 @@ export function registerSystemModules(
       options.pluginService,
       options.lifecycle,
       options.builtinPluginIds ?? new Set(),
+      options.pluginPermissions,
     ),
   );
   registry.registerModule(
@@ -268,6 +271,17 @@ export function registerSystemModules(
   options.plugins?.bindCredentials({
     write: (providerId, input) => agent.writeCredential(providerId, input),
     clear: (providerId) => agent.clearCredential(providerId),
+  });
+  // 插件读会话轨迹 / 代调模型 / 刷新运行时技能：范围留在 agent 模块内。
+  options.plugins?.bindAgent({
+    trace: (workspaceId, sessionId, options) =>
+      agent.readSessionTrace(workspaceId, sessionId, options),
+    tracePage: (workspaceId, sessionId, options) =>
+      agent.readSessionTracePage(workspaceId, sessionId, options),
+    listSessions: (workspaceId) => agent.listPluginSessions(workspaceId),
+    complete: (input) => agent.completeText(input),
+    refreshSkills: (pluginId, workspaceId) =>
+      agent.refreshSkillsForPlugin(pluginId, workspaceId),
   });
 }
 

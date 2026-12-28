@@ -8,6 +8,7 @@
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { PluginLifecycle } from '../../plugin/lifecycle.ts';
+import type { PluginPermissionStore } from '../../plugin/permissions.ts';
 import type { PluginService } from '../../plugin/service.ts';
 import type { PluginStore } from '../../plugin/store.ts';
 import { definePluginResources } from './domains.ts';
@@ -22,6 +23,7 @@ export class PluginModule implements DomainModule {
     private readonly service: PluginService,
     private readonly lifecycle: PluginLifecycle,
     private readonly builtinIds: ReadonlySet<string>,
+    private readonly permissions: PluginPermissionStore,
   ) {}
 
   attach(registry: DomainRegistry): void {
@@ -31,6 +33,7 @@ export class PluginModule implements DomainModule {
       this.service,
       this.lifecycle,
       this.builtinIds,
+      this.permissions,
     );
   }
 

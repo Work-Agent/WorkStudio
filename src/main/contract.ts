@@ -52,6 +52,8 @@ export type Origin =
       skills?: readonly string[];
       /** 发起调用的会话属于哪个工作区：工具没有页面，由会话注入。 */
       workspaceId?: string;
+      /** 发起调用的助手会话真实 id（会话文件头中的 id，不是会话地址键）：插件命令据此定位当前对话。 */
+      sessionId?: string;
     };
 
 export interface ChangeEvent {

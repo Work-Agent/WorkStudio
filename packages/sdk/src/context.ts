@@ -25,6 +25,15 @@ export interface PluginSettings {
   watch<T>(callback: (next: T) => void): () => void;
 }
 
+/** 本次命令调用的来源：页面、助手工具或内部服务。 */
+export interface PluginCommandOrigin {
+  type: 'view' | 'tool' | 'service';
+  /** 视图窗口或助手工具所属的工作区。 */
+  workspaceId?: string;
+  /** 助手工具所属的会话真实 id（不是会话地址键）；页面调用没有。 */
+  sessionId?: string;
+}
+
 export interface PluginContext {
   fs: PluginFs;
   /** 取数与助手、页面同一份实现：插件不必自己扫目录。 */
@@ -32,6 +41,8 @@ export interface PluginContext {
   settings: PluginSettings;
   /** 供应商凭证：只写不读，范围由清单 `credentials` 声明。 */
   credentials: PluginCredentials;
+  /** 本次命令的来源，由宿主注入，页面与助手都不能自行声明。 */
+  origin?: PluginCommandOrigin;
   changed(ref: string, type: ChangeType): void;
   log: Log;
 }

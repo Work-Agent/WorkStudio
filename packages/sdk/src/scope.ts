@@ -10,6 +10,7 @@
 import type { Log } from './context.ts';
 import type { PluginCredentials } from './credentials.ts';
 import type { PluginPages } from './pages.ts';
+import type { PluginModel, PluginSessions, PluginSkills } from './session.ts';
 import type { PluginViews } from './views.ts';
 
 export interface SecretsAvailability {
@@ -65,5 +66,11 @@ export interface PluginScope {
   readonly pages: PluginPages;
   /** 本插件标签的列表与生命周期事件；看不到其他插件与宿主的标签。 */
   readonly views: PluginViews;
+  /** 只读会话轨迹：只看工作区里已落盘的用户 / 助手 / 工具块。 */
+  readonly sessions: PluginSessions;
+  /** 宿主代调模型：凭证与模型选择留在宿主。 */
+  readonly model: PluginModel;
+  /** 运行时技能目录变化后通知宿主重载。 */
+  readonly skills: PluginSkills;
   readonly log: Log;
 }

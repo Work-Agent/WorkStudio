@@ -24,6 +24,7 @@ import type { StorageLayout } from '../platform/paths.ts';
 import { readJson, writeJson } from '../platform/json.ts';
 import { compareVersions } from './catalog.ts';
 import { isReservedPluginId, type PluginPackage } from './manifest.ts';
+import { normalizePermissionRequests } from './permissions.ts';
 
 export interface BuiltinPackage {
   id: string;
@@ -349,6 +350,14 @@ export class PluginStore {
     if (!manifest.pages?.content) {
       throw new Error('缺少内容页');
     }
+    let permissions: WorkStudioManifest['permissions'];
+    try {
+      permissions = normalizePermissionRequests(manifest.permissions);
+    } catch (error) {
+      throw new Error(
+        `清单 permissions 非法：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     const entry = resolveExport(root, pkg.exports);
     if (!entry || !existsSync(entry)) {
       throw new Error("缺少 exports['./workstudio'] 入口");
@@ -373,7 +382,7 @@ export class PluginStore {
       throw new Error('commands.json 无法解析');
     }
     return {
-      manifest,
+      manifest: { ...manifest, permissions },
       version: typeof pkg.version === 'string' ? pkg.version : '0.0.0',
       root,
       entry,

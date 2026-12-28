@@ -43,6 +43,10 @@ export class SessionAgents {
     return [...(this.byWorkspace.get(workspaceId)?.keys() ?? [])];
   }
 
+  ofWorkspace(workspaceId: string): SessionAgent[] {
+    return [...(this.byWorkspace.get(workspaceId)?.values() ?? [])];
+  }
+
   /** 找到所属工作区的会话 agent（按地址键）。 */
   find(key: string): { workspaceId: string; agent: SessionAgent } | null {
     for (const [workspaceId, agents] of this.byWorkspace) {

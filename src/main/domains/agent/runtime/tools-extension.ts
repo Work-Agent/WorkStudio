@@ -22,7 +22,9 @@ export function createAgentToolsExtension(
   workspaceId: string,
   /** Ask Card：受技能「提问建议」闸门约束的选项式提问。 */
   ask: (request: AskRequest) => Promise<AskAnswer>,
-  /** 会话地址键：授权卡按会话结算。 */
+  /** 会话地址键：授权卡与网页操作按它结算。 */
+  sessionKey?: () => string,
+  /** 助手会话的真实 id：插件命令据此定位当前对话的会话轨迹。 */
   sessionId?: () => string,
   reports?: TitanReports,
   onTarget?: (session: string, tool: string, id: string, label: string) => void,
@@ -32,7 +34,7 @@ export function createAgentToolsExtension(
     signal?: AbortSignal,
     submit = false,
   ) => {
-    const session = sessionId?.() ?? '';
+    const session = sessionKey?.() ?? '';
     return {
       sessionId: session,
       toolCallId,
@@ -144,8 +146,9 @@ export function createAgentToolsExtension(
         const result = await tools.bash(
           input.argv,
           workspaceId,
-          sessionId?.(),
+          sessionKey?.(),
           _id,
+          sessionId?.(),
         );
         return text(result.stdout, {
           exitCode: result.exitCode,

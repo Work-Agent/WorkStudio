@@ -7,19 +7,31 @@
 
 import type {
   PluginCommandInput,
+  PluginCommandOrigin,
   PluginContribution,
   PluginContext,
   PluginCredentials,
+  PluginModelCompleteInput,
+  PluginModelThinkingLevel,
   PluginPageOpenInput,
+  PluginPermissionType,
   PluginScope,
   PluginSecrets,
+  PluginSessionSummary,
   PluginSettings,
+  PluginTraceMessage,
+  PluginTracePage,
+  PluginTracePageOptions,
+  PluginTraceReadOptions,
+  PluginTurnContext,
+  PluginTurnEnd,
+  PluginTurnStart,
   PluginView,
   PluginViewEvent,
   PluginViews,
   ProviderCredentialInput,
 } from '@work-studio/sdk';
-import type { CallResult, ChangeType } from '../contract.ts';
+import type { CallResult, ChangeType, Origin } from '../contract.ts';
 import { CallFailure } from '../contract.ts';
 import { createLog } from '../log.ts';
 import type { TransportRouter } from '../transport/router.ts';
@@ -44,8 +56,20 @@ import type { PluginPackage } from './manifest.ts';
 import type { PluginFiles } from './files.ts';
 import type { SecretVault } from '../platform/vault.ts';
 import type { PluginStore } from './store.ts';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import type { PluginPermissionStore } from './permissions.ts';
+import { existsSync, readdirSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+
+const PLUGIN_THINKING_LEVELS: ReadonlySet<string> =
+  new Set<PluginModelThinkingLevel>([
+    'off',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  ]);
 
 /** 供应商凭证端口：由 agent 模块实现，插件只能经这里写入。 */
 export interface ProviderCredentialPort {
@@ -53,10 +77,29 @@ export interface ProviderCredentialPort {
   clear(providerId: string): Promise<void>;
 }
 
+/** 智能体会话端口：由组合根接到 agent 模块，插件只能经 scope 使用。 */
+export interface AgentSessionPort {
+  trace(
+    workspaceId: string,
+    sessionId: string,
+    options?: PluginTraceReadOptions,
+  ): Promise<PluginTraceMessage[]>;
+  tracePage(
+    workspaceId: string,
+    sessionId: string,
+    options?: PluginTracePageOptions,
+  ): Promise<PluginTracePage>;
+  listSessions(workspaceId: string): Promise<PluginSessionSummary[]>;
+  complete(input: PluginModelCompleteInput): Promise<string>;
+  refreshSkills(pluginId: string, workspaceId: string): Promise<void>;
+}
+
 export interface PluginManagerOptions {
   store?: PluginStore;
   resources?: ResourceForestService;
   files?: PluginFiles;
+  /** 插件权限授权：清单申请 + 用户关闭记录；未声明按无权限处理。 */
+  permissions?: PluginPermissionStore;
   /** App 级密钥库：插件只能拿到 `plugin:<id>` 域。 */
   vault?: SecretVault;
   /**
@@ -91,9 +134,87 @@ function exposureOf(
 /** 壳层标签投影的只读端口：插件订阅事件，但拿不到发射口。 */
 type ViewProjection = Pick<ViewEvents, 'on'> & { list(): PluginView[] };
 
+/** 回合开始前钩子的等待上限：钩子阻塞聊天输入，宁可放弃本次注入。 */
+const BEFORE_TURN_TIMEOUT_MS = 2_500;
+const MAX_CONTEXTS_PER_PLUGIN = 4;
+const MAX_CONTEXT_CHARS = 6_000;
+const MAX_PLUGIN_CONTEXT_CHARS = 8_000;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolveTask, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`超时（${timeoutMs}ms）`)),
+      timeoutMs,
+    );
+    task.then(
+      (value) => {
+        clearTimeout(timer);
+        resolveTask(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function normalizeTurnContexts(value: unknown): PluginTurnContext[] {
+  if (!Array.isArray(value)) return [];
+  const contexts: PluginTurnContext[] = [];
+  let total = 0;
+  for (const item of value) {
+    if (contexts.length >= MAX_CONTEXTS_PER_PLUGIN) break;
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const content =
+      typeof raw['content'] === 'string' ? raw['content'].trim() : '';
+    if (!content) continue;
+    const title =
+      (typeof raw['title'] === 'string' ? raw['title'].trim() : '') || '上下文';
+    const source =
+      typeof raw['source'] === 'string' && raw['source'].trim()
+        ? raw['source'].trim()
+        : undefined;
+    const remaining = MAX_PLUGIN_CONTEXT_CHARS - total;
+    if (remaining <= 0) break;
+    const clipped = content.slice(0, Math.min(MAX_CONTEXT_CHARS, remaining));
+    total += clipped.length;
+    contexts.push({
+      title: title.slice(0, 160),
+      content: clipped,
+      ...(source ? { source: source.slice(0, 120) } : {}),
+    });
+  }
+  return contexts;
+}
+
+/** 候选目录必须位于插件自己的数据目录内，避免运行时技能越过作用域。 */
+function isWithin(root: string, candidate: string): boolean {
+  const rel = relative(resolve(root), resolve(candidate));
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function hasSkillMarkdown(dir: string): boolean {
+  try {
+    if (existsSync(join(dir, 'SKILL.md'))) return true;
+    return readdirSync(dir, { withFileTypes: true }).some(
+      (entry) =>
+        entry.isDirectory() && existsSync(join(dir, entry.name, 'SKILL.md')),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class PluginManager {
   private credentialPort: ProviderCredentialPort | null = null;
   private viewPort: ViewProjection | null = null;
+  private agentPort: AgentSessionPort | null = null;
   /** 插件上下文的取数面：与助手 / 页面同源。 */
   private readonly access: TransportAccess;
 
@@ -105,6 +226,11 @@ export class PluginManager {
   /** 组合根绑定壳层标签端口；未绑定时插件看不到任何标签。 */
   bindViews(port: ViewProjection | null): void {
     this.viewPort = port;
+  }
+
+  /** 组合根绑定智能体会话端口；未绑定时插件拿不到轨迹与模型补全。 */
+  bindAgent(port: AgentSessionPort | null): void {
+    this.agentPort = port;
   }
 
   /** 插件密钥域：API 只认 `plugin:<id>`，插件拿不到别人的域。 */
@@ -122,6 +248,30 @@ export class PluginManager {
         await scope.set(key, value);
       },
     };
+  }
+
+  /** 能力权限门：清单必须先申请，且用户在插件列表里打开对应开关。 */
+  private assertPermission(
+    pkg: PluginPackage,
+    permission: PluginPermissionType,
+    label: string,
+  ): void {
+    const declared = (pkg.manifest.permissions ?? []).some(
+      (item) => item.type === permission,
+    );
+    if (!declared) {
+      throw new CallFailure(
+        'denied',
+        `插件未声明「${label}」权限：${pkg.manifest.id}`,
+      );
+    }
+    if (!this.options.permissions?.isGranted(pkg.manifest.id, permission)) {
+      const name = pkg.manifest.label ?? pkg.manifest.id;
+      throw new CallFailure(
+        'denied',
+        `「${name}」未获得「${label}」权限，请在插件管理中开启`,
+      );
+    }
   }
 
   /** 清单声明的供应商白名单：插件只能写自己声明的 provider。 */
@@ -340,11 +490,15 @@ export class PluginManager {
   }
 
   /** 已激活插件声明的技能目录；只返回真实存在的目录。 */
-  skillPaths(): string[] {
-    return this.skillSources().map((source) => source.path);
+  skillPaths(workspaceId?: string): string[] {
+    return this.skillSources(workspaceId).map((source) => source.path);
   }
 
-  skillSources(): Array<{
+  /**
+   * 技能来源 = 清单静态技能目录 + 插件按工作区声明的运行时技能目录。
+   * 运行时目录必须位于插件自己的数据目录内，且真实包含 SKILL.md。
+   */
+  skillSources(workspaceId?: string): Array<{
     pluginId: string;
     pluginName: string;
     path: string;
@@ -354,7 +508,7 @@ export class PluginManager {
       pluginName: string;
       path: string;
     }> = [];
-    for (const { package: pkg } of this.registrations.values()) {
+    for (const { package: pkg, contribution } of this.registrations.values()) {
       const pluginId = pkg.manifest.id;
       const pluginName = pkg.manifest.label ?? pluginId;
       for (const dir of pkg.manifest.skills ?? []) {
@@ -362,20 +516,102 @@ export class PluginManager {
         if (!existsSync(join(path, 'SKILL.md'))) continue;
         paths.push({ pluginId, pluginName, path });
       }
+      if (!workspaceId) continue;
+      const scope = this.scopes.get(pluginId);
+      const runtimePaths = contribution.lifecycle?.runtimeSkillPaths;
+      if (!scope || !runtimePaths || !scope.dataDir) continue;
+      let dirs: string[] = [];
+      try {
+        dirs = runtimePaths.call(contribution.lifecycle, workspaceId, scope);
+      } catch (error) {
+        scope.log.warn(`运行时技能目录读取失败：${messageOf(error)}`);
+        continue;
+      }
+      for (const dir of Array.isArray(dirs) ? dirs : []) {
+        if (typeof dir !== 'string' || !dir) continue;
+        if (!isWithin(scope.dataDir, dir)) {
+          scope.log.warn(`运行时技能目录必须在插件数据目录内：${dir}`);
+          continue;
+        }
+        const path = resolve(dir);
+        if (!hasSkillMarkdown(path)) continue;
+        if (
+          paths.some((item) => item.pluginId === pluginId && item.path === path)
+        )
+          continue;
+        paths.push({ pluginId, pluginName, path });
+      }
     }
     return paths;
   }
 
   /** 技能来源 → 插件身份；用于 skills 投影归因。 */
-  skillOwner(source: string): { id: string; label: string } | null {
+  skillOwner(
+    source: string,
+    workspaceId?: string,
+  ): { id: string; label: string } | null {
     const normalized = source.replace(/\\/g, '/');
-    for (const source of this.skillSources()) {
-      const root = source.path.replace(/\\/g, '/');
+    for (const item of this.skillSources(workspaceId)) {
+      const root = item.path.replace(/\\/g, '/');
       if (normalized === root || normalized.startsWith(`${root}/`)) {
-        return { id: source.pluginId, label: source.pluginName };
+        return { id: item.pluginId, label: item.pluginName };
       }
     }
     return null;
+  }
+
+  /** 回合开始前：并行询问各插件要注入本轮的系统上下文。 */
+  async beforeTurn(input: PluginTurnStart): Promise<
+    Array<{
+      pluginId: string;
+      pluginName: string;
+      contexts: PluginTurnContext[];
+    }>
+  > {
+    const results: Array<{
+      pluginId: string;
+      pluginName: string;
+      contexts: PluginTurnContext[];
+    }> = [];
+    await Promise.all(
+      [...this.registrations.entries()].map(
+        async ([pluginId, registration]) => {
+          const hook = registration.contribution.agent?.beforeTurn;
+          const scope = this.scopes.get(pluginId);
+          if (!hook || !scope) return;
+          const pluginName = registration.package.manifest.label ?? pluginId;
+          try {
+            const value = await withTimeout(
+              Promise.resolve().then(() => hook({ ...input }, scope)),
+              BEFORE_TURN_TIMEOUT_MS,
+            );
+            const contexts = normalizeTurnContexts(value);
+            if (contexts.length > 0) {
+              results.push({ pluginId, pluginName, contexts });
+            }
+          } catch (error) {
+            scope.log.warn(`beforeTurn 失败：${messageOf(error)}`);
+          }
+        },
+      ),
+    );
+    return results.sort((a, b) => a.pluginId.localeCompare(b.pluginId));
+  }
+
+  /** 回合结束后：只通知，不阻塞收尾；插件异常只记日志。 */
+  afterTurn(event: PluginTurnEnd): void {
+    for (const [pluginId, registration] of this.registrations) {
+      const hook = registration.contribution.agent?.afterTurn;
+      const scope = this.scopes.get(pluginId);
+      if (!hook || !scope) continue;
+      void Promise.resolve()
+        .then(() => hook({ ...event }, scope))
+        .catch((error: unknown) => {
+          createLog(`plugin:${pluginId}`).warn(
+            `afterTurn 失败：${messageOf(error)}`,
+          );
+        });
+    }
   }
 
   /** 页面路由用的插件身份投影。 */
@@ -583,6 +819,71 @@ export class PluginManager {
         },
       },
       views: this.viewsFor(id),
+      sessions: {
+        messages: async (workspaceId, sessionId, options) => {
+          this.assertPermission(pkg, 'sessions', '会话读取');
+          if (!this.agentPort) {
+            throw new CallFailure('failed', '智能体会话服务不可用');
+          }
+          return this.agentPort.trace(workspaceId, sessionId, options);
+        },
+        messagesPage: async (workspaceId, sessionId, options) => {
+          this.assertPermission(pkg, 'sessions', '会话读取');
+          if (!this.agentPort) {
+            throw new CallFailure('failed', '智能体会话服务不可用');
+          }
+          return this.agentPort.tracePage(workspaceId, sessionId, options);
+        },
+        list: async (workspaceId) => {
+          this.assertPermission(pkg, 'sessions', '会话读取');
+          if (!this.agentPort) {
+            throw new CallFailure('failed', '智能体会话服务不可用');
+          }
+          return this.agentPort.listSessions(workspaceId);
+        },
+      },
+      model: {
+        complete: async (input) => {
+          this.assertPermission(pkg, 'ai', 'AI 模型调用');
+          if (!this.agentPort) {
+            throw new CallFailure('failed', '智能体模型服务不可用');
+          }
+          if (!input || typeof input.prompt !== 'string') {
+            throw new CallFailure('invalid', '缺少 prompt');
+          }
+          const normalized: PluginModelCompleteInput = {
+            prompt: input.prompt,
+            ...(typeof input.system === 'string'
+              ? { system: input.system }
+              : {}),
+            ...(typeof input.provider === 'string'
+              ? { provider: input.provider }
+              : {}),
+            ...(typeof input.modelId === 'string'
+              ? { modelId: input.modelId }
+              : {}),
+            ...(typeof input.thinkingLevel === 'string' &&
+            PLUGIN_THINKING_LEVELS.has(input.thinkingLevel)
+              ? {
+                  thinkingLevel:
+                    input.thinkingLevel as PluginModelThinkingLevel,
+                }
+              : {}),
+            ...(typeof input.timeoutMs === 'number'
+              ? { timeoutMs: input.timeoutMs }
+              : {}),
+          };
+          return this.agentPort.complete(normalized);
+        },
+      },
+      skills: {
+        refresh: async (workspaceId) => {
+          if (!this.agentPort) {
+            throw new CallFailure('failed', '智能体技能服务不可用');
+          }
+          await this.agentPort.refreshSkills(id, workspaceId);
+        },
+      },
       log,
     };
   }
@@ -597,8 +898,27 @@ export class PluginManager {
       access: this.access,
       settings: this.settingsOf(id),
       credentials: this.credentialsFor(pkg),
+      origin: pluginOriginOf(ctx.origin),
       changed: (ref, type) => ctx.changed(ref, type),
       log: createLog(`plugin:${id}`),
     };
   }
+}
+
+/** 插件只需要知道来源类型与工作区 / 会话定位，不暴露窗口、视图等宿主细节。 */
+function pluginOriginOf(origin: Origin): PluginCommandOrigin {
+  if (origin.type === 'tool') {
+    return {
+      type: 'tool',
+      ...(origin.workspaceId ? { workspaceId: origin.workspaceId } : {}),
+      ...(origin.sessionId ? { sessionId: origin.sessionId } : {}),
+    };
+  }
+  if (origin.type === 'view') {
+    return {
+      type: 'view',
+      ...(origin.workspaceId ? { workspaceId: origin.workspaceId } : {}),
+    };
+  }
+  return { type: 'service' };
 }

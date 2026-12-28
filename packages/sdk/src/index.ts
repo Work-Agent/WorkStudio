@@ -26,6 +26,7 @@ export type {
 export type { GrantScope } from './grant.ts';
 export type {
   Log,
+  PluginCommandOrigin,
   PluginContext,
   PluginFs,
   PluginSettings,
@@ -58,12 +59,18 @@ export type {
 } from './resource-tree.ts';
 export type {
   PluginCatalogView,
+  PluginPermissionView,
   PluginRegistryEntry,
   PluginRegistrySnapshot,
   PluginRegistryState,
   PluginTaskView,
 } from './plugin-registry.ts';
-export type { WorkStudioManifest } from './manifest.ts';
+export type {
+  PluginPermissionRequest,
+  PluginPermissionType,
+  WorkStudioManifest,
+} from './manifest.ts';
+export { isPluginPermissionType, PLUGIN_PERMISSION_TYPES } from './manifest.ts';
 export type {
   Claim,
   Entry,
@@ -83,6 +90,25 @@ export type {
   PluginSecrets,
   SecretsAvailability,
 } from './scope.ts';
+export type {
+  PluginAgentHooks,
+  PluginModel,
+  PluginModelCompleteInput,
+  PluginModelThinkingLevel,
+  PluginRuntimeSkillPaths,
+  PluginSessionSummary,
+  PluginSessions,
+  PluginSkills,
+  PluginTraceBlock,
+  PluginTraceMessage,
+  PluginTracePage,
+  PluginTracePageOptions,
+  PluginTraceReadOptions,
+  PluginTurnContext,
+  PluginTurnEnd,
+  PluginTurnEndReason,
+  PluginTurnStart,
+} from './session.ts';
 export type {
   PluginPageOpenInput,
   PluginPageSurface,

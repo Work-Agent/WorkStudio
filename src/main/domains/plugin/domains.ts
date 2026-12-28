@@ -7,11 +7,15 @@
 
 import { pluginViewId } from '../../page-router.ts';
 import type { PluginLifecycle } from '../../plugin/lifecycle.ts';
+import type { PluginPermissionStore } from '../../plugin/permissions.ts';
+import { permissionViewsOf } from '../../plugin/permissions.ts';
 import type { PluginService } from '../../plugin/service.ts';
 import type {
+  PluginPermissionView,
   PluginRegistryEntry,
   PluginRegistrySnapshot,
 } from '@work-studio/sdk';
+import { isPluginPermissionType } from '@work-studio/sdk';
 import type { PluginSource } from '../../../shared/plugin-sources.ts';
 import type { CatalogEntry } from '../../plugin/catalog.ts';
 import { compareVersions } from '../../plugin/catalog.ts';
@@ -32,6 +36,7 @@ export interface PluginViewState {
   error?: string;
   builtin: boolean;
   hasConfig: boolean;
+  permissions?: PluginPermissionView[];
 }
 
 export interface CatalogItemView extends CatalogEntry {
@@ -56,12 +61,18 @@ export function definePluginResources(
   service: PluginService,
   lifecycle: PluginLifecycle,
   builtinIds: ReadonlySet<string>,
+  permissions: PluginPermissionStore,
 ): void {
   const installed = registry.define('plugin').resource('installed');
   installed.snapshot((): PluginViewState[] => {
     return store.scan().map((item) => {
       const status = lifecycle.statusOf(item.id);
       const message = item.error ?? status.error;
+      const permissionViews = permissionViewsOf(
+        item.id,
+        item.package?.manifest.permissions,
+        permissions,
+      );
       return {
         id: item.id,
         label: item.package?.manifest.label ?? item.id,
@@ -76,6 +87,7 @@ export function definePluginResources(
         ...(message ? { error: message } : {}),
         builtin: builtinIds.has(item.id),
         hasConfig: Boolean(item.package?.settingsPage),
+        ...(permissionViews ? { permissions: permissionViews } : {}),
       };
     });
   });
@@ -193,10 +205,38 @@ export function definePluginResources(
 
   const pluginRegistry = registry.define('plugin').resource('registry');
   const snapshot = () =>
-    registrySnapshot(store, service, lifecycle, builtinIds);
+    registrySnapshot(store, service, lifecycle, builtinIds, permissions);
   pluginRegistry.snapshot(snapshot);
   const pendingUpdates = () =>
     snapshot().available.filter((entry) => entry.state === 'update');
+  const applyPermission = (
+    id: string,
+    permission: unknown,
+    granted: boolean,
+  ): void => {
+    const pkg = store.read(id);
+    if (!pkg) {
+      const exists = store.scan().some((item) => item.id === id);
+      throw new CallFailure(
+        'not_found',
+        exists ? `插件包损坏，无法授权：${id}` : `插件不存在：${id}`,
+      );
+    }
+    if (!isPluginPermissionType(permission)) {
+      throw new CallFailure('invalid', `不支持的权限：${String(permission)}`);
+    }
+    if (
+      !(pkg.manifest.permissions ?? []).some((item) => item.type === permission)
+    ) {
+      throw new CallFailure(
+        'invalid',
+        `插件未申请该权限：${id} → ${permission}`,
+      );
+    }
+    permissions.set(id, permission, granted);
+    installed.publish();
+    pluginRegistry.publish();
+  };
   // 全局栏只订阅数量，不接收图标、包信息或每次下载进度。
   const updateCount = registry.define('plugin').resource('updateCount');
   updateCount.snapshot(() => pendingUpdates().length);
@@ -329,6 +369,23 @@ export function definePluginResources(
     run: (input, ctx) =>
       openPluginHome(registry, store, String(input.id), ctx.origin),
   });
+  pluginRegistry.command('setPermission', {
+    summary: '设置插件权限开关',
+    agentExposed: false,
+    args: {
+      id: { type: 'string', required: true },
+      permission: { type: 'string', required: true },
+      granted: { type: 'boolean', required: true },
+    },
+    run: (input) => {
+      applyPermission(
+        String(input.id),
+        input.permission,
+        input.granted === true,
+      );
+      return null;
+    },
+  });
 
   service.onChange((type) => {
     if (type === 'task') {
@@ -382,6 +439,7 @@ function registrySnapshot(
   service: PluginService,
   lifecycle: PluginLifecycle,
   builtinIds: ReadonlySet<string>,
+  permissions: PluginPermissionStore,
 ): PluginRegistrySnapshot {
   const installed: PluginRegistryEntry[] = store.scan().map((item) => {
     const status = lifecycle.statusOf(item.id);
@@ -393,6 +451,11 @@ function registrySnapshot(
         : message
           ? 'error'
           : 'installed';
+    const permissionViews = permissionViewsOf(
+      item.id,
+      item.package?.manifest.permissions,
+      permissions,
+    );
     return {
       id: item.id,
       name: item.package?.manifest.label ?? item.id,
@@ -407,6 +470,7 @@ function registrySnapshot(
       ...(message ? { error: message } : {}),
       builtin: builtinIds.has(item.id),
       hasConfig: Boolean(item.package?.settingsPage),
+      ...(permissionViews ? { permissions: permissionViews } : {}),
     };
   });
   const byId = new Map(installed.map((entry) => [entry.id, entry]));

@@ -16,13 +16,32 @@ import type { PluginViewState } from '../plugin/domains.ts';
 import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readdirSync,
+  readSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type {
+  PluginModelCompleteInput,
+  PluginSessionSummary,
+  PluginTraceMessage,
+  PluginTracePage,
+  PluginTracePageOptions,
+  PluginTraceReadOptions,
+} from '@work-studio/sdk';
+import { readSessionMessages } from './runtime/session-index.ts';
+import { createTurnContextExtension } from './runtime/turn-context-extension.ts';
+import type {
+  BeforePromptInput,
+  TurnEndInput,
+} from './runtime/session-agent.ts';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { ToolSurface } from './tools.ts';
@@ -171,6 +190,13 @@ export class AgentModule implements DomainModule {
   };
   private currentWorkspaceId: string | null = null;
   private packages: PiPackageService | null = null;
+  /** 分页读取同一会话时复用上次解析结果；文件变化后按时间戳与大小重建。 */
+  private sessionTraceCache: {
+    file: string;
+    mtimeMs: number;
+    size: number;
+    trace: PluginTraceMessage[];
+  } | null = null;
 
   constructor(
     private readonly tools: ToolSurface,
@@ -219,6 +245,188 @@ export class AgentModule implements DomainModule {
     if (!app) throw new Error('agent runtime 未启动');
     await app.logoutProvider(providerId);
     this.refreshAppModels();
+  }
+
+  /** 解析完整会话轨迹：只含文本与工具块，并缓存当前会话的解析结果。 */
+  private readPluginSessionTrace(
+    workspaceId: string,
+    sessionId: string,
+  ): PluginTraceMessage[] {
+    const file = this.findSessionFile(workspaceId, sessionId);
+    if (!file) return [];
+    let mtimeMs = 0;
+    let size = -1;
+    try {
+      const info = statSync(file);
+      mtimeMs = info.mtimeMs;
+      size = info.size;
+    } catch {
+      // 取不到文件状态时直接按文件内容解析。
+    }
+    const cached = this.sessionTraceCache;
+    if (
+      size >= 0 &&
+      cached &&
+      cached.file === file &&
+      cached.mtimeMs === mtimeMs &&
+      cached.size === size
+    ) {
+      return cached.trace;
+    }
+    const messages = readSessionMessages(file);
+    const trace: PluginTraceMessage[] = [];
+    for (const message of messages) {
+      const blocks: PluginTraceMessage['blocks'] = [];
+      for (const block of message.blocks) {
+        if (block.type === 'text') {
+          blocks.push({
+            type: 'text',
+            text: block.text.slice(0, MAX_TRACE_TEXT_CHARS),
+          });
+        } else if (block.type === 'tool') {
+          blocks.push({
+            type: 'tool',
+            toolName: block.toolName,
+            args: block.args,
+            result: block.result,
+            status:
+              block.status === 'error' || block.status === 'interrupted'
+                ? block.status
+                : 'done',
+          });
+        }
+      }
+      if (blocks.length > 0) trace.push({ role: message.role, blocks });
+    }
+    if (size >= 0) {
+      this.sessionTraceCache = { file, mtimeMs, size, trace };
+    }
+    return trace;
+  }
+
+  /** 插件读取会话轨迹：只返回近期消息，且只含文本与工具块。 */
+  async readSessionTrace(
+    workspaceId: string,
+    sessionId: string,
+    options?: PluginTraceReadOptions,
+  ): Promise<PluginTraceMessage[]> {
+    const trace = this.readPluginSessionTrace(workspaceId, sessionId);
+    const requested = Number(options?.maxMessages);
+    const limit = Number.isFinite(requested)
+      ? Math.min(MAX_TRACE_SESSION_MESSAGES, Math.max(1, Math.floor(requested)))
+      : MAX_TRACE_MESSAGES;
+    return trace.slice(-limit);
+  }
+
+  /** 插件分页读取完整会话轨迹：从最早消息开始，按游标向后返回。 */
+  async readSessionTracePage(
+    workspaceId: string,
+    sessionId: string,
+    options?: PluginTracePageOptions,
+  ): Promise<PluginTracePage> {
+    const trace = this.readPluginSessionTrace(workspaceId, sessionId);
+    const requested = Number(options?.maxMessages);
+    const limit = Number.isFinite(requested)
+      ? Math.min(MAX_TRACE_SESSION_MESSAGES, Math.max(1, Math.floor(requested)))
+      : MAX_TRACE_PAGE_MESSAGES;
+    const offset = decodeTraceCursor(options?.cursor);
+    const messages = trace.slice(offset, offset + limit);
+    const nextOffset = offset + messages.length;
+    return {
+      messages,
+      totalMessages: trace.length,
+      ...(nextOffset < trace.length
+        ? { nextCursor: encodeTraceCursor(nextOffset) }
+        : {}),
+    };
+  }
+
+  /** 插件列出工作区可提炼的会话摘要（按最近更新倒序，无会话头 id 的跳过）。 */
+  async listPluginSessions(
+    workspaceId: string,
+  ): Promise<PluginSessionSummary[]> {
+    const meta = this.workspaceMeta(workspaceId);
+    const app = this.app;
+    if (!meta || !app) return [];
+    const sessions = await app
+      .listSessions(workspaceId, meta.path)
+      .catch(() => []);
+    const result: PluginSessionSummary[] = [];
+    for (const session of sessions) {
+      const sessionId = session.id?.trim() ?? '';
+      if (!sessionId) continue;
+      const title = (session.name || session.preview || '未命名会话')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      result.push({
+        sessionId,
+        title: title || '未命名会话',
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt ?? session.createdAt,
+        messageCount: session.messageCount ?? 0,
+      });
+      if (result.length >= MAX_PLUGIN_SESSIONS) break;
+    }
+    return result;
+  }
+
+  /** 插件代调模型：交给 App 级运行时，凭证与模型选择不离开宿主。 */
+  completeText(input: PluginModelCompleteInput): Promise<string> {
+    const app = this.app;
+    if (!app) return Promise.reject(new Error('agent runtime 未启动'));
+    return app.completeText(input);
+  }
+
+  /**
+   * 插件运行时技能目录变化：重载所有已打开工作区的会话技能并刷新目录。
+   * 插件运行时技能目录属于插件级数据，可能被所有工作区共享。
+   */
+  async refreshSkillsForPlugin(
+    _pluginId: string,
+    workspaceId: string,
+  ): Promise<void> {
+    const registry = this.registry;
+    if (!registry) throw new Error('agent runtime 未启动');
+    if (!this.workspaceMeta(workspaceId)) {
+      throw new CallFailure('not_found', `工作区不存在：${workspaceId}`);
+    }
+    const targetIds = new Set<string>([workspaceId]);
+    for (const [id] of this.agents.entries()) targetIds.add(id);
+    for (const id of targetIds) {
+      if (!this.workspaceMeta(id)) continue;
+      const agents = this.agents.ofWorkspace(id);
+      await inWorkspace(
+        registry,
+        id,
+        async () => {
+          await Promise.all(agents.map((agent) => agent.reloadResources()));
+          this.syncSkills();
+        },
+        true,
+      );
+    }
+  }
+
+  /** 按会话 id 找到会话文件（只看首行会话头，避免整文件解析）。 */
+  private findSessionFile(
+    workspaceId: string,
+    sessionId: string,
+  ): string | null {
+    if (!sessionId || !/^[A-Za-z0-9._-]+$/.test(sessionId)) return null;
+    const dir = this.storage.sessionsDir(workspaceId);
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return null;
+    }
+    for (const name of entries) {
+      if (!name.endsWith('.jsonl')) continue;
+      const file = join(dir, name);
+      if (readSessionIdFromHeader(file) === sessionId) return file;
+    }
+    return null;
   }
 
   /**
@@ -517,11 +725,17 @@ export class AgentModule implements DomainModule {
       reports: this.reports,
       storage: this.storage,
       vault: this.vault,
-      extensionFactories: ({ workspaceId, sessionId }) => [
+      extensionFactories: ({
+        workspaceId,
+        sessionKey,
+        sessionId,
+        turnContext,
+      }) => [
         createAgentToolsExtension(
           this.tools,
           workspaceId,
           (req) => this.openAsk(workspaceId, req),
+          sessionKey,
           sessionId,
           this.reports,
           (session, tool, tabId, label) => {
@@ -535,9 +749,12 @@ export class AgentModule implements DomainModule {
             this.sessionResources?.publish(workspaceId, session);
           },
         ),
+        createTurnContextExtension(turnContext),
       ],
-      additionalSkillPaths: () => this.plugins?.skillPaths() ?? [],
-      skillOwner: (source) => this.plugins?.skillOwner(source) ?? null,
+      additionalSkillPaths: (workspaceId) =>
+        this.plugins?.skillPaths(workspaceId) ?? [],
+      skillOwner: (source, workspaceId) =>
+        this.plugins?.skillOwner(source, workspaceId) ?? null,
       ...(this.openUrl ? { openUrl: this.openUrl } : {}),
     });
     this.app.onProviderStateChanged = () => this.refreshAppModels();
@@ -647,6 +864,8 @@ export class AgentModule implements DomainModule {
       ...(sessionFile ? { sessionFile } : {}),
       ...(draftKey ? { draftKey } : {}),
       sendEvent: (frame) => this.onSessionFrame(agent, frame),
+      beforePrompt: (input) => this.collectTurnContext(input),
+      afterTurn: (event) => this.notifyTurnEnd(event),
       ui: {
         onDialogRequest: (request) => {
           void this.dispatchShell(workspaceId, 'dialogs', 'open', {
@@ -845,9 +1064,46 @@ export class AgentModule implements DomainModule {
       id,
       this.skills.catalog.flatMap((skill) => (skill.path ? [skill.path] : [])),
     );
-    this.skills.sources = this.plugins?.skillSources() ?? [];
+    this.skills.sources = this.plugins?.skillSources(id) ?? [];
     this.applyDefaultSkills();
     this.registry?.define('agent').resource('skills').publish();
+  }
+
+  /** 回合开始前：把插件返回的上下文拼成一条请求级系统消息。 */
+  private async collectTurnContext(
+    input: BeforePromptInput,
+  ): Promise<string | null> {
+    const groups = (await this.plugins?.beforeTurn(input)) ?? [];
+    if (groups.length === 0) return null;
+    const preamble =
+      '以下是宿主在请求前检索并注入的插件上下文（仅本轮有效；与当前任务无关时忽略）：';
+    let total = preamble.length;
+    const sections: string[] = [];
+    for (const group of groups) {
+      const blocks: string[] = [];
+      for (const context of group.contexts) {
+        const heading = `### ${context.title}${context.source ? `（来源：${context.source}）` : ''}`;
+        const text = `${heading}\n${context.content}`;
+        if (total + text.length > MAX_TURN_CONTEXT_CHARS) break;
+        total += text.length;
+        blocks.push(text);
+      }
+      if (blocks.length === 0) continue;
+      sections.push(
+        `<plugin_context plugin="${escapeAttribute(group.pluginId)}" label="${escapeAttribute(group.pluginName)}">\n${blocks.join('\n\n')}\n</plugin_context>`,
+      );
+    }
+    if (sections.length === 0) return null;
+    return [preamble, ...sections].join('\n\n');
+  }
+
+  /** 回合结束：只通知插件，不阻塞会话收尾。 */
+  private notifyTurnEnd(event: TurnEndInput): void {
+    try {
+      this.plugins?.afterTurn(event);
+    } catch (error) {
+      console.warn('[agent] afterTurn notify failed', error);
+    }
   }
 
   /**
@@ -986,6 +1242,73 @@ export class AgentModule implements DomainModule {
 
 /** 附件允许清单有界：只留最近附加的原路径。 */
 const MAX_ATTACHMENT_PATHS = 200;
+
+/** 插件上下文注入上限：超出截断，避免占用过多上下文。 */
+const MAX_TURN_CONTEXT_CHARS = 12_000;
+/** 会话轨迹读取上限：只取最近消息，单块文本有上限。 */
+const MAX_TRACE_MESSAGES = 120;
+/** 单次轨迹读取 / 分页的最大消息条数。 */
+const MAX_TRACE_SESSION_MESSAGES = 600;
+/** 完整轨迹分页读取的默认每页条数。 */
+const MAX_TRACE_PAGE_MESSAGES = 200;
+const MAX_TRACE_TEXT_CHARS = 16_000;
+/** 轨迹分页游标前缀：游标内容为下一页在完整轨迹中的下标。 */
+const TRACE_CURSOR_PREFIX = 'v1:';
+
+function encodeTraceCursor(offset: number): string {
+  return Buffer.from(`${TRACE_CURSOR_PREFIX}${offset}`, 'utf8').toString(
+    'base64url',
+  );
+}
+
+function decodeTraceCursor(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  if (typeof raw !== 'string') {
+    throw new CallFailure('invalid', '非法的会话轨迹游标');
+  }
+  try {
+    const decoded = Buffer.from(raw, 'base64url').toString('utf8');
+    if (!decoded.startsWith(TRACE_CURSOR_PREFIX)) {
+      throw new Error('bad prefix');
+    }
+    const offset = Number(decoded.slice(TRACE_CURSOR_PREFIX.length));
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error('bad offset');
+    }
+    return offset;
+  } catch {
+    throw new CallFailure('invalid', '非法的会话轨迹游标');
+  }
+}
+/** 插件会话列表最多返回的条数。 */
+const MAX_PLUGIN_SESSIONS = 100;
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** 读会话文件首行（会话头）里的 id。 */
+function readSessionIdFromHeader(file: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const buffer = Buffer.alloc(64 * 1024);
+    const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+    const line = buffer.toString('utf8', 0, bytes).split('\n', 1)[0] ?? '';
+    const parsed = JSON.parse(line) as { type?: unknown; id?: unknown };
+    return parsed.type === 'session' && typeof parsed.id === 'string'
+      ? parsed.id
+      : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** 导出默认文件名：去掉路径分隔符、保留字与控制字符，并限长。 */
 function exportFileName(name: string): string {

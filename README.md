@@ -395,7 +395,7 @@ presenter   page / settings / sidecar 都由插件注册；未注册时回退 ra
 
 #### 插件包、zip 与可安装清单
 
-插件是一个自包含目录：`package.json` 的 `workstudio` 字段声明 id / label / pages / skills / claims；`exports["./workstudio"]` 指向 `definePlugin` 的 ESM 入口，`commands.json` 由构建生成。插件以 zip 分发，一个 zip 只装一个插件。
+插件是一个自包含目录：`package.json` 的 `workstudio` 字段声明 id / label / pages / skills / claims / permissions；`exports["./workstudio"]` 指向 `definePlugin` 的 ESM 入口，`commands.json` 由构建生成。插件以 zip 分发，一个 zip 只装一个插件。需要读取工作区会话或调用宿主模型的插件须在 `permissions` 中逐项申请并说明用途与关闭影响；插件列表为每项权限提供开关，安装与升级后默认开启，用户可逐项关闭，未声明或已关闭的调用一律拒绝。
 
 ```text
 plugin-docx.zip
