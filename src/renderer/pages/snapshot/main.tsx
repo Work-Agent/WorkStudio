@@ -24,6 +24,7 @@ import { prepareSnapshotComparison } from '../../shared/domains/snapshots.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import { snapshotRouteOf } from '../../../shared/snapshots.ts';
 import { renderMarkdown } from '../../shared/markdown.ts';
+import { startRendererProfile } from '../../shared/diagnostics/profile.ts';
 import '../../shared/styles/index.css';
 
 interface SnapshotDoc {
@@ -247,4 +248,5 @@ function Snapshot() {
   );
 }
 
+startRendererProfile('snapshot');
 createRoot(document.getElementById('root')!).render(<Snapshot />);

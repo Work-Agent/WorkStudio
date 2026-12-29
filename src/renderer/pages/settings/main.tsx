@@ -36,6 +36,7 @@ import { settingsTitle } from '../../../shared/pages.ts';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { ProviderInfoView } from '../../../shared/types.ts';
 import { PluginRegistryView } from './PluginRegistryView.tsx';
+import { startRendererProfile } from '../../shared/diagnostics/profile.ts';
 import '../../shared/styles/index.css';
 
 interface SettingsPage {
@@ -2692,6 +2693,7 @@ function PluginsHome() {
   );
 }
 
+startRendererProfile('settings');
 createRoot(document.getElementById('root')!).render(
   cardFromAddress() === 'plugins' ? <PluginsHome /> : <SettingsHome />,
 );

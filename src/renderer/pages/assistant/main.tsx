@@ -7,7 +7,12 @@
  * 会话标签集合语义（打开/关闭/激活）在主进程（session.openTab / closeTabs）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Profiler } from 'react';
 import { flushSync } from 'react-dom';
+import {
+  createReactProfilerCallback,
+  startRendererProfile,
+} from '../../shared/diagnostics/profile.ts';
 import { useDingTalkSession } from '../../shared/domains/daily.ts';
 import { DailyFocus, useDailyFocus } from './DailyFocus.tsx';
 import { AssessmentRequest } from './AssessmentRequest.tsx';
@@ -2007,4 +2012,15 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Root />);
+startRendererProfile('assistant');
+const onRender = createReactProfilerCallback('assistant');
+const tree = <Root />;
+createRoot(document.getElementById('root')!).render(
+  onRender ? (
+    <Profiler id="assistant" onRender={onRender}>
+      {tree}
+    </Profiler>
+  ) : (
+    tree
+  ),
+);

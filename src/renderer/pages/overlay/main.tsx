@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 import type { DomainUpdate } from '@work-studio/sdk';
 import type { UiDialogRequest } from '../../../shared/types.ts';
 import { ViewMenu } from './ViewMenu.tsx';
+import { startRendererProfile } from '../../shared/diagnostics/profile.ts';
 import { initPathDisplay } from '../../shared/api/pathDisplay.ts';
 import '../../shared/styles/index.css';
 void initPathDisplay().catch(() => undefined);
@@ -189,4 +190,5 @@ function Overlay() {
   );
 }
 
+startRendererProfile('overlay');
 createRoot(document.getElementById('root')!).render(<Overlay />);

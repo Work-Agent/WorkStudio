@@ -39,6 +39,7 @@ import {
   useTodaySummary,
 } from '../../shared/domains/daily.ts';
 import { useLayout } from '../shell/domains/layout.ts';
+import { startRendererProfile } from '../../shared/diagnostics/profile.ts';
 import { DingTodos, todosRef } from './DingTodos.tsx';
 import './home.css';
 
@@ -514,6 +515,7 @@ function Welcome() {
   );
 }
 
+startRendererProfile('welcome');
 createRoot(document.getElementById('root')!).render(
   <>
     <Welcome />

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { command, workStudio } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
+import { startRendererProfile } from '../../shared/diagnostics/profile.ts';
 import { ToastHost } from '../../shared/domains/toast-host.tsx';
 import type {
   SessionTrace,
@@ -1921,4 +1922,5 @@ function TraceWindow() {
   );
 }
 
+startRendererProfile('trace');
 createRoot(document.getElementById('root')!).render(<TraceWindow />);
