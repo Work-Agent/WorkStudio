@@ -9,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { splitAssistantReply } from '../../../../shared/assistant-reply.ts';
@@ -26,6 +26,46 @@ import {
   readSessionScan,
   sessionMetaStats,
 } from './session-index.ts';
+
+/**
+ * Parity 测试说明（pi 升级必读）：
+ * - 生产实现不再调用 SessionManager.list；它是本文件中的测试 oracle。
+ * - oracle 语义基线：@earendil-works/pi-coding-agent@1.2.0（pnpm-lock 解析版本）。
+ * - fixture 期望除动态 oracle 对照外，还包含与版本无关的硬编码断言；
+ *   pi 升级导致下方“版本固定”测试失败时，必须重新核对 session-file-scan.ts
+ *   的 header/content/session_info/cwd/时间/排序语义并更新 oracle 与硬编码期望。
+ * - 真实语料 parity：默认自动读取开发档语料；可用 WA_SESSION_PARITY_DIR 指定其他语料目录，
+ *   或 WA_SESSION_PARITY=0 跳过。
+ * - 本地执行：
+ *   node --experimental-strip-types --test \
+ *     src/main/domains/agent/runtime/session-list-coordinator.test.ts \
+ *     src/main/domains/agent/runtime/session-file-scan.test.ts
+ */
+
+const ORACLE_PI_VERSION = '1.2.0';
+
+function installedPiVersion(): string {
+  try {
+    const pkgUrl = new URL(
+      '../../../../../node_modules/@earendil-works/pi-coding-agent/package.json',
+      import.meta.url,
+    );
+    const pkg = JSON.parse(readFileSync(pkgUrl, 'utf-8')) as {
+      version?: string;
+    };
+    return pkg.version ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+test('oracle 版本固定：pi 升级需重新核对扫描语义与 fixture', () => {
+  assert.equal(
+    installedPiVersion(),
+    ORACLE_PI_VERSION,
+    'pi-coding-agent 版本已变化：请重新核对 session-file-scan 语义、oracle 与 fixture 期望',
+  );
+});
 
 // ─── 旧实现参照（SessionManager.list + 旧 readSessionMeta 三遍读取） ───
 
@@ -331,6 +371,57 @@ test('fixture parity：文件集合、字段、过滤与排序与旧实现一致
     const oracle = await legacyList(root, sessionsDir);
     const rows = await scanList(root, sessionsDir);
     assert.equal(JSON.stringify(rows), JSON.stringify(oracle));
+
+    // 与 pi 版本无关的硬编码期望（防止 oracle 与实现一起漂移）
+    assert.deepEqual(
+      rows.map((row) => basename(row.path)),
+      [
+        'k-ts-no-msg-ts.jsonl',
+        'q-lone-cr.jsonl',
+        's-crlf-boundary.jsonl',
+        'tie-b.jsonl',
+        'tie-a.jsonl',
+        'l-toolresult-only.jsonl',
+        'm-falsy-lines.jsonl',
+        'h-string-content.jsonl',
+        'g-name-clear.jsonl',
+        'c-badline-before.jsonl',
+        'b-no-trailing.jsonl',
+        'a-crlf.jsonl',
+      ],
+    );
+    const excluded = Object.keys(fixtures)
+      .filter((name) => !rows.some((row) => basename(row.path) === name))
+      .sort();
+    assert.deepEqual(excluded, [
+      'd-nonsession-first.jsonl',
+      'e-no-header.jsonl',
+      'f-empty.jsonl',
+      'i-bad-content.jsonl',
+      'j-cwd-mismatch.jsonl',
+      'n-truthy-primitive.jsonl',
+      'o-numeric-name.jsonl',
+      'p-null-block.jsonl',
+    ]);
+    const byName = new Map(
+      rows.map((row) => [basename(row.path), row] as const),
+    );
+    assert.equal(byName.get('g-name-clear.jsonl')?.name, '   ');
+    assert.equal(byName.get('g-name-clear.jsonl')?.preview, 'reply');
+    assert.equal(byName.get('b-no-trailing.jsonl')?.name, 'A B');
+    assert.equal(byName.get('b-no-trailing.jsonl')?.preview, ' A  B');
+    assert.equal(byName.get('a-crlf.jsonl')?.preview, 'hello   world');
+    assert.equal(
+      byName.get('h-string-content.jsonl')?.preview,
+      'user-string-content',
+    );
+    assert.equal(
+      byName.get('l-toolresult-only.jsonl')?.preview,
+      '(no messages)',
+    );
+    assert.equal(byName.get('l-toolresult-only.jsonl')?.messageCount, 1);
+    assert.equal(byName.get('s-crlf-boundary.jsonl')?.messageCount, 2);
+    assert.equal(byName.get('s-crlf-boundary.jsonl')?.name, 'after boundary');
 
     // 扫描器 meta 与旧 readSessionMeta 对每个文件一致（含被 pi 排除的文件）
     for (const name of Object.keys(fixtures)) {

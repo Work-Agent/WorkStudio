@@ -141,4 +141,7 @@ test('token 递增且最新请求可追踪', async () => {
   assert.deepEqual(await coordinator.wait('ws', first), [2]);
   coordinator.clear();
   assert.equal(coordinator.latestToken('ws'), undefined);
+  // clear 同样不回收 token：重新登记后不得复用旧代次。
+  const third = coordinator.request('ws', async () => [3]);
+  assert.ok(third.token > second.token);
 });
