@@ -546,15 +546,26 @@ export function createAgentToolsExtension(
     }),
   ];
 
+  // 本次 run（每个用户发起的一轮）的开始时间：before_agent_start 时取一次，
+  // context_with_system 每次请求原样追加，同一 run 内所有 LLM 请求看到同一个时间。
+  let runStartedAt: { local: string; zone: string } | null = null;
+
   return (pi) => {
     // 系统提示只在会话创建时渲染，时钟要按轮注入：每轮追加当前本地时间。
-    pi.on('before_agent_start', (event) => {
+    // 不能从 before_agent_start 返回 systemPrompt：那会触发 pi 的 forceSystemPrompt
+    // 投影，整条系统提示被替换，且 context_with_system 追加的尾部 system 消息
+    // （知鉴 plugin_context、标签快照等）会被过滤掉。
+    // 这里只记录本次 run 的开始时间，由下方 context_with_system 随请求追加。
+    pi.on('before_agent_start', () => {
       const now = new Date();
-      const local = now.toLocaleString('zh-CN', { hour12: false });
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      return {
-        systemPrompt: `${event.systemPrompt}\n\nCurrent local time: ${local} (${zone}). Use this for "now"; never infer the current time from file timestamps.`,
+      runStartedAt = {
+        local: now.toLocaleString('zh-CN', { hour12: false }),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       };
+      // 旧写法先保留：
+      // return {
+      //   systemPrompt: `${event.systemPrompt}\n\nCurrent local time: ${local} (${zone}). Use this for "now"; never infer the current time from file timestamps.`,
+      // };
     });
     pi.on('before_provider_headers', (event, ctx) => {
       if (
@@ -572,6 +583,7 @@ export function createAgentToolsExtension(
         if (!observed.has(view.id)) observed.set(view.id, { url: view.url });
         if (view.active) selected ??= view.id;
       }
+      const time = runStartedAt;
       return {
         messages: [
           ...event.messages,
@@ -580,6 +592,15 @@ export function createAgentToolsExtension(
             content: `当前窗口打开的标签（★ 为活动标签；仅本次请求的快照）：\n${formatViews(views)}`,
             timestamp: Date.now(),
           },
+          ...(time
+            ? [
+                {
+                  role: 'system' as const,
+                  content: `Current local time: ${time.local} (${time.zone}). Use this for "now"; never infer the current time from file timestamps.`,
+                  timestamp: Date.now(),
+                },
+              ]
+            : []),
         ],
       };
     });
