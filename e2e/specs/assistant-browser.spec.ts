@@ -300,7 +300,7 @@ test('助手逐步展示网页操作，完成后可打开只读快照', async ()
     await expect(input).toHaveValue(/读取所附网页快照/);
     await expect(
       assistant
-        .locator('[title="设备接入指南"]')
+        .locator('[data-file-name="设备接入指南"]')
         .filter({ has: assistant.getByRole('button') }),
     ).toBeVisible();
     await input.fill('保留手动草稿');
