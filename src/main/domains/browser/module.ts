@@ -17,6 +17,10 @@ import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { StorageLayout } from '../../platform/paths.ts';
 import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
+import {
+  markStartupEvent,
+  measureStartupSync,
+} from '../../diagnostics/startup-profile.ts';
 import { session } from 'electron';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -96,6 +100,7 @@ export class BrowserModule implements DomainModule {
   }
 
   start(): void {
+    markStartupEvent('browser.start');
     registerWebAdapter(this.transport, this.cache);
     // 数据层白名单：域名已经采过（缓存里有它的页面），后续在这个域里打开的
     // 页面自动补进快照；没采过的域名一律不碰。
@@ -108,16 +113,20 @@ export class BrowserModule implements DomainModule {
     const registry = this.registry;
     if (registry) {
       if (this.layout) {
+        const layout = this.layout;
         const state = registry.snapshot({
           domain: 'workspace',
           resource: 'registry',
         }) as { current?: { id: string }; workspaces: { id: string }[] } | null;
         if (state?.current) {
+          const currentId = state.current.id;
           try {
-            this.cache.importSharedCache(
-              state.current.id,
-              this.layout.sitesDir,
-              state.workspaces.map((ws) => ws.id),
+            measureStartupSync('browser.importSharedCache', () =>
+              this.cache.importSharedCache(
+                currentId,
+                layout.sitesDir,
+                state.workspaces.map((ws) => ws.id),
+              ),
             );
             registry
               .resolve({ domain: 'web', resource: 'web' })
@@ -179,6 +188,7 @@ export class BrowserModule implements DomainModule {
         if (proxy) this.applyProxy(proxy);
       });
     }
+    markStartupEvent('browser.start.end');
   }
 
   /** 内置浏览器跟随全局代理偏好（默认跟随系统）。 */

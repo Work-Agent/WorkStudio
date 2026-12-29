@@ -11,6 +11,10 @@ import type { PluginLifecycle } from '../../plugin/lifecycle.ts';
 import type { PluginPermissionStore } from '../../plugin/permissions.ts';
 import type { PluginService } from '../../plugin/service.ts';
 import type { PluginStore } from '../../plugin/store.ts';
+import {
+  measureStartup,
+  measureStartupSync,
+} from '../../diagnostics/startup-profile.ts';
 import { definePluginResources } from './domains.ts';
 
 export class PluginModule implements DomainModule {
@@ -38,7 +42,7 @@ export class PluginModule implements DomainModule {
   }
 
   async start(): Promise<void> {
-    await this.service.start();
+    await measureStartup('plugin.service.start', () => this.service.start());
     // 先用缓存启动，联网检查不阻塞插件激活和首屏。
     const check = () => {
       void this.service.refreshCatalog({ fresh: false }).catch((error) => {
@@ -48,10 +52,17 @@ export class PluginModule implements DomainModule {
     check();
     this.checkTimer = setInterval(check, 4 * 60 * 60 * 1000);
     this.checkTimer.unref();
-    for (const item of this.store.scan()) {
+    const installed = measureStartupSync('plugin.scan', () =>
+      this.store.scan(),
+    );
+    for (const item of installed) {
       if (!item.package) continue;
       try {
-        await this.service.activate(item.id);
+        await measureStartup(
+          'plugin.activate',
+          () => this.service.activate(item.id),
+          { pluginId: item.id },
+        );
       } catch (error) {
         console.warn(`[plugin] activate failed: ${item.id}`, error);
       }

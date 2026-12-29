@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import type { PluginContribution } from '@work-studio/sdk';
 import type { PluginSource } from '../../shared/plugin-sources.ts';
 import { CallFailure } from '../contract.ts';
+import { measureStartup } from '../diagnostics/startup-profile.ts';
 import type { CatalogResult } from './catalog.ts';
 import { mergeStaticCommands } from './commands.ts';
 import type { PluginFiles } from './files.ts';
@@ -143,10 +144,15 @@ export class PluginService {
       const url = pathToFileURL(pkg.entry);
       // 重新安装后必须拿到新的模块实例；相对导入仍会被 Node 缓存。
       url.searchParams.set('v', String(Date.now()));
-      const module = (await import(url.href)) as {
-        workstudio?: PluginContribution;
-        default?: PluginContribution;
-      };
+      const module = await measureStartup(
+        'plugin.import',
+        async () =>
+          (await import(url.href)) as {
+            workstudio?: PluginContribution;
+            default?: PluginContribution;
+          },
+        { pluginId },
+      );
       const contribution = module.workstudio ?? module.default;
       if (!contribution) {
         throw new Error(`插件入口没有导出 workstudio：${pluginId}`);

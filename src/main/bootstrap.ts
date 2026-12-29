@@ -21,6 +21,11 @@ import { readAppFlavor, resolveProfile } from './platform/profile.ts';
 import { registerSchemes, serveProtocols } from './protocols.ts';
 import { installApplicationMenu } from './platform/menu.ts';
 import { installBackgroundTray } from './platform/tray.ts';
+import {
+  markStartupEvent,
+  measureStartup,
+  startStartupProfile,
+} from './diagnostics/startup-profile.ts';
 import type { ShellHostOptions } from './domains/shell/native.ts';
 
 export interface BootstrapOptions {
@@ -109,6 +114,8 @@ export async function bootstrapNext(
   electronApp.setPath('sessionData', join(profile.dir, 'chromium'));
 
   await electronApp.whenReady();
+  startStartupProfile();
+  markStartupEvent('bootstrap.ready');
   applyDevDockIcon();
   const appDisplayName = profile.dev ? `${PRODUCT_NAME} Dev` : PRODUCT_NAME;
   if (process.platform === 'darwin') {
@@ -137,7 +144,7 @@ export async function bootstrapNext(
   });
 
   serveProtocols(session.defaultSession, app.protocols);
-  await app.start();
+  await measureStartup('bootstrap.app.start', () => app.start());
   installApplicationMenu(app.shellHost, appDisplayName);
   app.shellHost?.setRevealHandler((workspaceId) =>
     app.reopenWorkspaceWindow(workspaceId),
@@ -161,6 +168,7 @@ export async function bootstrapNext(
     });
     if (disposeTray) electronApp.once('will-quit', disposeTray);
   }
+  markStartupEvent('bootstrap.completed');
 
   return { app, dataRoot };
 }

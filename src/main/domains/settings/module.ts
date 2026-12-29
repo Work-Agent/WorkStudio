@@ -13,6 +13,7 @@ import type { SessionTask } from '../../../shared/session-task.ts';
 import { CallFailure } from '../../contract.ts';
 import type { Origin } from '../../contract.ts';
 import { createLog } from '../../log.ts';
+import { markStartupEvent } from '../../diagnostics/startup-profile.ts';
 import {
   activeWindowId,
   viewsResourceName,
@@ -179,6 +180,7 @@ export class SettingsModule implements DomainModule {
   start(): void {
     const registry = this.registry;
     if (!registry) return;
+    markStartupEvent('settings.start');
 
     const preferences = readUserPreferences(this.options.layout);
     clearLegacyGithubToken(this.options.layout);
@@ -227,6 +229,7 @@ export class SettingsModule implements DomainModule {
       );
     });
     this.syncUpdateSchedule(true);
+    markStartupEvent('settings.start.end');
   }
 
   private syncUpdateSchedule(startup = false): void {

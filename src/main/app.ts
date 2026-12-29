@@ -51,6 +51,11 @@ import { readNamespace, writeNamespace } from './platform/json.ts';
 import { SETTINGS_NAMESPACE } from './platform/preferences.ts';
 import { DomainRegistry } from './registry/registry.ts';
 import { createLog } from './log.ts';
+import {
+  markStartupEvent,
+  measureStartup,
+  measureStartupSync,
+} from './diagnostics/startup-profile.ts';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -140,6 +145,7 @@ export class NextApp {
   private started = false;
 
   constructor(options: NextAppOptions) {
+    markStartupEvent('app.construct.start');
     this.storage = createStorageLayout(options.dataRoot);
     this.appearance = createAppearanceStore(this.storage);
     this.protocols = new Protocols(options.rendererRoot, options.devBase);
@@ -157,9 +163,8 @@ export class NextApp {
     registerSitesAdapter(this.transport, this.cache);
 
     this.pluginStore = new PluginStore(this.storage);
-    const builtinSources = seedBuiltins(
-      this.pluginStore,
-      options.builtinPluginsRoot,
+    const builtinSources = measureStartupSync('app.plugins.seed', () =>
+      seedBuiltins(this.pluginStore, options.builtinPluginsRoot),
     );
     this.builtinPluginIds = new Set(builtinSources.keys());
     this.pluginPermissions = new PluginPermissionStore({
@@ -284,6 +289,7 @@ export class NextApp {
       this.shellHost,
     );
     this.ipc = ipc;
+    markStartupEvent('app.construct.end');
   }
 
   /**
@@ -546,7 +552,7 @@ export class NextApp {
         },
       );
     });
-    await this.registry.start();
+    await measureStartup('app.registry.start', () => this.registry.start());
   }
 
   /**

@@ -14,6 +14,10 @@ import type { WorkspaceMeta } from '../../../shared/app.ts';
 import type { SnapshotEntry } from '../../../shared/snapshots.ts';
 import type { ResourceNode } from '../../../shared/resources.ts';
 import { createLog } from '../../log.ts';
+import {
+  measureStartup,
+  measureStartupSync,
+} from '../../diagnostics/startup-profile.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
 import type { TransportRouter } from '../../transport/router.ts';
 import {
@@ -82,8 +86,11 @@ export class WorkspaceModule implements DomainModule {
   }
 
   async start(): Promise<void> {
-    this.scope.restore();
-    if (!this.scope.current) await this.openFirstWorkspace();
+    measureStartupSync('workspace.restore', () => this.scope.restore());
+    if (!this.scope.current)
+      await measureStartup('workspace.firstOpen', () =>
+        this.openFirstWorkspace(),
+      );
     const registry = this.registry;
     if (registry) {
       this.offWorkspace = registry.onUpdate((update) => {
@@ -110,8 +117,12 @@ export class WorkspaceModule implements DomainModule {
         this.scheduleResourceRefresh(ids),
       );
     }
-    await this.syncWorkspaceResources();
-    await this.openWindow(this.scope.current);
+    await measureStartup('workspace.syncResources', () =>
+      this.syncWorkspaceResources(),
+    );
+    await measureStartup('workspace.openWindow', () =>
+      this.openWindow(this.scope.current),
+    );
   }
 
   stop(): void {
@@ -335,8 +346,14 @@ export class WorkspaceModule implements DomainModule {
     only?: ReadonlySet<string>,
   ): Promise<void> {
     if (!this.registry) return;
-    await inWorkspace(this.registry, workspaceId, () =>
-      this.resources.refresh({ workspaceId, workspacePath: path }, only),
+    const registry = this.registry;
+    await measureStartup(
+      'resources.refresh',
+      () =>
+        inWorkspace(registry, workspaceId, () =>
+          this.resources.refresh({ workspaceId, workspacePath: path }, only),
+        ),
+      { workspaceId, ...(only ? { only: [...only] } : {}) },
     );
     this.registry
       ?.define('workspace')

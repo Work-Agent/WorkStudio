@@ -14,6 +14,7 @@ import type {
 import {
   BRIDGE_CHANNELS,
   FOCUS_WORKSPACE_SEARCH,
+  STARTUP_PROFILE_ARG,
   TASK_REMINDER_SOUND,
   workspaceIdOfArgv,
 } from '../shared/channels.ts';
@@ -30,6 +31,10 @@ function argvOf(): readonly string[] {
 }
 
 const workspaceId = workspaceIdOfArgv(argvOf());
+// 启动诊断开关：只在主进程显式带参数启动时暴露，正常启动不存在该全局。
+if (argvOf().includes(STARTUP_PROFILE_ARG)) {
+  contextBridge.exposeInMainWorld('__waStartupProfile', true);
+}
 
 /**
  * 取数面直接落到工作区搜索资源：与助手 ls / find / read / grep 同一份实现，

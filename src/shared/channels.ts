@@ -13,6 +13,9 @@ export const BRIDGE_CHANNELS = {
 /** 窗口 → 渲染层的工作区绑定；窗口与工作区 1:1，值即该窗口的 wsId。 */
 export const WORKSPACE_ARG = '--work-studio-workspace=';
 
+/** 启动性能诊断开关：渲染层仅在带此参数时启用诊断，缺省不注入。 */
+export const STARTUP_PROFILE_ARG = '--wa-startup-profile';
+
 export function workspaceIdOfArgv(
   argv: readonly string[] | null | undefined,
 ): string | null {

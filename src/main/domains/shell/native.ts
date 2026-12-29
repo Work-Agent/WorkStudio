@@ -9,6 +9,7 @@ import type { PluginViewCloseReason } from '@work-studio/sdk';
 import {
   BRIDGE_CHANNELS,
   FOCUS_WORKSPACE_SEARCH,
+  STARTUP_PROFILE_ARG,
   TASK_REMINDER_SOUND,
   type TaskReminderSoundDetail,
 } from '../../../shared/channels.ts';
@@ -52,6 +53,15 @@ import {
   waitForPageReady,
 } from './capture-script.ts';
 import { WORKSPACE_ARG } from '../../../shared/channels.ts';
+import {
+  markStartupEvent,
+  startupProfileEnabled,
+} from '../../diagnostics/startup-profile.ts';
+
+/** 诊断开启时给渲染进程带上开关参数；关闭时不改变参数列表。 */
+function profileArgs(args: string[]): string[] {
+  return startupProfileEnabled() ? [...args, STARTUP_PROFILE_ARG] : args;
+}
 import {
   clearWebMarker,
   previewAction,
@@ -310,7 +320,9 @@ export class ShellHost {
         ...(this.options.preload ? { preload: this.options.preload } : {}),
         contextIsolation: true,
         sandbox: true,
-        additionalArguments: [`${WORKSPACE_ARG}${workspaceId ?? ''}`],
+        additionalArguments: profileArgs([
+          `${WORKSPACE_ARG}${workspaceId ?? ''}`,
+        ]),
       },
     });
     hardenWebContents(win.webContents);
@@ -334,6 +346,7 @@ export class ShellHost {
     sourceId?: string,
     newWindow = false,
   ): WindowRecord {
+    markStartupEvent('shell.openWindow', { workspaceId, newWindow });
     const existing = this.windows.get(workspaceId);
     if (existing && this.displayed.get(existing.window) === workspaceId) {
       this.focusWindow(workspaceId);
@@ -356,7 +369,7 @@ export class ShellHost {
         contextIsolation: true,
         sandbox: true,
         ...this.options.window?.browserWindow?.webPreferences,
-        additionalArguments: [`${WORKSPACE_ARG}${workspaceId}`],
+        additionalArguments: profileArgs([`${WORKSPACE_ARG}${workspaceId}`]),
       },
     });
     shellView.setBackgroundColor(this.backgroundColor());
@@ -690,6 +703,12 @@ export class ShellHost {
     const existing = input.id ? this.viewOf(windowId, input.id) : undefined;
     if (existing) return existing.record;
     const id = input.id ?? `view-${++this.seq}`;
+    markStartupEvent('shell.mountView', {
+      windowId,
+      viewId: id,
+      type: input.type,
+      ...(input.url ? { url: input.url } : {}),
+    });
     const dev = Boolean(process.env['ELECTRON_RENDERER_URL']);
     const view = new WebContentsView({
       webPreferences: {
@@ -705,9 +724,9 @@ export class ShellHost {
         ...(input.type === 'web' && this.options.isolatedBrowser?.(windowId)
           ? { partition: 'persist:workspace-' + windowId }
           : {}),
-        additionalArguments: [
+        additionalArguments: profileArgs([
           `${WORKSPACE_ARG}${windowEntry.record.workspaceId}`,
-        ],
+        ]),
         ...(dev ? { webSecurity: false } : {}),
       },
     });
