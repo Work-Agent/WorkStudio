@@ -999,16 +999,20 @@ export function defineSessionsResources(
     resource.command('new', {
       summary: '新建会话',
       args: {},
-      run: async () => {
+      run: async (_input, ctx) => {
         const draftKey = `draft-${++state.draftSeq}`;
         const agent = await port.ensureAgent(workspaceId, { draftKey });
         const key = agent.sessionKey;
         sessionEntryOf(state, key);
         state.current = key;
         defineSession(workspaceId, key);
-        state.items = await port
-          .listItems(workspaceId)
-          .catch(() => state.items);
+        // 草稿不会写入磁盘，新建本身不改变列表。内部启动路径刚刷新过列表，
+        // 不再重复全量读取；界面 / 工具发起的 new 保持原有刷新行为。
+        if (ctx.origin.type !== 'service') {
+          state.items = await port
+            .listItems(workspaceId)
+            .catch(() => state.items);
+        }
         publish(workspaceId, key);
         return aggregateSnapshot(workspaceId);
       },

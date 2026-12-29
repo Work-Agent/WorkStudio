@@ -7,13 +7,81 @@
  *   - 删除文件
  */
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'fs';
+import { stat } from 'fs/promises';
 import { randomUUID } from 'crypto';
-import { splitAssistantReply } from '../../../../shared/assistant-reply.ts';
+import { resolve, sep } from 'path';
 import type {
   ParsedBlock,
   ParsedMessage,
   SessionMeta,
 } from '../../../../shared/types.ts';
+
+import {
+  emptySessionMeta,
+  scanSessionFile,
+  type SessionFileScan,
+} from './session-file-scan.ts';
+
+interface SessionScanCacheEntry {
+  /** 规范化前的绝对路径，用于按目录清理。 */
+  path: string;
+  key: string;
+  size: number;
+  mtimeMs: number;
+  scan: SessionFileScan;
+}
+
+const scanCache = new Map<string, SessionScanCacheEntry>();
+const scanInFlight = new Map<string, Promise<SessionFileScan>>();
+/** 每个文件的解析序号：并发解析（含 fresh）时只允许最新一次写入缓存。 */
+const scanParseSeq = new Map<string, number>();
+
+export interface SessionMetaParseStats {
+  cacheHits: number;
+  cacheMisses: number;
+  /** 实际文件读取次数（只有未命中缓存才读取）。 */
+  fileReads: number;
+  /** 逐行 JSON.parse 的调用次数。 */
+  linesParsed: number;
+}
+
+const metaStats: SessionMetaParseStats = {
+  cacheHits: 0,
+  cacheMisses: 0,
+  fileReads: 0,
+  linesParsed: 0,
+};
+
+/** 诊断用计数：仅累加，不影响解析结果。 */
+export function sessionMetaStats(): Readonly<SessionMetaParseStats> {
+  return { ...metaStats };
+}
+
+export function clearSessionMetaCache(): void {
+  scanCache.clear();
+  scanInFlight.clear();
+  scanParseSeq.clear();
+}
+
+function pathKey(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** 目录内已不存在的会话文件从缓存移除（删除 / 改名后不残留）。 */
+export function pruneSessionMetaCache(
+  sessionsDir: string,
+  presentKeys: ReadonlySet<string>,
+): void {
+  const dir = resolve(sessionsDir);
+  const normalizedDir = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  const prefix = normalizedDir.endsWith(sep)
+    ? normalizedDir
+    : `${normalizedDir}${sep}`;
+  for (const key of scanCache.keys()) {
+    if (key.startsWith(prefix) && !presentKeys.has(key)) scanCache.delete(key);
+  }
+}
 
 type JsonlEntry = Record<string, unknown>;
 type JsonlMessage = Record<string, unknown>;
@@ -125,119 +193,67 @@ function extractBlocks(
   return blocks;
 }
 
-/** 汇总 token 统计（assistant usage 累加）。 */
-export function readSessionTokens(path: string): {
-  input: number;
-  output: number;
-} {
-  const entries = readEntries(path);
-  let input = 0;
-  let output = 0;
-  for (const entry of entries) {
-    if (entry.type !== 'message' || !entry.message) continue;
-    const msg = entry.message as JsonlMessage;
-    if (msg.role !== 'assistant') continue;
-    const usage = msg.usage as Record<string, unknown> | undefined;
-    if (!usage) continue;
-    input += Number(usage.input ?? 0);
-    output += Number(usage.output ?? 0);
+/**
+ * 会话文件扫描（单次流式读取 + 单遍解析 + 按 size/mtime 缓存）。
+ *
+ * 一份缓存同时保存 pi 列表字段与 WorkStudio SessionMeta，不再维护两套缓存。
+ * `fresh` 用于导出等需要强制重读最新内容的场景。
+ */
+export async function readSessionScan(
+  path: string,
+  options: { fresh?: boolean } = {},
+): Promise<SessionFileScan> {
+  const key = pathKey(path);
+  let size: number;
+  let mtimeMs: number;
+  try {
+    const info = await stat(path);
+    size = info.size;
+    mtimeMs = info.mtimeMs;
+  } catch {
+    scanCache.delete(key);
+    return { meta: emptySessionMeta(path), pi: null, scannedLines: 0 };
   }
-  return { input, output };
-}
-
-/** 最后一条助手文本预览（截断 80 字）。 */
-export function readSessionPreview(path: string): string {
-  const entries = readEntries(path);
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const entry = entries[i];
-    if (entry.type !== 'message' || !entry.message) continue;
-    const msg = entry.message as JsonlMessage;
-    if (msg.role !== 'assistant') continue;
-    const content = Array.isArray(msg.content)
-      ? (msg.content as ContentBlock[])
-      : [];
-    for (let j = content.length - 1; j >= 0; j--) {
-      const c = content[j];
-      if (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
-        const body = splitAssistantReply(c.text).body.trim();
-        if (body) return body.replace(/\s+/g, ' ').slice(0, 80);
+  const cached = scanCache.get(key);
+  if (
+    !options.fresh &&
+    cached &&
+    cached.size === size &&
+    cached.mtimeMs === mtimeMs
+  ) {
+    metaStats.cacheHits += 1;
+    return cached.scan;
+  }
+  if (!options.fresh) {
+    const pending = scanInFlight.get(key);
+    if (pending) return pending;
+  }
+  metaStats.cacheMisses += 1;
+  const seq = (scanParseSeq.get(key) ?? 0) + 1;
+  scanParseSeq.set(key, seq);
+  let task: Promise<SessionFileScan>;
+  task = scanSessionFile({ path, mtimeMs })
+    .then((scan) => {
+      metaStats.fileReads += 1;
+      metaStats.linesParsed += scan.scannedLines;
+      if (scanParseSeq.get(key) === seq) {
+        scanCache.set(key, { path: resolve(path), key, size, mtimeMs, scan });
       }
-    }
-  }
-  return '';
+      return scan;
+    })
+    .finally(() => {
+      if (scanInFlight.get(key) === task) scanInFlight.delete(key);
+    });
+  scanInFlight.set(key, task);
+  return task;
 }
 
-/** 首条用户消息文本（无 session_info 时的标题来源）。 */
-function readFirstUserMessage(entries: JsonlEntry[]): string {
-  for (const entry of entries) {
-    if (entry.type !== 'message' || !entry.message) continue;
-    const msg = entry.message as JsonlMessage;
-    if (msg.role !== 'user') continue;
-    const content = Array.isArray(msg.content)
-      ? (msg.content as ContentBlock[])
-      : [];
-    const text = content
-      .filter(
-        (c) => c.type === 'text' && typeof c.text === 'string' && c.text.trim(),
-      )
-      .map((c) => (c.text as string).trim())
-      .join('\n');
-    if (text) return text;
-  }
-  return '';
-}
-
-/** 会话文件 → UI 元数据。 */
-export function readSessionMeta(path: string): SessionMeta {
-  const entries = readEntries(path);
-  let id: string | undefined;
-  let createdAt = 0;
-  let name: string | undefined;
-  let messageCount = 0;
-  for (const entry of entries) {
-    if (
-      entry.type === 'session' &&
-      typeof entry.id === 'string' &&
-      entry.id.trim()
-    ) {
-      id = entry.id;
-    }
-    createdAt ||= Number(entry.timestamp ?? 0);
-    if (entry.type === 'session_info' && typeof entry.name === 'string')
-      name = entry.name;
-    if (entry.type === 'message') messageCount++;
-  }
-  const latest = entries.findLast(
-    (entry) =>
-      entry.type === 'message' &&
-      typeof (entry.message as JsonlMessage | undefined)?.timestamp ===
-        'number',
-  );
-  const updatedAt = (latest?.message as JsonlMessage | undefined)?.timestamp;
-  const preview = readSessionPreview(path);
-  // 没有显式命名时，用用户首条消息兜底（与写入侧命名规则一致）。
-  const firstUser = readFirstUserMessage(entries)
-    .split('\n')
-    .filter((line) => !line.startsWith('[附件] '))
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const fallback = firstUser
-    ? `${firstUser.slice(0, 30)}${firstUser.length > 30 ? '…' : ''}`
-    : preview
-      ? `${preview.slice(0, 30)}${preview.length > 30 ? '…' : ''}`
-      : '未命名会话';
-  const tokens = readSessionTokens(path);
-  return {
-    path,
-    ...(id ? { id } : {}),
-    name: name ?? fallback,
-    createdAt,
-    ...(typeof updatedAt === 'number' ? { updatedAt } : {}),
-    preview,
-    ...(tokens.input || tokens.output ? { tokens } : {}),
-    messageCount,
-  };
+/** 会话文件 → WorkStudio UI 元数据（读扫描缓存的 meta 部分）。 */
+export async function readSessionMeta(
+  path: string,
+  options: { fresh?: boolean } = {},
+): Promise<SessionMeta> {
+  return (await readSessionScan(path, options)).meta;
 }
 
 export function deleteSessionFile(path: string): void {

@@ -56,9 +56,15 @@ import type {
   PermissionDecision,
   PiEventFrame,
   ProviderCredentialInput,
+  SessionMeta,
 } from '../../../shared/types.ts';
 import { CallFailure } from '../../contract.ts';
 import { createLog } from '../../log.ts';
+import {
+  markStartupEvent,
+  measureStartup,
+  measureStartupSync,
+} from '../../diagnostics/startup-profile.ts';
 import type { DialogView } from '../shell/domains.ts';
 import type { PluginManager } from '../../plugin/manager.ts';
 import type { CommandGrantStore } from '../../registry/grant-store.ts';
@@ -75,6 +81,8 @@ import {
 } from './runtime/session-agents.ts';
 import { SessionAgent } from './runtime/session-agent.ts';
 import { readSessionMeta } from './runtime/session-index.ts';
+import { clearSessionListCaches } from './runtime/session-list.ts';
+import { SessionListCoordinator } from './runtime/session-list-coordinator.ts';
 import { buildSessionTrace, traceRevision } from './runtime/session-trace.ts';
 import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
@@ -123,6 +131,13 @@ export class AgentModule implements DomainModule {
     null;
   private readonly agentKeys = new Map<SessionAgent, string>();
   private readonly registeredWorkspaces = new Set<string>();
+  /**
+   * 会话列表请求序列：后台刷新与命令刷新的每一次 listItems 共用，
+   * 旧请求不得覆盖也拿不到比更新请求更旧的结果。
+   */
+  private readonly sessionLists = new SessionListCoordinator<SessionMeta[]>(
+    () => [],
+  );
   /** 已从磁盘恢复过附件允许清单的工作区。 */
   private readonly restoredAttachments = new Set<string>();
   private readonly models: ModelsState = createModelsState();
@@ -532,22 +547,7 @@ export class AgentModule implements DomainModule {
     return {
       workspacePath: (workspaceId) =>
         this.workspaceMeta(workspaceId)?.path ?? null,
-      listItems: async (workspaceId) => {
-        const meta = this.workspaceMeta(workspaceId);
-        const app = this.app;
-        if (!meta || !app) return [];
-        const sessions = await app
-          .listSessions(workspaceId, meta.path)
-          .catch(() => []);
-        const taskTags = readJson(this.taskTagsFile(workspaceId));
-        return sessions.map((session) => {
-          const stored = taskTags[session.path];
-          const tags = Array.isArray(stored)
-            ? stored.filter((tag): tag is string => typeof tag === 'string')
-            : [];
-          return tags.length ? { ...session, tags } : session;
-        });
-      },
+      listItems: (workspaceId) => this.listSessionItems(workspaceId),
       setTaskTags: (workspaceId, path, tags) => {
         const file = this.taskTagsFile(workspaceId);
         const current = readJson(file);
@@ -572,6 +572,34 @@ export class AgentModule implements DomainModule {
         this.notifyTask?.({ workspaceId, outcome, title, error });
       },
     };
+  }
+
+  private async fetchSessionItems(workspaceId: string): Promise<SessionMeta[]> {
+    const meta = this.workspaceMeta(workspaceId);
+    const app = this.app;
+    if (!meta || !app) return [];
+    const sessions = await app
+      .listSessions(workspaceId, meta.path)
+      .catch(() => []);
+    const taskTags = readJson(this.taskTagsFile(workspaceId));
+    return sessions.map((session) => {
+      const stored = taskTags[session.path];
+      const tags = Array.isArray(stored)
+        ? stored.filter((tag): tag is string => typeof tag === 'string')
+        : [];
+      return tags.length ? { ...session, tags } : session;
+    });
+  }
+
+  /**
+   * 发起并等待一次会话列表请求：跟踪期间出现的更新请求，直到返回时
+   * 结果仍对应当前最新请求。
+   */
+  private listSessionItems(workspaceId: string): Promise<SessionMeta[]> {
+    const request = this.sessionLists.request(workspaceId, () =>
+      this.fetchSessionItems(workspaceId),
+    );
+    return this.sessionLists.wait(workspaceId, request);
   }
 
   private taskTagsFile(workspaceId: string): string {
@@ -627,7 +655,9 @@ export class AgentModule implements DomainModule {
     if (!existsSync(path)) {
       throw new CallFailure('not_found', '会话文件不存在');
     }
-    const name = exportFileName(readSessionMeta(path).name);
+    const name = exportFileName(
+      (await readSessionMeta(path, { fresh: true })).name,
+    );
     const defaultPath = join(
       electronApp.getPath('downloads'),
       `${name}-${exportStamp(new Date())}.jsonl`,
@@ -710,6 +740,7 @@ export class AgentModule implements DomainModule {
   }
 
   async start(): Promise<void> {
+    markStartupEvent('agent.start');
     const registry = this.registry;
     if (!registry) return;
     const snapshot = registry.snapshot({
@@ -721,42 +752,44 @@ export class AgentModule implements DomainModule {
     electronApp.on('render-process-gone', this.onCrash);
     electronApp.on('web-contents-created', this.watchPage);
     for (const wc of webContents.getAllWebContents()) this.watchPage(null, wc);
-    this.app = await AgentApp.create({
-      reports: this.reports,
-      storage: this.storage,
-      vault: this.vault,
-      extensionFactories: ({
-        workspaceId,
-        sessionKey,
-        sessionId,
-        turnContext,
-      }) => [
-        createAgentToolsExtension(
-          this.tools,
+    this.app = await measureStartup('agent.app.create', () =>
+      AgentApp.create({
+        reports: this.reports,
+        storage: this.storage,
+        vault: this.vault,
+        extensionFactories: ({
           workspaceId,
-          (req) => this.openAsk(workspaceId, req),
           sessionKey,
           sessionId,
-          this.reports,
-          (session, tool, tabId, label) => {
-            const task = this.sessionsByWorkspace
-              .get(workspaceId)
-              ?.sessions.get(session)?.task;
-            const step = task?.tools.findLast((t) => t.id === tool);
-            if (!step) return;
-            step.tabId = tabId;
-            step.label = label;
-            this.sessionResources?.publish(workspaceId, session);
-          },
-        ),
-        createTurnContextExtension(turnContext),
-      ],
-      additionalSkillPaths: (workspaceId) =>
-        this.plugins?.skillPaths(workspaceId) ?? [],
-      skillOwner: (source, workspaceId) =>
-        this.plugins?.skillOwner(source, workspaceId) ?? null,
-      ...(this.openUrl ? { openUrl: this.openUrl } : {}),
-    });
+          turnContext,
+        }) => [
+          createAgentToolsExtension(
+            this.tools,
+            workspaceId,
+            (req) => this.openAsk(workspaceId, req),
+            sessionKey,
+            sessionId,
+            this.reports,
+            (session, tool, tabId, label) => {
+              const task = this.sessionsByWorkspace
+                .get(workspaceId)
+                ?.sessions.get(session)?.task;
+              const step = task?.tools.findLast((t) => t.id === tool);
+              if (!step) return;
+              step.tabId = tabId;
+              step.label = label;
+              this.sessionResources?.publish(workspaceId, session);
+            },
+          ),
+          createTurnContextExtension(turnContext),
+        ],
+        additionalSkillPaths: (workspaceId) =>
+          this.plugins?.skillPaths(workspaceId) ?? [],
+        skillOwner: (source, workspaceId) =>
+          this.plugins?.skillOwner(source, workspaceId) ?? null,
+        ...(this.openUrl ? { openUrl: this.openUrl } : {}),
+      }),
+    );
     this.app.onProviderStateChanged = () => this.refreshAppModels();
     this.app.onChanged = () => {
       this.refreshAppModels();
@@ -787,7 +820,8 @@ export class AgentModule implements DomainModule {
     });
     this.app.restoreModelConnections();
     if (current?.id && current.path) {
-      this.currentWorkspaceId = current.id;
+      const currentId = current.id;
+      this.currentWorkspaceId = currentId;
       this.packages = new PiPackageService({
         settingsManager: () => this.currentSettingsManager(),
         cwd: () => this.currentWorkspacePath(),
@@ -795,13 +829,17 @@ export class AgentModule implements DomainModule {
         onChanged: () => this.reloadAfterPackages(),
       });
       this.refreshAppModels();
-      this.syncSkills();
-      await this.syncSessionResources();
-      await this.ensureCurrentSession(current.id);
+      measureStartupSync('agent.syncSkills', () => this.syncSkills());
+      await measureStartup('agent.syncSessions', () =>
+        this.syncSessionResources(),
+      );
+      await measureStartup('agent.ensureSession', () =>
+        this.ensureCurrentSession(currentId),
+      );
       // 面板可能比会话就绪得更早（订阅到「没有当前会话」的中间态）：建好后补推一次。
-      this.sessionResources?.publish(current.id);
+      this.sessionResources?.publish(currentId);
       // 会话创建时 pi 才装载技能；创建完成后再同步一次清单。
-      this.syncSkills();
+      measureStartupSync('agent.syncSkills', () => this.syncSkills());
     }
     this.offDialogs = registry.onUpdate((update) => {
       if (
@@ -835,6 +873,9 @@ export class AgentModule implements DomainModule {
         }
       }, 150);
     });
+    markStartupEvent('agent.start.end');
+    // 既有 ready 边界：模块 start 完成即 Agent 就绪（后台会话列表不计入）。
+    markStartupEvent('agent.ready');
   }
 
   private currentWorkspacePath(): string {
@@ -992,6 +1033,7 @@ export class AgentModule implements DomainModule {
     for (const workspaceId of Array.from(this.registeredWorkspaces)) {
       if (known.has(workspaceId)) continue;
       this.registeredWorkspaces.delete(workspaceId);
+      this.sessionLists.forget(workspaceId);
       this.permissions.cancel(workspaceId);
       this.asks.cancel(workspaceId);
       this.skillsByWorkspace.delete(workspaceId);
@@ -1006,12 +1048,65 @@ export class AgentModule implements DomainModule {
       this.restoreAttachments(meta.id);
       resources.ensure(meta.id);
     }
-    // 新窗口会立即订阅任务列表，先注册全部会话资源，再读取磁盘历史。
+    // 新窗口会立即订阅任务列表：资源注册同步完成，磁盘列表在后台读取，
+    // 就绪后由 refreshWorkspaceSessions 发布，不阻塞模块启动。
     for (const meta of workspaces) {
-      const sessions = resources.stateOf(meta.id);
-      sessions.items = await this.sessionPort().listItems(meta.id);
+      resources.stateOf(meta.id);
+      this.refreshWorkspaceSessions(meta.id);
     }
     if (state?.current?.id) resources.publish(state.current.id);
+    markStartupEvent('agent.syncSessions.end');
+  }
+
+  /**
+   * 后台计算会话列表（共享 listSessions 的 in-flight 与缓存）。
+   *
+   * 代际守卫：同一工作区连续触发（启动 / 切换 / 重新登记）时，
+   * 只有最新一轮结果能写回快照，旧结果不覆盖新结果。
+   */
+  private refreshWorkspaceSessions(workspaceId: string): void {
+    const resources = this.sessionResources;
+    if (!resources) return;
+    const request = this.sessionLists.request(workspaceId, () =>
+      this.fetchSessionItems(workspaceId),
+    );
+    markStartupEvent('session.listItems.start', { workspaceId });
+    void measureStartup(
+      'session.listItems',
+      () => this.sessionLists.wait(workspaceId, request),
+      { workspaceId },
+    )
+      .then((items) => {
+        const latest = this.sessionLists.latestToken(workspaceId);
+        if (latest !== request.token) {
+          // 期间已有更新一轮请求（新建 / 删除 / 重命名 / 切换等）：
+          // 由更新一轮负责写回，旧结果直接丢弃。
+          markStartupEvent('sessions.initial-load.completed', {
+            workspaceId,
+            applied: false,
+          });
+          return;
+        }
+        if (!this.registeredWorkspaces.has(workspaceId)) return;
+        const currentResources = this.sessionResources;
+        if (!currentResources) return;
+        const state = currentResources.stateOf(workspaceId);
+        state.items = items;
+        currentResources.publish(workspaceId);
+        markStartupEvent('sessions.initial-load.completed', {
+          workspaceId,
+          count: items.length,
+        });
+        markStartupEvent('sessions.resources.published', {
+          workspaceId,
+          count: items.length,
+        });
+        markStartupEvent('session.listItems.published', {
+          workspaceId,
+          count: items.length,
+        });
+      })
+      .catch(() => undefined);
   }
 
   private refreshAppModels(): void {
@@ -1217,6 +1312,8 @@ export class AgentModule implements DomainModule {
     }
     this.sessionResources = null;
     this.sessionsByWorkspace.clear();
+    this.sessionLists.clear();
+    clearSessionListCaches();
     this.models.providers = [];
     this.models.models = [];
     this.models.available = [];
