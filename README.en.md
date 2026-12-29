@@ -189,16 +189,18 @@ Domains
 Domain modules
   workspace: workspace lifecycle (workspaces + resources + lists + plugins)
   shell / settings / agent
+Domain adapters
+  files · web · sites · plugin ResourceAdapter (claims refs by Claim)
 Agent layer
   pi runtime · harness · tools · session persistence
         │ official extension points
-     pi SDK / URA
+     pi SDK
 ```
 
 - **Domain / Resource is the runtime unit**: domains follow capabilities (workspaces / resources / lists / plugins / shell / settings, plus sessions / models / skills / thinking / extensions / tools / prompts / themes under agent); lifecycle is grouped into four DomainModules — workspace / shell / settings / agent. There is no Capability, controller or separate lifecycle interface.
 - **Workspace is a scope, not a domain**: workspace-scoped resources carry the wsId in the resource name (for example `workspace/<wsId>/resources`); the main window switches between workspace views, each subscribed to its own scope.
 - **Runtime owns the framework**: DomainRegistry, Dispatcher and storage / logging / network adapters provide cross-domain mechanics and hold no business state.
-- **DomainModules own implementations**: the workspace module manages resources / URA / the resource forest; the plugin registry is App-level; shell manages windows / views / layout / theme; settings manages settings / updates; the agent engine lives in a separate Agent layer owned by AgentDomain, split into sessions / models / skills / thinking / extensions / tools / prompts / themes domains.
+- **DomainModules own implementations**: the workspace module manages the workspace lifecycle, the resource forest and resource routing; the plugin registry is App-level; shell manages windows / views / layout / theme; settings manages settings / updates; the agent engine lives in a separate Agent layer owned by AgentDomain, split into sessions / models / skills / thinking / extensions / tools / prompts / themes domains.
 - **Dependencies are explicit**: DomainModule declares `dependencies`; DomainRegistry starts in topological order and stops in reverse. No DI container.
 - **App is the composition root**: it only owns process lifecycle, windows, view providers, IPC and assembly of the four DomainModules.
 - **Views have two layers**: window-level system views (assistant / overlay / capture) and content tabs (resource pages / web) are separate; Views only handles hosting, geometry, visibility and stacking.
@@ -206,32 +208,34 @@ Agent layer
 - **Lists are a provider pipeline**: documents, sessions, plugins, settings and sites share one provider → snapshot flow; the renderer only consumes snapshots.
 - **Settings is a consumer of domains on one page**: every card expands in place, and update state is the `updates` resource of the `settings` domain.
 - **IPC logging is built in**: the Dispatcher records request address, origin, duration and result; there is no middleware and input is never logged.
-- **Resource pages and the browser are separate**: resource pages use URA transport / codec / presenter; the browser bypasses the pipeline and is navigated directly by the view host.
+- **Resource pages and the browser are separate**: a resource page is hosted by the content page of the plugin that claims its ref (`plugin://<id>/content?ref=…`); the browser bypasses the pipeline and is navigated directly by the view host.
 - **One communication surface**: the renderer uses `workStudio`; resource and plugin pages expose restricted capabilities through `window.extension`; no raw IPC.
-- **One-way dependencies**: Renderer → workStudio → Runtime / Domains → Agent layer / URA → pi SDK.
+- **One-way dependencies**: Renderer → workStudio → Runtime / Domains → Agent layer → pi SDK.
 
 ## 5. Extension surfaces
 
 ### 5.1 One pipeline, three extensions
 
-Every piece of software handles data through the same channel: obtain bytes → interpret into structure → present to a person or hand to a program to consume; modifications travel back the same binding table, encoded layer by layer. Titan cuts it into three segments, and the cut is not by responsibility but by **identity marker**: each segment recognises exactly one marker, and a different marker means a different implementation.
+Material is addressed and read through one channel only: `ref` is the resource identity, resource routing hands each `ref` to the `ResourceAdapter` that can serve it according to `Claim`, and the resulting entries go to the content page of the plugin that claims the ref for people, or to the model through assistant tools. Writes go through commands only; pages and the assistant share one implementation.
 
-| Segment   | Marker recognised                               | Where the marker comes from           | Replacing it means                       |
-| --------- | ----------------------------------------------- | ------------------------------------- | ---------------------------------------- |
-| transport | scheme                                          | ref `scheme://authority/path`         | Replacing the source                     |
-| codec     | MIME                                            | canonical value returned by transport | Replacing the format interpretation      |
-| consumer  | codec (result of resolving `(transport, mime)`) | Binding table                         | Replacing the outlet: page / text / data |
+| Layer                 | Marker recognised                                  | Responsibility                                                                                  | Provided by                                               |
+| --------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `ref`                 | `scheme://authority/path`                          | Resource identity; `file://`, workspace-relative and absolute paths are normalised at the entry | Framework                                                 |
+| `ResourceAdapter`     | `Claim` (extensions / address prefixes + priority) | `ls` / `find` / `read` / `grep` / `open` / `describe`                                           | Built-in adapters (local files / web / sites) and plugins |
+| Content page          | The plugin claiming the `ref`                      | Renders and edits through `plugin://<id>/content?ref=…`                                         | Plugins                                                   |
+| Local file operations | `file://`                                          | Reveal, open containing folder, copy path, save as, open with default app                       | Framework (`shell/native` commands)                       |
 
-- **Two data identities, one implementation identity**: ref fixes the source, MIME fixes the format, codec says “who decoded this document”; outlets, stores and write-back all follow the codec, with no separate docType.
-- **Segments meet through markers, not conventions**: with the marker present, the segment is replaceable and the rest stays put; a missing marker (unknown MIME, no codec) degrades to raw and drops out of the segmentation.
-- **The channel is bidirectional**: reading walks down from the marker, writing walks back up the same binding table — locate → encode (minimal patch) → commit to source.
+- **Three boundaries do not replace each other**: `file://` is the boundary for local file operations, `ResourceAdapter` is the boundary for resource access, and `Claim` is the boundary for ownership and content-page selection — a resource the assistant can `read` is not therefore a resource that can be saved as a raw file.
+- **Structure aggregates, content follows the claimant**: `ls` / `find` run every adapter claiming the same `ref` concurrently and merge duplicates; `read` / `grep` / `open` go to the highest-priority claimant.
+- **No claimant is an error**: with no matching `Claim` and no built-in adapter, `read` / `grep` return `not_found`, and opening reports “no plugin claims this resource” rather than fanning out to a generic viewer.
+- **The channel is bidirectional**: reading walks down from `ref`; writing has exactly one path — commands.
 
-Plugins, settings and the browser are not three facilities but three positions on this channel: plugins replace segments, settings occupy only the endpoint, the browser bypasses the whole channel. The difference is who owns the code and lifecycle, and where it plugs in. The framework core builds in only `file` / `http` / `https` sources; all other sources and formats are registered by plugins.
+Plugins, settings and the browser are not three facilities but three positions on this channel: plugins register adapters and claims and ship pages, settings occupy only the page endpoint, the browser bypasses the whole channel. The difference is who owns the code and lifecycle, and where it plugs in.
 
 | Surface      | Position                                                                                                                                         | Owner and lifecycle                     | Extension mode                                 |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- | ---------------------------------------------- |
-| **Plugins**  | Replace segments: register transport / codec / store / consumer, and ship pages                                                                  | Installer: installable, removable       | The only extension surface open to the outside |
-| **Settings** | Endpoint only: framework pages, no codec / store                                                                                                 | Framework: ships with versions          | Add a page inside the framework                |
+| **Plugins**  | Register `ResourceAdapter` + manifest `claims` + ship content / settings pages                                                                   | Installer: installable, removable       | The only extension surface open to the outside |
+| **Settings** | Page endpoint only: framework pages, no `ResourceAdapter`                                                                                        | Framework: ships with versions          | Add a page inside the framework                |
 | **Browser**  | Full bypass: live view embedded directly; allowlisted domains organised into site collections and synced to the sidecar through the resource map | Framework: does not change with content | Built in, not configured per site              |
 
 ```
@@ -239,70 +243,69 @@ Plugins, settings and the browser are not three facilities but three positions o
 │                                                                │
 │  Plugins                     Settings             Browser      │
 │  installable package         built-in pages       built-in     │
-│  ┌──────────────┐          ┌──────────────┐      ┌───────────┐ │
-│  │ registration │          │ settings://  │      │ live page │ │
-│  │ + pages      │          │ <id> pages   │      │ automation│ │
-│  │ URA impls    │          └──────┬───────┘      └─────┬─────┘ │
-│  └──────┬───────┘                 │                    │       │
-│         │                         │                    │       │
-│         └───────────┬─────────────┴────────────┬───────┘       │
-│                     ▼                          ▼               │
-│               URA resource pipeline      pages and view host   │
+│  ┌────────────────┐        ┌──────────────┐      ┌───────────┐ │
+│  │ registration   │        │ settings://  │      │ live page │ │
+│  │ + pages        │        │ <id> pages   │      │ automation│ │
+│  │ ResourceAdapter│        └──────┬───────┘      └─────┬─────┘ │
+│  └───────┬────────┘               │                    │       │
+│          │                        │                    │       │
+│          └───────────┬────────────┴────────────┬───────┘       │
+│                      ▼                         ▼               │
+│        resource routing → ResourceAdapter   pages and view host│
 └────────────────────────────────────────────────────────────────┘
 ```
 
 **Boundaries** (the three owners do not overlap):
 
-| Dimension    | Pipeline (framework)                                              | Sidecar (pi + harness)                                 | Surfaces (plugins · settings · browser)                                                                          |
-| ------------ | ----------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Owns         | refs, binding table, write queues, page sessions, derived indexes | sessions, turns, context, tool orchestration           | Plugins: the segments they fill and their own pages; settings: pages and list; browser: live view and automation |
-| Does not own | The content itself (truth lives in the source)                    | Resource implementations, pages, state tree            | ref identity, binding table, write queues, sessions, other surfaces' belongings                                  |
-| Entry        | Facade: read / write / edit / grep / find / ls / query            | 7 resource tools + action tools (injected by surfaces) | Plugins: SDK registration at load time; settings: `settings.list`; browser: `browser_*` contract                 |
-| Exit         | Text / schema / page entry point                                  | Messages and tool calls (truth in pi)                  | Plugins and settings: page projection + whitelisted commands; browser: snapshot files and site collections       |
+| Dimension    | Resource routing (framework)                                                | Sidecar (pi + harness)                                                              | Surfaces (plugins · settings · browser)                                                                    |
+| ------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Owns         | `ref` normalisation and routing, command table, write path, resource forest | sessions, turns, context, tool orchestration                                        | Plugins: adapters and content pages; settings: pages and list; browser: live view and automation           |
+| Does not own | The content itself (truth lives in the source)                              | Resource implementations, pages, state tree                                         | `ref` identity, routing, write path, sessions, other surfaces' belongings                                  |
+| Entry        | Resource routing: `ref` → adapter; local operations via `shell/native`      | 5 resource tools (`ls`/`find`/`read`/`grep`/`open`) + `bash` and other action tools | Plugins: SDK registration at load time; settings: `settings.list`; browser: `browser_*` contract           |
+| Exit         | Entries with a `locator` / plugin content-page entry                        | Messages and tool calls (truth in pi)                                               | Plugins and settings: page projection + whitelisted commands; browser: snapshot files and site collections |
 
-- **Facade only**: neither the sidecar nor pages touch the file system or source protocols; plugin implementations are called by the facade and never drive the sidecar in reverse.
-- **Identity is not outsourced**: refs, bindings, write queues and dirty flags belong to the framework; plugins only declare what they can handle (`(transport, mime)` and codec), they do not create an identity space.
+- **Through the facade only**: neither the sidecar nor pages touch the file system or source protocols; plugin implementations are called by routing and never drive the sidecar in reverse.
+- **Identity is not outsourced**: `ref`, routing and the write path belong to the framework; plugins only declare `claims` and `ResourceAdapter`, they do not create an identity space.
 - **Pages stay inside**: plugin pages have no Node, do not connect to pi directly, and only get projections and whitelisted commands.
-- **Capability is exposed as tools**: plugins add no code execution for the model; capability appears as deterministic tools and commands, and the sidecar only orchestrates.
-- **Live views connect directly**: the browser is navigated by the view host and runs no transport / codec; web pages return to the pipeline only as snapshot files.
+- **Capability is exposed as tools**: plugins add no code execution for the model; capability appears as deterministic commands, and the sidecar only orchestrates.
+- **Live views connect directly**: the browser is navigated by the view host and never enters resource routing; web pages return to the resource forest only as snapshot files.
 
 ### 5.2 Browser: a full bypass
 
-An online system has already done “fetch → interpret → present” on the server; the deliverable is a rendered page. Re-interpreting it on the client only yields a degraded copy of the same result. So online systems do not re-run the pipeline; the browser embeds the live view directly. transport / codec / store / bindings — it uses none of them.
+An online system has already done “fetch → interpret → present” on the server; the deliverable is a rendered page. Re-interpreting it on the client only yields a degraded copy of the same result. So online systems do not re-run resource routing; the browser embeds the live view directly — no `ref`, no `ResourceAdapter`, no plugin content page.
 
 ```
-Live (bypasses the pipeline):
-URL ─► view host ─► WebContentsView navigation (shared browser session) ─► render consumer
-                                                                         ├ text     ─► sidecar (read / snapshot)
-                                                                         └ Markdown ─► sites/<domain>/
+Live (bypasses plugin content pages):
+URL ─► view host ─► WebContentsView navigation (shared browser session) ─► live view (for people)
+                                                                         └ snapshot Markdown ─► sites/<domain>/
 
-Action (bypasses the pipeline):
+Action (bypasses resource routing):
 intent ─► automation click / type / submit ─► the site itself completes it
 
-Into the resource map (bypasses transport / codec):
+Into the resource map (bypasses ResourceAdapter):
 sites/<domain>/*.md (already Markdown) ─► site collection: domain → logical path folders → pages
                                          └─► resource map ─► sidecar (visible next turn)
 
-A person's entry (bypasses transport / codec):
+A person's entry (bypasses plugin content pages):
 site entry (title + URL) ─► view host ─► WebContentsView navigation ─► live view (the real page)
 ```
 
-| Step      | Browser                            | Plugin pipeline                                                     |
-| --------- | ---------------------------------- | ------------------------------------------------------------------- |
-| Fetch     | Navigation                         | transport                                                           |
-| Interpret | The site itself (server + engine)  | codec                                                               |
-| Structure | Tree: domain → path folders → page | store                                                               |
-| Selection | None: a single path                | Two-level bindings `(transport, mime)` → `(transport, mime, codec)` |
-| Write     | Automation drives the site UI      | Write session: draft → encode → commit                              |
+| Step      | Browser                            | Plugin resources                                       |
+| --------- | ---------------------------------- | ------------------------------------------------------ |
+| Fetch     | Navigation                         | `ls` / `find` of the `ResourceAdapter`                 |
+| Interpret | The site itself (server + engine)  | `read` / `grep` of the claiming `ResourceAdapter`      |
+| Structure | Tree: domain → path folders → page | Adapter self-description or workspace file enumeration |
+| Selection | None: a single path                | `Claim` → plugin content page                          |
+| Write     | Automation drives the site UI      | Commands                                               |
 
 - **Shared session**: all web tabs share one browser session, so login state, cookies and cache stay consistent; temporary tabs and organised site content are the same origin.
 - **Direct navigation**: opening a page means the view host tells the WebContentsView to navigate; no prefetch, no decoding, no ref produced, no change subscription.
-- **Snapshots skip transport / codec**: what the browser hands over is already Markdown and is registered as a document directly, with no interpretation step of its own; searching and sidecar reads use the same path as local documents.
+- **Snapshots bypass plugin content pages**: what the browser hands over is already Markdown and is registered as a document directly, with no interpretation step of its own; searching and sidecar reads use the same path as local documents.
 - **People see the live page, the sidecar sees the projection**: a sidebar site entry shows the snapshot's page title and URL; a regular URL page opens in the live view at that URL (activating the tab if it is already open), while a same-URL SPA screen replays `entry + steps` in the live view (reusing the open app tab without reloading documents); clicking it in the sidebar opens the read-only snapshot. The Markdown snapshot (body + accessibility structure) serves the sidecar and the resource map.
 - **Snapshots live in an app-managed space**: site content is written under the application-managed `sites/<domain>/`, written only by the browser; the user does not edit it, so there is no “external change” semantics and it does not enter the write queue.
 - **Page identity = real URL + logical route**: sites group by `host[:port]` (different ports on the same host are different sites); a regular page derives its route from URL pathname segments; a same-URL iframe SPA screen appends a logical route (click path) from menu navigation. Snapshots form a tree of “domain → logical path folders → pages”, and the resource map is injected along that tree.
 - **Both modes share one snapshot model**: URL-addressable pages open by URL with empty `steps`; operation screens record `entry` (start point), `steps` (click / hover sequence) and `fingerprint` (content digest) while keeping the real URL + logical route as identity. Older snapshots without these fields remain readable as URL or virtual-route entries; a failed replay or check falls back to the read-only snapshot.
-- **Allowlisted domain = collected domain**: multiple pages under a domain are converted to Markdown by the render consumer and enter the collection; anything outside the list stays a temporary tab, is not written and never enters the resource map.
+- **Allowlisted domain = collected domain**: multiple pages under a domain are converted to Markdown and enter the collection; anything outside the list stays a temporary tab, is not written and never enters the resource map.
 - **Automation = CDP actions + injected extraction**: click / type / wheel / back go through `webContents.debugger` `Input.*`, screenshots through `Page.captureScreenshot`; web tabs use a desktop Chrome User-Agent matching the current Chromium major on the corresponding platform; selectors accept CSS (default), `text=` and `xpath=` and resolve across same-origin iframes; pages and dropdown/virtual lists scroll through real wheel input (`browser_scroll`), and clicks on not-yet-rendered options auto-scroll the overlay to find them; body text (Readability), accessibility structure and interactivity markers come from injected traversal that also walks same-origin iframes (login forms and shell pages keep their content in child frames), while hidden templates and overlong dynamic links stay out of the body — all built-in modules of the browser capability, shipped with the app, requiring no cooperation from the page.
 - **Injection does not alter the site**: extraction and marker layers take effect inside the page and are reverted on close, leaving no persistent side effect; the page still has no bridge and no Node.
 - **Automation is sidecar-only**: `browser_*` is the only entry; pages, plugins and commands do not expose this layer. People operate the live view directly, and the tool layer depends only on the action contract.
@@ -348,51 +351,78 @@ table  "Quarterly compare" table:nth-of-type(1)
 - **Operation screens replay**: `steps` records the action (`click` / `hover`), accessible label and role, CSS selector and owning frame; replay uses real mouse events, reuses the open tab and never reloads documents. Single-page re-crawl keeps the same identity; legacy virtual screens without `steps` fall back to a site re-crawl.
 - **Tools address snapshots accurately**: `sites://` `ls` entries and `read` / `grep` results carry `snapshotType`, `route`, `entry`, `steps`, `fingerprint` and a unique locator; `open` opens the matching read-only snapshot; `browser_open` with a snapshot ref replays `entry + steps` live; `browser_read` / `browser_save` expose and preserve operation-screen identity.
 
-### 5.3 Plugins: fill the segments
+### 5.3 Plugins: resource adapters and content pages
 
-A plugin is whatever can fill the three segments of 5.1: it registers transport / codec / store / consumer / presenter / sidecar, plus lists and actions. The framework core builds in only `file` / `http` / `https` and a few built-in codecs (which are themselves plugins); all other sources and formats are filled by plugins. This pipeline is URA; online pages do not enter it (see 5.2).
+A plugin hooks into resources at two places: the manifest `claims` declare which `ref`s it claims (extensions / address prefixes + priority), `resources` exported by `definePlugin` register `ResourceAdapter`s that provide read access, and `pages.content` provides the content page. The framework only routes and never interprets formats; online pages do not enter this channel (see 5.2).
 
 ```
 Read:
-ref ─► transport ─► RawContent{mime, bytes}
-    ─► binding(transport, mime) ─► codec ─► document ─► store ─► queryable data
-    ─► binding(transport, mime, codec) ─► presenter
-           ├ page      ─► resource page (render / edit)
-           ├ settings  ─► plugin settings page (config / details, owned by settings)
-           └ sidecar   ─► text / schema
-
-Who fills each segment:
-transport   built in: file / http / https; plugins may add or override
-codec/store plugins (including built-ins)
-presenter   page / settings / sidecar all registered by plugins; fallback is raw — text into the generic text page, binary reported as “no viewer available”
-
-Selection order: binding ─► MIME ─► raw
+ref ─► resource routing (normalise ref, find claimants by Claim)
+    ─► ResourceAdapter (ls / find / read / grep / open)
+    ─► entries (with locator) or an open target (ref + locator)
+           ├ content page ─► plugin://<id>/content?ref=… (render / edit)
+           └ assistant    ─► read / grep results enter context
 
 Write:
-change ─► locate ─► encode (minimal patch) ─► commit to source ─► data update ─► broadcast
+command ─► plugin implementation ─► data update ─► broadcast (subscribers refresh)
 ```
 
-| Segment   | Responsibility                                                             |
-| --------- | -------------------------------------------------------------------------- |
-| transport | Protocol → RawContent (mime, bytes); capabilities declared at registration |
-| codec     | Declares `(transport, mime)` → document                                    |
-| store     | Bound to a codec: document → structured query (derived)                    |
-| consumer  | Declares `(transport, mime, codec)` → page (render / edit) · text outlet   |
-| list      | Sidebar list definition + workspace data provider                          |
-| action    | Address-bar action                                                         |
+| Item            | Responsibility                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resource`      | Manifest `claims`: extensions / prefixes + priority; conflicts on the same `ref` take the highest `priority`, ties go to the earlier registration |
+| `adapter`       | `ls` / `find` / `read` / `grep` / `open` / `describe`; `read` and `grep` are required                                                             |
+| `page`          | The content page is supplied by the plugin claiming the `ref`; the host only opens the tab and hands in `ref` / `locator`                         |
+| `resourceGroup` | Sidebar resource trees contributed by the plugin; share the `ResourceNode` contract with system groups                                            |
+| `action`        | Address-bar action                                                                                                                                |
+| `command`       | Writes and business operations; one implementation for the assistant and pages                                                                    |
 
-- **Segments can be filled separately**: a plugin may fill one segment (add a single codec) or the whole chain (source + format + page); which segment is filled is decided by the registration API, with no requirement to own everything.
-- **Two kinds of page, two owners**: `page` is a resource page whose entry and key are resolved by the plugin; `settings` is a plugin configuration / detail page — the page comes from the plugin, but its list, entry and ref belong to settings (Settings → Plugins, install details). Both share the same page loading and whitelist bridge.
-- **Filling segments does not change identity**: plugins only declare what they handle (`(transport, mime)` and codec); refs, the binding table and write queues stay with the framework.
+- **Capabilities are implemented on demand**: a content-only adapter may omit `ls` / `find` (the framework enumerates the workspace path), but it must implement `read` and `grep`.
+- **Claim and capability are separate**: `Claim` only decides content-page ownership, while the adapter decides whether content can be read; a plugin that can open a file does not necessarily let the assistant read it in full, and vice versa — verify both (contract tests cover Claim / open / read / grep).
+- **Two kinds of page, two owners**: `pages.content` is the resource page whose address and key are generated by the framework as `plugin://<id>/content?ref=…`; `pages.settings` is a plugin configuration / detail page — the page comes from the plugin, but its list, entry and `ref` belong to settings (Settings → Plugins, install details). Both share the same page loading and whitelist bridge.
 
 Key decisions:
 
-- **ref is identity**: `scheme://authority/path`; it carries no format, outlet or presentation.
-- **MIME is the format identity**: MIME comes from the transport (files by extension; HTTP by normalised `Content-Type`, falling back to the URL extension when it is missing or plain `application/octet-stream`); a codec declares only which `(transport, mime)` pairs it interprets; bytes are never sniffed — no MIME means raw.
-- **Bindings have two levels**: codec recognises `(transport, mime)`, presenter recognises `(transport, mime, codec)`. The outlet follows the codec — the same source and format can get a different page by switching codec, with no intent parameter. The later registration wins on the same key and leaves a diagnostic; user bindings are written to the application data directory and loaded at startup.
-- **The agent read surface is the sidecar outlet**: it does not compete for pages; it always turns a document or raw bytes into text or schema. It does not scan the file system — what comes in is a ref selected by the resource map, what goes out is text.
-- **Reading and writing share one facade**: AI tools, pages and commands all go through the same implementation; writes pass draft → commit → sharded queue, with later writes overwriting earlier ones.
-- **Failure degrades to raw**: a missing link returns the raw content plus a fallback page, and the degradation point is recorded.
+- **`ref` is identity**: `scheme://authority/path`; it carries no format, outlet or presentation. `file://`, workspace-relative and absolute paths normalise to an absolute `file://` at the routing entry, and page addresses, tab identity, subscription keys and command arguments all use the normalised form.
+- **`Claim` is ownership**: extensions / prefixes + priority; the framework never sniffs bytes or probes content.
+- **Opening follows the claimant**: the claiming adapter's `open` first resolves an open target, then page routing builds `plugin://<id>/content?ref=…`; with no claimant it fails (“no plugin claims this resource”) instead of falling back to a generic viewer.
+- **Writes are commands only**: plugin writes, page actions and assistant execution share one command implementation, so cancellation, authorisation and auditing have a single place.
+- **Assistant reads are a resource exit**: `ls` / `find` aggregate all claimants; `read` / `grep` / `open` go to the highest-priority claimant and never scan the file system — what comes in is a ref selected by the resource map, what goes out is entries with a locator.
+- **Local files fall back to a built-in adapter**: `file://` is claimed by the built-in adapter, so local files are always `read` / `grep`-able; when a plugin claims the extension, assistant reads route to that plugin adapter.
+
+Minimal integration example (manifest `claims` + `definePlugin`):
+
+```json
+// package.json → workstudio
+{
+  "id": "markdown-editor",
+  "claims": [{ "extensions": ["md", "markdown"], "priority": 20 }],
+  "pages": { "content": "dist/page/index.html" }
+}
+```
+
+```ts
+// dist/engine.js
+import { definePlugin } from '@work-studio/sdk';
+
+export const workstudio = definePlugin({
+  resources: {
+    // the key is a resource name inside the plugin domain; adapters share manifest claims
+    markdown: {
+      async read(ref) {
+        // entries must carry a locator; this example only shows the contract shape
+        return [{ locator: `${ref}#L1`, title: ref, text: '' }];
+      },
+      async grep(ref, query) {
+        return [];
+      },
+      // without open, the host opens by ref: plugin://<id>/content?ref=…
+    },
+  },
+  commands: {
+    // writes and business operations: target ref, content and authorisation go through commands
+  },
+});
+```
 
 #### Plugin packages, zip, and the install catalog
 
@@ -448,7 +478,7 @@ source (catalog:<id> / URL / zip / directory)
 
 ### 5.4 Settings: endpoint only
 
-Settings does not touch the pipeline: no transport / codec / store, only pages and a list. It hosts two kinds of page: framework built-ins and plugin settings pages.
+Settings does not touch resource routing: no `ResourceAdapter`, no `Claim` — only pages and a list. It hosts two kinds of page: framework built-ins and plugin settings pages.
 
 - **Framework built-ins**: list and pages both owned by the main process, with the page directory separate from plugin pages;
 - **Plugin settings pages**: the page is supplied by the plugin (`settings` entry) and manages that plugin's configuration; opened from the plugin management in Settings and available as the plugin home after installation;
@@ -475,11 +505,11 @@ Appearance is an app preference that survives workspace changes and restarts. Th
 
 ### 6.1 Three levels of state
 
-| Level         | Owns                                                                                                                      | Lifetime       | Persistence                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------- |
-| **App**       | model catalog, credentials, plugin installs, Pi packages, global settings, system views, workspace list, active workspace | process        | `agentDir` / official credential chain                                            |
-| **Workspace** | project settings, URA, lists, tab views, UI scene, page/write sessions, session index, browser policy, derived data       | open workspace | `workspace.json` / `ui-state.json` / `settings.json` / `sessions/` / `resources/` |
-| **Session**   | pi runtime, messages, turns, queue, context (resource-map version, AGENTS, skill activation)                              | session        | `sessions/*.jsonl`                                                                |
+| Level         | Owns                                                                                                                                       | Lifetime       | Persistence                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------- | --------------------------------------------------------------------------------- |
+| **App**       | model catalog, credentials, plugin installs, Pi packages, global settings, system views, workspace list, active workspace                  | process        | `agentDir` / official credential chain                                            |
+| **Workspace** | project settings, resource forest, resource routing, tab views, UI scene, page/write sessions, session index, browser policy, derived data | open workspace | `workspace.json` / `ui-state.json` / `settings.json` / `sessions/` / `resources/` |
+| **Session**   | pi runtime, messages, turns, queue, context (resource-map version, AGENTS, skill activation)                                               | session        | `sessions/*.jsonl`                                                                |
 
 - **The app manages workspace lifecycles**: each workspace is visible in one window at a time. When you switch projects or close one window, background tasks continue and tabs, layouts, and sessions stay available as long as another workspace window remains open. Removing a workspace or closing the last workspace window releases the corresponding views.
 - **Session truth lives in pi**: switching delegates to pi; Titan keeps only the projection, and skill activation is resolved per session context.

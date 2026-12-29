@@ -44,6 +44,14 @@ A plugin's commands enter your table only while its skill is active; a plugin th
 - One card per turn, at most 4 questions, 2–6 options each. Ask once, then act.
 - A skipped, cancelled or delegated card is not an answer: use the skill's 「默认值」 table, and tell the user which defaults you applied. Never invent a value the user did not pick.
 
+## Produced files
+
+When the task created or changed workspace files the user should open, list them once at the end of the final reply as Markdown links to their file:// refs, one per line, right before the trailing fenced block:
+
+- [report.md](file:///Users/me/workspace/report.md)
+
+Use the exact ref returned by your tools (or the workspace map). Never invent one.
+
 ## Task title and optional next steps
 
 After reporting your result, append a single fenced block at the very end of the final reply with the fence language \`${ASSISTANT_REPLY_FENCE}\`. On the first reply of a new task, include a short \`title\` even if there are no optional follow-ups. Describe the actual task and its object in the user's language, within 40 characters. Summarize the intent instead of copying the opening words. For later replies omit \`title\`, and include the block only when there is a useful follow-up. Use \`steps\` for up to three optional follow-ups:

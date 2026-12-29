@@ -75,6 +75,8 @@ import listSidebar from '../cases/list-sidebar.ts';
 import agentWorkspace from '../cases/agent-workspace.ts';
 import agentSessions from '../cases/agent-sessions.ts';
 import agentAsk from '../cases/agent-ask.ts';
+import assistantAttachments from '../cases/assistant-attachments.ts';
+import fileActions from '../cases/file-actions.ts';
 
 export const cases: readonly E2ECase[] = [
   windowDefaults,
@@ -152,6 +154,8 @@ export const cases: readonly E2ECase[] = [
   newPageTheme,
   settingsAddress,
   assistantFloating,
+  assistantAttachments,
+  fileActions,
 ];
 
 export interface CaseFilter {

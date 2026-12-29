@@ -29,6 +29,7 @@ import type { Protocols } from '../../protocols.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
 import { logBus } from '../../log.ts';
 import type { ShellHost, ViewOpenInput } from './native.ts';
+import { describeLocalFile } from './local-files.ts';
 import type { ViewEvents } from './view-events.ts';
 import type {
   InteractionPreview,
@@ -1346,6 +1347,45 @@ export function defineNativeResource(
     run: (input) => {
       host?.copyPath(String(input.ref));
       return null;
+    },
+  });
+  resource.command('openFolder', {
+    agentExposed: false,
+    summary: '打开文件所在文件夹',
+    args: { ref: { type: 'string', required: true } },
+    run: async (input) => {
+      await host?.openFolder(String(input.ref));
+      return null;
+    },
+  });
+  resource.command('openWithApp', {
+    agentExposed: false,
+    summary: '用默认应用打开文件',
+    args: { ref: { type: 'string', required: true } },
+    run: async (input) => {
+      await host?.openFileRef(String(input.ref));
+      return null;
+    },
+  });
+  resource.command('saveAs', {
+    agentExposed: false,
+    summary: '另存本地文件（目标路径由保存对话框产生）',
+    args: { ref: { type: 'string', required: true } },
+    run: async (input) => {
+      if (!host) throw new CallFailure('failed', '宿主不可用');
+      return host.saveAsRef(String(input.ref));
+    },
+  });
+  resource.command('fileInfo', {
+    agentExposed: false,
+    summary: '读取本地文件元信息（存在性、大小）',
+    args: {},
+    run: (input) => {
+      const refs = Array.isArray(input.refs) ? input.refs : [];
+      return refs
+        .filter((ref): ref is string => typeof ref === 'string')
+        .slice(0, 200)
+        .map((ref) => describeLocalFile(ref));
     },
   });
   resource.command('openTrace', {

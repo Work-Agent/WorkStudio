@@ -21,6 +21,10 @@ import { command } from '../../../../shared/api/bridge.ts';
 import { popupMenu } from '../../../../shared/api/runtime.ts';
 import { askConfirm, askInput } from '../../../../shared/api/dialog.ts';
 import { openResourceNode } from '../../../../shared/domains/resources.ts';
+import {
+  localFileMenuItems,
+  runLocalFileAction,
+} from '../../../../shared/domains/fileActions.ts';
 import { notifyError } from '../../../../shared/domains/notices.ts';
 import { useActiveWorkspaceId } from '../../domains/windows.ts';
 import { useScene } from '../../domains/scene.ts';
@@ -50,15 +54,16 @@ function menuItemsOf(target: MenuTarget): Array<{
     return items;
   }
   const ref = typeof node.meta?.['ref'] === 'string' ? node.meta['ref'] : '';
-  const items = [{ id: 'open', label: '打开' }];
+  const items: Array<{ id: string; label: string }> = [
+    { id: 'open', label: '打开' },
+  ];
   // 引用是「把这份材料带进对话」：目录没有内容可读，不列。
   if (node.type === 'file' && ref.startsWith('file://')) {
     items.push({ id: 'cite', label: 'AI引用' });
   }
   if (ref.startsWith('file://')) {
     items.push(
-      { id: 'reveal', label: '在文件管理器中显示' },
-      { id: 'copy', label: '复制路径' },
+      ...localFileMenuItems(ref, { directory: node.type === 'dir' }),
       { id: 'rename', label: '重命名' },
       { id: 'remove', label: '删除' },
     );
@@ -362,12 +367,14 @@ export function ResourceTree({
         patch({ aiOpen: true });
         return;
       }
-      if (actionId === 'reveal') {
-        await command('shell', 'native', 'reveal', { ref });
-        return;
-      }
-      if (actionId === 'copy') {
-        await command('shell', 'native', 'copyPath', { ref });
+      if (
+        actionId === 'openFolder' ||
+        actionId === 'reveal' ||
+        actionId === 'openWithApp' ||
+        actionId === 'copyPath' ||
+        actionId === 'saveAs'
+      ) {
+        await runLocalFileAction(actionId, ref);
         return;
       }
       if (actionId === 'rename' && target.node) {

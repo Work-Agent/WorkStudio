@@ -52,6 +52,12 @@ import { parsePopupAction } from '../../../shared/popup-action.ts';
 import { splitAssistantReply } from '../../../shared/assistant-reply.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import {
+  localFileMenuItems,
+  runLocalFileAction,
+} from '../../shared/domains/fileActions.ts';
+import { decidePasteFile } from '../../../shared/paste-file.ts';
+import { readableFileLabel } from '../../../shared/file-ref.ts';
+import {
   openSnapshotView,
   prepareSnapshotComparison,
 } from '../../shared/domains/snapshots.ts';
@@ -522,8 +528,32 @@ function Assistant() {
 
   /**
    * 挂载文档附件：有真实磁盘路径时交给主进程处理（只记原路径，不复制）；
-   * 只有截图 / 合成 File 才在渲染层读成 base64 落盘。
+   * 只有截图 / 合成 File / 粘贴长文本才在渲染层读成 base64 落盘。
    */
+  const saveAttachment = async (input: {
+    name: string;
+    path?: string;
+    data?: string;
+  }): Promise<void> => {
+    if (!bridge) return;
+    const result = await bridge
+      .cmd<{
+        path: string;
+        ref: string;
+        name: string;
+      }>('session.attach', input)
+      .catch(() => null);
+    if (!result || !result.ok) {
+      notifyError(result?.error.message ?? '附件保存失败', 'attachment');
+      return;
+    }
+    setFiles((current) =>
+      current.length >= MAX_FILES
+        ? current
+        : [...current, result.data].slice(0, MAX_FILES),
+    );
+  };
+
   const attachFile = async (file: File): Promise<void> => {
     if (!bridge) return;
     const path = bridge.localPathOf(file);
@@ -547,25 +577,52 @@ function Assistant() {
       }
       data = attachment.data;
     }
-    const result = await bridge
-      .cmd<{
-        path: string;
-        ref: string;
-        name: string;
-      }>('session.attach', {
-        name: file.name,
-        ...(path ? { path } : { data }),
-      })
-      .catch(() => null);
-    if (!result || !result.ok) {
-      notifyError(result?.error.message ?? '附件保存失败', 'attachment');
+    await saveAttachment({
+      name: file.name,
+      ...(path ? { path } : { data: data ?? '' }),
+    });
+  };
+
+  /** 粘贴长文本：编码为 UTF-8 字节后走既有附件落盘链路（与上传共用 session.attach）。 */
+  const attachText = async (text: string, name: string): Promise<void> => {
+    if (!bridge) return;
+    if (files.length >= MAX_FILES) {
+      notifyError(`最多添加 ${MAX_FILES} 个附件`, 'attachment');
       return;
     }
-    setFiles((current) =>
-      current.length >= MAX_FILES
-        ? current
-        : [...current, result.data].slice(0, MAX_FILES),
-    );
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length > MAX_FILE_BYTES) {
+      notifyError(`粘贴内容过大（单个上限 20MB）：${name}`, 'attachment');
+      return;
+    }
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    setAttaching(true);
+    try {
+      await saveAttachment({ name, data: btoa(binary) });
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  /** 移除待发附件：主进程只删除本次会话物化到附件目录的文件，原路径附件只丢引用。 */
+  const removeFile = (file: FileAttachment): void => {
+    setFiles((current) => current.filter((item) => item.path !== file.path));
+    void bridge
+      ?.cmd('session.detach', { ref: file.ref })
+      .catch(() => undefined);
+  };
+
+  /** 待发附件 chip 的本地文件菜单（打开仅走资源页，故不列「打开」）。 */
+  const openInputFileMenu = async (file: FileAttachment): Promise<void> => {
+    if (!bridge) return;
+    const items = localFileMenuItems(file.ref);
+    if (items.length === 0) return;
+    const action = await bridge.popupMenu({ items });
+    if (!action) return;
+    await runLocalFileAction(action, file.ref);
   };
 
   /** 选择 / 拖拽 / 粘贴共用的入口：图片走内联，其余记原路径为附件。 */
@@ -1486,28 +1543,33 @@ function Assistant() {
               {files.map((file) => (
                 <div
                   key={file.path}
+                  data-file-name={file.name}
+                  data-file-ref={file.ref}
                   className="group flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-[#4f6bed]/10 px-2 py-1 text-[12px] text-[#405dde] dark:text-[#b5c4ff]"
-                  title={file.name}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void openInputFileMenu(file);
+                  }}
                 >
-                  {file.icon ? (
-                    <img
-                      src={file.icon}
-                      alt=""
-                      width={16}
-                      height={16}
-                      className="size-4 shrink-0 object-contain"
-                    />
-                  ) : (
-                    <FileText className="size-4 shrink-0" aria-hidden />
-                  )}
-                  <span className="truncate">{file.name}</span>
+                  <Tooltip content={readableFileLabel(file.ref)}>
+                    <span className="flex min-w-0 cursor-default items-center gap-1.5">
+                      {file.icon ? (
+                        <img
+                          src={file.icon}
+                          alt=""
+                          width={16}
+                          height={16}
+                          className="size-4 shrink-0 object-contain"
+                        />
+                      ) : (
+                        <FileText className="size-4 shrink-0" aria-hidden />
+                      )}
+                      <span className="truncate">{file.name}</span>
+                    </span>
+                  </Tooltip>
                   <Tooltip content="移除附件">
                     <button
-                      onClick={() =>
-                        setFiles((current) =>
-                          current.filter((item) => item.path !== file.path),
-                        )
-                      }
+                      onClick={() => removeFile(file)}
                       className="rounded p-1 hover:bg-[#4f6bed]/15 focus-visible:ring-2"
                       aria-label={'移除附件 ' + file.name}
                     >
@@ -1632,18 +1694,33 @@ function Assistant() {
                   const data = event.clipboardData;
                   if (!data) return;
                   const pasted = readClipboardFiles(data);
-                  if (pasted.length === 0) return;
-                  // 非图片文件（Finder 复制的 docx / xlsx / md 等）直接作为附件落盘。
-                  if (pasted.some((file) => !file.type.startsWith('image/'))) {
+                  if (pasted.length > 0) {
+                    // 非图片文件（Finder 复制的 docx / xlsx / md 等）直接作为附件落盘。
+                    if (
+                      pasted.some((file) => !file.type.startsWith('image/'))
+                    ) {
+                      event.preventDefault();
+                      ingestFiles(pasted);
+                      return;
+                    }
+                    // Excel / 网页复制会同时带文本与位图：保留文本，避免粘贴丢内容。
+                    const plain = data.getData('text/plain');
+                    if (plain && plain.trim()) return;
                     event.preventDefault();
-                    ingestFiles(pasted);
+                    void addImages(pasted);
                     return;
                   }
-                  // Excel / 网页复制会同时带文本与位图：保留文本，避免粘贴丢内容。
+                  // 纯文本：长文本转为附件，短文本保持原生粘贴（选区替换与 / 命令参数也保持原样）。
                   const plain = data.getData('text/plain');
-                  if (plain && plain.trim()) return;
+                  if (!plain) return;
+                  const element = event.currentTarget;
+                  const replacing =
+                    element.selectionStart !== element.selectionEnd;
+                  if (commandTag || replacing) return;
+                  const decision = decidePasteFile(plain);
+                  if (!decision.fileize || !decision.name) return;
                   event.preventDefault();
-                  void addImages(pasted);
+                  void attachText(plain, decision.name);
                 }}
                 onChange={(e) => {
                   const next = e.target.value;

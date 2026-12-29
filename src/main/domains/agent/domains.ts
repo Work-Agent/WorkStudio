@@ -14,6 +14,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -48,6 +49,10 @@ import type {
   WorkspaceActivity,
 } from '../../../shared/session-task.ts';
 import {
+  ATTACHMENTS_DIR,
+  materializedAttachmentPath,
+} from './runtime/attachments.ts';
+import {
   renameSessionFile,
   stringifyToolResult,
 } from './runtime/session-index.ts';
@@ -70,9 +75,6 @@ function readImages(value: unknown): ImageAttachment[] | undefined {
   });
   return images.length > 0 ? images : undefined;
 }
-
-/** 会话附件的落盘目录（工作区内，agent 的 read 工具可直接读取）。 */
-const ATTACHMENTS_DIR = '.workstudio/attachments';
 
 /** 附件文件名：去掉路径分隔与 `..`，截断时保留尾部扩展名。 */
 function safeAttachmentName(name: string): string {
@@ -921,6 +923,30 @@ export function defineSessionsResources(
           ref: portablePath(root, target),
           name: safeName,
         };
+      },
+    });
+    /**
+     * 移除待发附件：只删除本次会话物化到附件目录的文件；
+     * 有磁盘原路径的附件只丢引用，不动源文件。
+     */
+    resource.command('detach', {
+      agentExposed: false,
+      summary: '移除待发附件（只删附件目录里物化的文件）',
+      args: { ref: { type: 'string', required: true } },
+      run: (input) => {
+        const wsPath = port.workspacePath(workspaceId);
+        if (!wsPath) throw new CallFailure('failed', '没有工作区');
+        const target = materializedAttachmentPath(
+          resolve(wsPath),
+          String(input.ref),
+        );
+        if (!target || !existsSync(target)) return { removed: false };
+        try {
+          rmSync(target, { force: true });
+        } catch {
+          return { removed: false };
+        }
+        return { removed: true };
       },
     });
     /**

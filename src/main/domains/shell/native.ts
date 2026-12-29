@@ -29,8 +29,7 @@ import type { BrowserWindowConstructorOptions, WebContents } from 'electron';
 import type { Origins } from '../../ipc/origins.ts';
 import type { ViewType } from '../../contract.ts';
 import { CallFailure } from '../../contract.ts';
-import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { LayoutSnapshot } from '../../../shared/types.ts';
 import { defaultLayout } from './layout.ts';
@@ -53,6 +52,7 @@ import {
   waitForPageReady,
 } from './capture-script.ts';
 import { WORKSPACE_ARG } from '../../../shared/channels.ts';
+import { copyLocalFile, localFileOf, localFolderOf } from './local-files.ts';
 import {
   markStartupEvent,
   startupProfileEnabled,
@@ -554,17 +554,47 @@ export class ShellHost {
   }
 
   async openPath(path: string): Promise<void> {
-    await shell.openPath(path);
+    const error = await shell.openPath(path);
+    if (error) throw new CallFailure('failed', `无法打开：${error}`);
   }
 
-  /** 在系统文件管理器中定位；只接受 file:// 引用。 */
+  /** 在系统文件管理器中定位；只接受存在的 file:// 引用。 */
   revealRef(ref: string): void {
-    shell.showItemInFolder(fileURLToPath(ref));
+    shell.showItemInFolder(localFileOf(ref).path);
   }
 
-  /** 复制文件路径到剪贴板；只接受 file:// 引用。 */
+  /** 复制文件路径到剪贴板；只接受存在的 file:// 引用。 */
   copyPath(ref: string): void {
-    clipboard.writeText(fileURLToPath(ref));
+    clipboard.writeText(localFileOf(ref).path);
+  }
+
+  /** 打开文件所在文件夹（与「定位到文件」区分）；只接受 file:// 引用。 */
+  async openFolder(ref: string): Promise<string> {
+    const folder = localFolderOf(ref);
+    const error = await shell.openPath(folder);
+    if (error) throw new CallFailure('failed', `无法打开文件夹：${error}`);
+    return folder;
+  }
+
+  /** 用系统默认应用打开文件；只接受 file:// 引用。 */
+  async openFileRef(ref: string): Promise<void> {
+    const { path, isDirectory } = localFileOf(ref);
+    if (isDirectory) throw new CallFailure('invalid', '文件夹不能按文件打开');
+    const error = await shell.openPath(path);
+    if (error) throw new CallFailure('failed', `无法打开文件：${error}`);
+  }
+
+  /**
+   * 另存为：目标路径只由主进程的保存对话框产生，不接受调用方传入路径；
+   * 源只能是本地文件（P0 不做跨来源字节导出）。
+   */
+  async saveAsRef(ref: string): Promise<{ cancelled: boolean; path?: string }> {
+    const { path, isDirectory } = localFileOf(ref);
+    if (isDirectory) throw new CallFailure('invalid', '只能另存为文件');
+    const target = await this.showSaveDialog(basename(path), dirname(path));
+    if (!target) return { cancelled: true };
+    const saved = await copyLocalFile(path, target);
+    return { cancelled: false, path: saved };
   }
 
   /** 保存对话框：只返回用户选定的目标路径，是否真的写入由调用方决定。 */

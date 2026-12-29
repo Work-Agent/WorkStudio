@@ -80,6 +80,8 @@ import {
   type SessionAgentInput,
 } from './runtime/session-agents.ts';
 import { SessionAgent } from './runtime/session-agent.ts';
+import { sweepOrphanAttachments } from './runtime/attachment-sweep.ts';
+import { ATTACHMENTS_DIR } from './runtime/attachments.ts';
 import { readSessionMeta } from './runtime/session-index.ts';
 import { clearSessionListCaches } from './runtime/session-list.ts';
 import { SessionListCoordinator } from './runtime/session-list-coordinator.ts';
@@ -682,14 +684,24 @@ export class AgentModule implements DomainModule {
     return target;
   }
 
-  /** 打开工作区时恢复允许清单：重载后旧会话里的附件仍然可读。 */
-  private restoreAttachments(workspaceId: string): void {
+  /** 打开工作区时恢复允许清单：重载后旧会话里的附件仍然可读；并后台回收孤儿附件。 */
+  private restoreAttachments(workspaceId: string, workspacePath: string): void {
     if (this.restoredAttachments.has(workspaceId)) return;
     this.restoredAttachments.add(workspaceId);
     this.tools.allowRead(
       workspaceId,
       readStringList(this.attachmentsFile(workspaceId)),
     );
+    // 延迟到启动结束后再扫，失败只记日志，不阻塞工作区打开。
+    const timer = setTimeout(() => {
+      void sweepOrphanAttachments({
+        attachmentsDir: join(workspacePath, ATTACHMENTS_DIR),
+        sessionsDir: this.storage.sessionsDir(workspaceId),
+      }).catch((error) =>
+        console.warn('[agent] attachment sweep failed', error),
+      );
+    }, 3000);
+    timer.unref?.();
   }
 
   attach(registry: DomainRegistry): void {
@@ -1045,7 +1057,7 @@ export class AgentModule implements DomainModule {
     }
     for (const meta of workspaces) {
       this.registeredWorkspaces.add(meta.id);
-      this.restoreAttachments(meta.id);
+      this.restoreAttachments(meta.id, meta.path);
       resources.ensure(meta.id);
     }
     // 新窗口会立即订阅任务列表：资源注册同步完成，磁盘列表在后台读取，

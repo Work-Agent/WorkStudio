@@ -74,6 +74,8 @@ async function assistantCommand(
       return command('agent', sessionsResource(), 'prompt', input);
     case 'session.attach':
       return command('agent', sessionsResource(), 'attach', input);
+    case 'session.detach':
+      return command('agent', sessionsResource(), 'detach', input);
     case 'session.takeCitations':
       return command('agent', sessionsResource(), 'takeCitations');
     case 'session.steer':

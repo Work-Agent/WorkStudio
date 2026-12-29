@@ -77,3 +77,13 @@ export function notifyError(message: string, source?: string): void {
     ...(source ? { source } : {}),
   });
 }
+
+export function notifyInfo(message: string, source?: string): void {
+  errorSeq += 1;
+  useNotificationsStore.getState().push({
+    id: `info-${errorSeq}`,
+    message,
+    level: 'info',
+    ...(source ? { source } : {}),
+  });
+}

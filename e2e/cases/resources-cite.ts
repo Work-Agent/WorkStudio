@@ -34,9 +34,9 @@ export default defineCase({
     const chipOf = (name: string): Promise<boolean> =>
       assistant.evaluate(
         (target) =>
-          [...document.querySelectorAll('[title]')].some(
+          [...document.querySelectorAll('[data-file-name]')].some(
             (node) =>
-              node.getAttribute('title') === target &&
+              node.getAttribute('data-file-name') === target &&
               node.textContent?.trim() === target,
           ),
         name,
@@ -47,7 +47,9 @@ export default defineCase({
           const { target, icon } = arg as { target: string; icon: string };
           return [...document.querySelectorAll('img')].some(
             (node) =>
-              node.closest('[title]')?.getAttribute('title') === target &&
+              node
+                .closest('[data-file-name]')
+                ?.getAttribute('data-file-name') === target &&
               node.getAttribute('src') === icon &&
               node.naturalWidth > 0,
           );

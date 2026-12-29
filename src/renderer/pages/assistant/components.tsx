@@ -5,16 +5,37 @@ import {
   BookmarkCheck,
   ArrowRight,
   ChevronRight,
+  Ellipsis,
+  FileArchive,
+  FileCode,
+  FileImage,
+  FileJson,
+  FileSpreadsheet,
   Globe,
   Sparkles,
   CornerDownLeft,
   FileText,
   MoveDiagonal2,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import type { ParsedMessage, ResizeDirection } from '../../../shared/types.ts';
+import { extractAssistantFiles } from '../../../shared/assistant-files.ts';
+import {
+  formatFileSize,
+  fileKindOf,
+  type FileBadge,
+} from '../../../shared/file-info.ts';
+import { readableFileLabel, readableRef } from '../../../shared/file-ref.ts';
+import { command, useResource } from '../../shared/api/bridge.ts';
 import { notifyError } from '../../shared/domains/notices.ts';
 import { openResourceNode } from '../../shared/domains/resources.ts';
+import {
+  fileChipMenuItems,
+  localFileMenuItems,
+  runLocalFileAction,
+} from '../../shared/domains/fileActions.ts';
+import { Tooltip } from '../../shared/tooltip.tsx';
 import { assessmentBubble } from './assessment-prompt.ts';
 import { bridge } from './bridge.ts';
 import { AskSnapshot } from './choice-card.tsx';
@@ -199,6 +220,354 @@ function openAttachment(file: { name: string; ref: string }): void {
   );
 }
 
+/** 文件芯片右键：打开 + 本地文件操作（与资源树同一份菜单项）。 */
+async function openFileChipMenu(
+  file: { name: string; ref: string },
+  open: () => void,
+): Promise<void> {
+  const items = fileChipMenuItems(file.ref);
+  if (items.length <= 1) {
+    open();
+    return;
+  }
+  const action = await bridge?.popupMenu({ items });
+  if (!action) return;
+  if (action === 'open') {
+    open();
+    return;
+  }
+  await runLocalFileAction(action, file.ref);
+}
+
+/** 文件芯片：附件与回复中识别出的本地文件共用。 */
+function FileChip({
+  name,
+  ref,
+  onOpen,
+}: {
+  name: string;
+  ref: string;
+  onOpen: () => void;
+}) {
+  return (
+    <Tooltip content={readableFileLabel(ref)} side="bottom">
+      <button
+        type="button"
+        data-file-ref={ref}
+        aria-label={`打开文件 ${name}`}
+        onClick={onOpen}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          void openFileChipMenu({ name, ref }, onOpen);
+        }}
+        className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[12px] text-zinc-700 transition-colors hover:border-[#4F6BED]/50 hover:bg-white hover:text-[#405dde] focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:border-[#6c86f0]/60 dark:hover:text-[#b5c4ff]"
+      >
+        <FileText size={13} className="shrink-0 opacity-70" aria-hidden />
+        <span className="truncate">{name}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** 文件类型图标底色：卡片左侧徽标。 */
+const BADGES: Record<FileBadge, { icon: LucideIcon; tone: string }> = {
+  excel: {
+    icon: FileSpreadsheet,
+    tone: 'bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300',
+  },
+  word: {
+    icon: FileText,
+    tone: 'bg-blue-500/15 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300',
+  },
+  ppt: {
+    icon: FileText,
+    tone: 'bg-orange-500/15 text-orange-600 dark:bg-orange-400/15 dark:text-orange-300',
+  },
+  pdf: {
+    icon: FileText,
+    tone: 'bg-red-500/15 text-red-600 dark:bg-red-400/15 dark:text-red-300',
+  },
+  md: {
+    icon: FileText,
+    tone: 'bg-sky-500/15 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300',
+  },
+  json: {
+    icon: FileJson,
+    tone: 'bg-amber-500/15 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300',
+  },
+  text: {
+    icon: FileText,
+    tone: 'bg-zinc-500/15 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-300',
+  },
+  code: {
+    icon: FileCode,
+    tone: 'bg-violet-500/15 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300',
+  },
+  image: {
+    icon: FileImage,
+    tone: 'bg-pink-500/15 text-pink-600 dark:bg-pink-400/15 dark:text-pink-300',
+  },
+  archive: {
+    icon: FileArchive,
+    tone: 'bg-yellow-500/15 text-yellow-700 dark:bg-yellow-400/15 dark:text-yellow-300',
+  },
+  file: {
+    icon: FileText,
+    tone: 'bg-zinc-500/15 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-300',
+  },
+};
+
+interface FileInfoView {
+  ref: string;
+  exists: boolean;
+  isDirectory?: boolean;
+  size?: number;
+  modifiedAt?: number;
+}
+
+const fileInfoCache = new Map<string, { info: FileInfoView; at: number }>();
+const FILE_INFO_POLL_MS = 3000;
+const pendingInfoRefs = new Set<string>();
+let infoFlushTimer: ReturnType<typeof setTimeout> | null = null;
+const infoListeners = new Set<() => void>();
+const infoPollSubscribers = new Set<() => void>();
+let infoPollTimer: ReturnType<typeof setInterval> | null = null;
+let infoPollHandlers: { focus: () => void; visible: () => void } | null = null;
+
+/** 合并短时间内多处请求的 ref，一次 IPC 批量取元信息。 */
+function requestFileInfos(refs: readonly string[]): void {
+  if (refs.length === 0) return;
+  for (const ref of refs) pendingInfoRefs.add(ref);
+  if (infoFlushTimer) return;
+  infoFlushTimer = setTimeout(() => {
+    infoFlushTimer = null;
+    const batch = [...pendingInfoRefs].slice(0, 200);
+    pendingInfoRefs.clear();
+    if (batch.length === 0) return;
+    void command<FileInfoView[]>('shell', 'native', 'fileInfo', {
+      refs: batch,
+    })
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        const at = Date.now();
+        for (const info of list) {
+          if (info && typeof info.ref === 'string') {
+            fileInfoCache.set(info.ref, { info, at });
+          }
+        }
+        for (const listener of infoListeners) listener();
+      })
+      .catch(() => undefined);
+  }, 50);
+}
+
+/** 所有卡片共享一个轮询器与焦点监听，避免每张卡片各自开定时器。 */
+function subscribeFileInfoPoll(callback: () => void): () => void {
+  infoPollSubscribers.add(callback);
+  if (!infoPollTimer) {
+    const refreshAll = (): void => {
+      for (const subscriber of infoPollSubscribers) subscriber();
+    };
+    infoPollTimer = setInterval(() => {
+      if (!document.hidden) refreshAll();
+    }, FILE_INFO_POLL_MS);
+    const focus = (): void => refreshAll();
+    const visible = (): void => {
+      if (!document.hidden) refreshAll();
+    };
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', visible);
+    infoPollHandlers = { focus, visible };
+  }
+  return () => {
+    infoPollSubscribers.delete(callback);
+    if (infoPollSubscribers.size > 0) return;
+    if (infoPollTimer) clearInterval(infoPollTimer);
+    infoPollTimer = null;
+    if (infoPollHandlers) {
+      window.removeEventListener('focus', infoPollHandlers.focus);
+      document.removeEventListener(
+        'visibilitychange',
+        infoPollHandlers.visible,
+      );
+      infoPollHandlers = null;
+    }
+  };
+}
+
+/**
+ * 批量取本地文件元信息（存在性、大小），并跟随文件状态变化刷新：
+ * - 工作区文件：订阅 `workspace/<ws>/search` 的 `searchRevision`，文件新建/删除/改名后立即重查；
+ * - 窗口重新获得焦点 / 页面变为可见：重查一次（覆盖在外部程序里改动/删除）；
+ * - 页面可见时每 3 秒轮询一次（覆盖工作区外的本地文件）。
+ */
+function useFileInfos(
+  refs: string[],
+): Record<string, FileInfoView | undefined> {
+  const [, setTick] = useState(0);
+  const workspaceId =
+    typeof window !== 'undefined' ? window.workStudio?.workspaceId : undefined;
+  const search = useResource<{ searchRevision?: number }>(
+    'workspace',
+    workspaceId ? `${workspaceId}/search` : null,
+    {},
+  );
+  const revision = search.searchRevision ?? 0;
+  const key = refs.join('\n');
+  const refsRef = useRef(refs);
+  refsRef.current = refs;
+  useEffect(() => {
+    const listener = (): void => setTick((value) => value + 1);
+    infoListeners.add(listener);
+    const unsubscribe = subscribeFileInfoPoll(() =>
+      requestFileInfos(refsRef.current),
+    );
+    return () => {
+      infoListeners.delete(listener);
+      unsubscribe();
+    };
+  }, []);
+  useEffect(() => {
+    requestFileInfos(refs);
+  }, [key, revision]);
+  const infos: Record<string, FileInfoView | undefined> = {};
+  for (const ref of refs) infos[ref] = fileInfoCache.get(ref)?.info;
+  return infos;
+}
+
+/** 助手回复里的「生成文件」卡片：类型、大小、来源；点击卡片打开内容页。 */
+function GeneratedFileCard({
+  file,
+  info,
+  workspaceRoot,
+}: {
+  file: { name: string; ref: string };
+  info: FileInfoView | undefined;
+  workspaceRoot: string | null;
+}) {
+  const kind = fileKindOf(file.name || file.ref);
+  const badge = BADGES[kind.badge];
+  const Icon = badge.icon;
+  const missing = info !== undefined && !info.exists;
+  const size = info?.size != null ? formatFileSize(info.size) : '';
+  const subtitle = [kind.kind, size].filter(Boolean).join(' · ');
+  const local = file.ref.startsWith('file://');
+  const decoded = readableRef(file.ref);
+  const sourceLabel = missing
+    ? '文件已失效'
+    : !local
+      ? '文件'
+      : workspaceRoot &&
+          decoded.toLowerCase().startsWith(`${workspaceRoot.toLowerCase()}/`)
+        ? '工作区生成文件'
+        : '本地文件';
+  const openPage = (): void => openAttachment(file);
+  const more = async (): Promise<void> => {
+    const items = localFileMenuItems(file.ref);
+    if (items.length === 0) return;
+    const action = await bridge?.popupMenu({ items });
+    if (!action) return;
+    await runLocalFileAction(action, file.ref);
+  };
+  return (
+    <div
+      data-file-ref={file.ref}
+      data-file-card="generated"
+      role="button"
+      tabIndex={missing ? -1 : 0}
+      title={readableFileLabel(file.ref)}
+      onClick={missing ? undefined : openPage}
+      onKeyDown={(event) => {
+        if (missing) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        openPage();
+      }}
+      className={`w-[300px] max-w-full min-w-0 rounded-xl border border-zinc-200 bg-white p-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors dark:border-zinc-700/80 dark:bg-[#242628] ${missing ? '' : 'cursor-pointer hover:border-[#4F6BED]/45 dark:hover:border-[#6c86f0]/50'}`}
+    >
+      <div className="flex items-start gap-2.5">
+        <div
+          className={`grid size-9 shrink-0 place-items-center rounded-lg ${badge.tone}`}
+        >
+          <Icon className="size-[18px]" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13.5px] font-semibold leading-tight text-zinc-900 dark:text-zinc-100">
+            {file.name}
+          </div>
+          <div className="mt-0.5 truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
+            {subtitle || '文件'}
+          </div>
+        </div>
+        <div onClick={(event) => event.stopPropagation()}>
+          <Tooltip content="更多操作">
+            <button
+              type="button"
+              aria-label={`更多操作 ${file.name}`}
+              onClick={() => void more()}
+              className="grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
+            >
+              <Ellipsis className="size-4" aria-hidden />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-zinc-100 pt-2 dark:border-zinc-700/60">
+        <span
+          className={`min-w-0 text-[11px] ${missing ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400'}`}
+        >
+          {sourceLabel}
+        </span>
+        <div
+          className="ml-auto flex shrink-0 items-center gap-1.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Tooltip content="在文件管理器中显示">
+            <button
+              type="button"
+              onClick={() => void runLocalFileAction('reveal', file.ref)}
+              disabled={missing || !local}
+              className="inline-flex h-7 items-center rounded-full bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-[#4F6BED] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+            >
+              打开位置
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 助手回复抽取出的本地文件列表：卡片排列，带元信息与操作。 */
+function AssistantFileCards({
+  files,
+}: {
+  files: Array<{ name: string; ref: string }>;
+}) {
+  const registry = useResource<{ current?: { path?: string } | null }>(
+    'workspace',
+    'registry',
+    {},
+  );
+  const root = registry.current?.path
+    ? registry.current.path.replace(/\\/g, '/').replace(/\/+$/, '')
+    : null;
+  const infos = useFileInfos(files.map((file) => file.ref));
+  return (
+    // 卡片固定 300px：一行最多两张，面板变窄时自动折成单列。
+    <div className="flex max-w-[608px] flex-wrap gap-2">
+      {files.map((file) => (
+        <GeneratedFileCard
+          key={file.ref}
+          file={file}
+          info={infos[file.ref]}
+          workspaceRoot={root}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** 对话图片：点击打开大图预览，Esc / 点遮罩 / 关闭按钮退出。 */
 function PreviewableImage({
   src,
@@ -305,16 +674,12 @@ export function MessageRow({
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {files.map((file) => (
-                <button
+                <FileChip
                   key={file.ref}
-                  type="button"
-                  title={file.ref}
-                  onClick={() => openAttachment(file)}
-                  className="inline-flex max-w-[220px] cursor-pointer items-center gap-1 rounded border border-zinc-200 bg-white px-1.5 py-1 text-[11px] text-zinc-600 hover:border-[#4F6BED]/50 hover:text-[#405dde] focus-visible:ring-2 focus-visible:ring-[#4F6BED] dark:border-zinc-600 dark:bg-[#1f2223] dark:text-zinc-300 dark:hover:text-[#a9b7ff]"
-                >
-                  <FileText size={12} className="shrink-0" aria-hidden />
-                  <span className="truncate">{file.name}</span>
-                </button>
+                  name={file.name}
+                  ref={file.ref}
+                  onOpen={() => openAttachment(file)}
+                />
               ))}
             </div>
           )}
@@ -358,14 +723,19 @@ export function MessageRow({
       {webSteps && <WebSteps steps={webSteps} />}
       {visibleBlocks.map((block, i) => {
         if (block.type === 'text') {
-          const body =
+          const raw =
             block === finalText && nextSteps ? nextSteps.body : block.text;
-          return body.trim() ? (
-            <div
-              key={i}
-              className="md-chat"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
-            />
+          const { body, files } = extractAssistantFiles(raw);
+          return body.trim() || files.length > 0 ? (
+            <div key={i} className="space-y-2">
+              {body.trim() && (
+                <div
+                  className="md-chat"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
+                />
+              )}
+              {files.length > 0 && <AssistantFileCards files={files} />}
+            </div>
           ) : null;
         }
         if (block.type === 'thinking') {
