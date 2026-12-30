@@ -335,16 +335,34 @@
 
 ## 准入自检（对应实现文档 §14.4）
 
-| 检查项        | 状态              | 说明                                                    |
-| ------------- | ----------------- | ------------------------------------------------------- |
-| Skill 现状    | 通过              | ARCH-001：复用边界明确，缺口（references 不可读）已定位 |
-| Skill 状态    | 通过              | ARCH-002：状态口径与映射已冻结                          |
-| Plugin 能力   | 通过              | ARCH-003：暴露三态与 owner 粒度语义冻结                 |
-| Authorization | 通过              | ARCH-004：判断顺序与矩阵冻结，订阅字段过滤列入 P2       |
-| Ask Contract  | 通过              | ARCH-005：Schema、`rejected` 归属、取消与终态协议冻结   |
-| Ask 生命周期  | 通过              | Turn/Workspace/Skip 三类状态分离与清理规则冻结          |
-| Prompt        | 通过（改造待 P3） | 冲突已定位（六工具声明 vs `ask`），P3 前置条件明确      |
-| 测试          | **部分通过**      | 缺单测脚本与四组核心单测；P0 需先建立基线               |
-| 工单          | 通过              | P0 工单可按本记录拆分，验收标准已给出                   |
+| 检查项        | 状态 | 说明                                                                     |
+| ------------- | ---- | ------------------------------------------------------------------------ |
+| Skill 现状    | 通过 | ARCH-001：复用边界明确，缺口（references 不可读）已定位                  |
+| Skill 状态    | 通过 | ARCH-002：状态口径与映射已冻结                                           |
+| Plugin 能力   | 通过 | ARCH-003：暴露三态与 owner 粒度语义冻结                                  |
+| Authorization | 通过 | ARCH-004：判断顺序与矩阵冻结，订阅字段过滤列入 P2                        |
+| Ask Contract  | 通过 | ARCH-005：Schema、`rejected` 归属、取消与终态协议冻结                    |
+| Ask 生命周期  | 通过 | Turn/Workspace/Skip 三类状态分离与清理规则冻结                           |
+| Prompt        | 通过 | 冲突已由 P3 修正（Core Tools + Interaction Tools、结构化 Skill Context） |
+| 测试          | 通过 | 已补 `pnpm test:unit`（纳入 verify）、四组核心单测与 e2e 回归            |
+| 工单          | 通过 | P0–P4 工单已按本记录拆分并完成（见下节）                                 |
 
-结论：**除“测试基线”一项外全部通过。允许按 P0 拆分工单启动 Skill 元数据/状态与测试基线，先补齐 `pnpm test:unit` 与四组单测后再进入 P1 Ask 编码；P2/P3 以本冻结记录为准。**
+结论：**全部通过。P0–P4 已按本冻结记录实施。**
+
+## 实施进展（P0–P4）
+
+| 阶段                      | 落地内容                                                                                                                                                                                                                                                                            | 状态 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| P1 Ask Contract / Runtime | 五态 Host + Tool Result `rejected`；校验加固（`timeoutMs`、长度、选项唯一性、数组）；`about` 缺失与不可见技能 fail-closed；Turn 级限制（`AskTurnState`）、`AbortSignal`、Skip 按 `workspaceId + skillId`；`disposeWorkspace` / `disposeAll`；`PendingAsk` 带 `scope` / `turnId`     | 完成 |
+| P0 Skill 基础             | 可选 frontmatter `version/tags/capabilities`；技能目录整目录只读放开（`references/examples` 可读，越界/符号链接仍拒）；`syncSkills` 时 `SkillsManager.disabled` 从 `SkillsState` 对齐                                                                                               | 完成 |
+| P2 Plugin / Authorization | `evaluateSkillExposure` / `evaluateGrantRequirement` / `evaluateCommandAuthorization` 拆分（出口不变）；`evaluateWorkspaceScope` / `evaluateOriginPermission` 拆分；订阅白名单收紧（`agent/provider/*` 仅 `provider/<id>` 与 `/models`）；`ownerHasSkills` 计入 `runtimeSkillPaths` | 完成 |
+| P3 Prompt / 渐进式加载    | 移除 `askGuideBlocks()` 与正则过滤，改结构化 `SkillPromptContext`；`SYSTEM_PROMPT` 重构（Environment / Tool Usage / Skill Usage / Authorization）；Ask 工具描述只留协议；技能目录单文件读取 1MB 上限；重载即失效（无陈旧缓存）                                                      | 完成 |
+| P4 观测与门禁             | `AskMetrics` / `SkillMetrics`（计数、比例、平均等待/加载耗时、Prompt 上下文字符数）；`agent/runtimeMetrics` 只读快照 + `reset`（`agentExposed: false`）；单测扩至 89 项；e2e `agent.ask` 增补运行指标断言并通过 dev/Playwright 回归                                                 | 完成 |
+
+### 仍未纳入本轮（冻结记录明确延后）
+
+- `Suspended` Skill 状态、Skill `ask_policy` / `activation` frontmatter 字段、`capabilities` 到单命令的细粒度映射。
+- Ask 文本型问题、`cancelAsk` IPC（取消走回合取消链路）、`requestId` 出现在对外结果层。
+- 独立 Skill Registry（按冻结决策不做）。
+- 运行指标仅内存 + 只读资源；未接入 `TitanReports` 上报、持久化或界面展示；未按 workspace 维度拆分。
+- CI `ci.yml` 仍处于 disabled；e2e 目前依赖本地 dev 窗口或手动 Playwright 运行。

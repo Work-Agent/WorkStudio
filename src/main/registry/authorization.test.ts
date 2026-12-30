@@ -287,3 +287,37 @@ test('工作区归属：不得跨工作区操作资源', () => {
     null,
   );
 });
+
+test('插件页打开视图：只允许自身 plugin:// 地址，ref 参数不改变域限制', () => {
+  const origin = {
+    type: 'view' as const,
+    viewId: 'v1',
+    viewType: 'page' as const,
+    workspaceId: 'ws',
+    pluginId: 'p',
+  };
+  const views = entry({
+    address: { domain: 'shell', resource: 'ws/views' },
+    action: 'open',
+  });
+  // 自身插件页 + ref 参数：通过域校验（ref 读取仍由文件访问层把关）。
+  assert.equal(
+    evaluateOriginPermission(origin, views, {
+      url: 'plugin://p/doc/1?ref=file:///etc/passwd',
+    }),
+    null,
+  );
+  // 危险协议 / 其他插件 / work 系统页都拒。
+  for (const url of [
+    'file:///etc/passwd',
+    'https://example.com',
+    'work://studio/settings',
+    'plugin://q/doc/1?ref=file:///etc/passwd',
+  ]) {
+    assert.notEqual(
+      evaluateOriginPermission(origin, views, { url }),
+      null,
+      url,
+    );
+  }
+});

@@ -1299,21 +1299,21 @@ export class AgentModule implements DomainModule {
     const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
     if (!id) return;
     const started = Date.now();
-    this.skills.catalog = app
-      .skillsFor(id)
-      .getSkillInfos()
-      .map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
-        ...(skill.path ? { path: skill.path } : {}),
-        ...(skill.version ? { version: skill.version } : {}),
-        ...(skill.tags.length > 0 ? { tags: skill.tags } : {}),
-        ...(skill.capabilities.length > 0
-          ? { capabilities: skill.capabilities }
-          : {}),
-        askGuide: skill.askGuide,
-      }));
+    const manager = app.skillsFor(id);
+    // 禁用集以 SkillsState 为准：新建 / 重建的 SkillsManager 也要立刻对齐。
+    manager.setDisabled([...this.skills.disabled]);
+    this.skills.catalog = manager.getSkillInfos().map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
+      ...(skill.path ? { path: skill.path } : {}),
+      ...(skill.version ? { version: skill.version } : {}),
+      ...(skill.tags.length > 0 ? { tags: skill.tags } : {}),
+      ...(skill.capabilities.length > 0
+        ? { capabilities: skill.capabilities }
+        : {}),
+      askGuide: skill.askGuide,
+    }));
     this.tools.allowRead(
       id,
       this.skills.catalog.flatMap((skill) => (skill.path ? [skill.path] : [])),
@@ -1326,7 +1326,6 @@ export class AgentModule implements DomainModule {
       ),
     );
     this.skills.sources = this.plugins?.skillSources(id) ?? [];
-    const manager = app.skillsFor(id);
     this.skillMetrics.record({
       event: 'resource_loaded',
       durationMs: Date.now() - started,
