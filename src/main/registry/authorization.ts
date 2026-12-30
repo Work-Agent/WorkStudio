@@ -52,11 +52,10 @@ export function workspaceManagement(entry: CommandEntry) {
   );
 }
 
-export function commandDenialOf(
+/** 工作区归属校验：除 service 外不得越出自身工作区。 */
+export function evaluateWorkspaceScope(
   origin: Origin,
   entry: CommandEntry,
-  input?: CommandInput,
-  grants?: GrantReader,
 ): CommandDenial | null {
   if (
     origin.type !== 'service' &&
@@ -69,38 +68,19 @@ export function commandDenialOf(
   ) {
     return { message: '不能操作其他工作区的资源' };
   }
-  if (origin.type === 'tool') {
-    if (workspaceManagement(entry)) {
-      return { message: '助手不能切换或管理工作区' };
-    }
-    // 系统命令沿用旧规则；插件命令先过技能门，再看三态与 grant。
-    const access = commandAccessOf(entry, {
-      activeOwners: origin.skills ?? [],
-      ...(grants ? { grants } : {}),
-      ...(origin.workspaceId ? { workspaceId: origin.workspaceId } : {}),
-      input: input ?? {},
-      mode: 'dispatch',
-    });
-    if (access.allowed) return null;
+  return null;
+}
 
-    const address = `${entry.address.domain}/${entry.address.resource}/${entry.action}`;
-    const reason = access.reason ?? 'not-exposed';
-    let message = `命令未向助手开放：${address}`;
-    if (reason === 'skill-inactive') {
-      // 插件命令的唯一开关是技能：把「怎么开」写进拒绝文案，模型才不用靠猜。
-      message =
-        entry.ownerType === 'plugin' && entry.ownerHasSkills === false
-          ? `插件未提供技能，命令不对助手开放：${address}`
-          : `请先启用该插件的技能：${address}` +
-            '（ws agent/skills list 看技能名，再用 ws agent/skills setActive <ref> --names <技能名> 激活）';
-    } else if (reason === 'needs-grant') {
-      message = `命令需要用户授权：${address}`;
-    }
-    return {
-      message,
-      details: commandDenialDetailsOf(entry, reason, access.maxGrant),
-    };
-  }
+/**
+ * 视图来源的权限判定：网页无权调用、插件只能调自己域与白名单宿主能力。
+ *
+ * service 与 tool 不在这里处理：tool 走命令授权门。
+ */
+export function evaluateOriginPermission(
+  origin: Origin,
+  entry: CommandEntry,
+  input?: CommandInput,
+): CommandDenial | null {
   // 外部网页只开放「回传授权凭证」：provider 由地址决定，主进程再校验其存在。
   // 外部网页不注入 bridge，也没有任何可调用命令。
   if (origin.type === 'view' && origin.viewType === 'web') {
@@ -151,6 +131,49 @@ export function commandDenialOf(
   };
 }
 
+export function commandDenialOf(
+  origin: Origin,
+  entry: CommandEntry,
+  input?: CommandInput,
+  grants?: GrantReader,
+): CommandDenial | null {
+  const scopeDenial = evaluateWorkspaceScope(origin, entry);
+  if (scopeDenial) return scopeDenial;
+  if (origin.type === 'tool') {
+    if (workspaceManagement(entry)) {
+      return { message: '助手不能切换或管理工作区' };
+    }
+    // 系统命令沿用旧规则；插件命令先过技能门，再看三态与 grant。
+    const access = commandAccessOf(entry, {
+      activeOwners: origin.skills ?? [],
+      ...(grants ? { grants } : {}),
+      ...(origin.workspaceId ? { workspaceId: origin.workspaceId } : {}),
+      input: input ?? {},
+      mode: 'dispatch',
+    });
+    if (access.allowed) return null;
+
+    const address = `${entry.address.domain}/${entry.address.resource}/${entry.action}`;
+    const reason = access.reason ?? 'not-exposed';
+    let message = `命令未向助手开放：${address}`;
+    if (reason === 'skill-inactive') {
+      // 插件命令的唯一开关是技能：把「怎么开」写进拒绝文案，模型才不用靠猜。
+      message =
+        entry.ownerType === 'plugin' && entry.ownerHasSkills === false
+          ? `插件未提供技能，命令不对助手开放：${address}`
+          : `请先启用该插件的技能：${address}` +
+            '（ws agent/skills list 看技能名，再用 ws agent/skills setActive <ref> --names <技能名> 激活）';
+    } else if (reason === 'needs-grant') {
+      message = `命令需要用户授权：${address}`;
+    }
+    return {
+      message,
+      details: commandDenialDetailsOf(entry, reason, access.maxGrant),
+    };
+  }
+  return evaluateOriginPermission(origin, entry, input);
+}
+
 export function subscriptionDenialOf(
   origin: Origin,
   address: string,
@@ -182,8 +205,9 @@ export function subscriptionDenialOf(
     if (names.includes(address)) return null;
   }
   if (address === 'shell/appearance') return null;
-  if (address === 'agent/providers' || address.startsWith('agent/provider/')) {
-    return null;
-  }
+  // 只放开已定义的两个读模型（供应商目录与单个供应商 / 其模型列表）；
+  // 其他子路径（如凭证、配置）不默认放开。
+  if (address === 'agent/providers') return null;
+  if (/^agent\/provider\/[^/]+(\/models)?$/.test(address)) return null;
   return `插件视图无权订阅：${address}`;
 }

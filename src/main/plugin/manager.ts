@@ -333,10 +333,12 @@ export class PluginManager {
     // Biz 命令地址固定为 <domain>/<domain>/<action>：CLI 只有 domain 与 action，
     // 具体的 ref 放进入参，由域自己解释。
     const commandResource = domainName;
-    // 技能门只看真实装好的 SKILL.md，不信任清单自述。
-    const ownerHasSkills = (pkg.manifest.skills ?? []).some((dir) =>
-      existsSync(join(pkg.root, dir, 'SKILL.md')),
-    );
+    // 技能门看真实装好的 SKILL.md，不信任清单自述；声明了运行时技能目录的插件
+    // 也算有技能（目录本身要等按工作区声明后才能确认）。
+    const ownerHasSkills =
+      (pkg.manifest.skills ?? []).some((dir) =>
+        existsSync(join(pkg.root, dir, 'SKILL.md')),
+      ) || typeof contribution.lifecycle?.runtimeSkillPaths === 'function';
 
     if (!this.settings.has(id)) {
       this.settings.set(id, this.options.store?.readSettings(id) ?? {});

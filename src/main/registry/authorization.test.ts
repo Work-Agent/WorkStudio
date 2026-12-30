@@ -3,8 +3,14 @@ import { test } from 'node:test';
 import {
   commandAccessOf,
   commandInputFingerprint,
+  evaluateSkillExposure,
   type CommandEntry,
 } from './command.ts';
+import {
+  evaluateOriginPermission,
+  evaluateWorkspaceScope,
+  subscriptionDenialOf,
+} from './authorization.ts';
 import { CommandGrantStore } from './grant-store.ts';
 
 function entry(overrides: Partial<CommandEntry> = {}): CommandEntry {
@@ -157,4 +163,127 @@ test('Grant 约束：maxGrant 上限、签名失效与 once 过期', () => {
   assert.equal(grants.grant(once, 'once', 'ws', 'fp'), true);
   now += 501;
   assert.equal(grants.takeOnce(once, 'fp', 'ws'), false);
+});
+
+test('暴露门纯函数：技能未激活与显式 deny 不混为一谈', () => {
+  assert.deepEqual(evaluateSkillExposure(entry(), []), {
+    exposed: false,
+    reason: 'skill-inactive',
+  });
+  assert.deepEqual(evaluateSkillExposure(entry(), ['excel-plugin']), {
+    exposed: true,
+  });
+  assert.deepEqual(
+    evaluateSkillExposure(entry({ agentExposure: 'deny' }), ['excel-plugin']),
+    {
+      exposed: false,
+      reason: 'not-exposed',
+    },
+  );
+  assert.deepEqual(
+    evaluateSkillExposure(
+      entry({ ownerType: 'system', agentExposed: false }),
+      [],
+    ),
+    { exposed: false, reason: 'not-exposed' },
+  );
+});
+
+test('订阅权限：插件只能订自己域与已开放读模型，不默认放开', () => {
+  const plugin = {
+    type: 'view' as const,
+    viewId: 'v1',
+    viewType: 'page' as const,
+    workspaceId: 'ws',
+    pluginId: 'p',
+  };
+  assert.equal(subscriptionDenialOf(plugin, 'p/state'), null);
+  assert.match(subscriptionDenialOf(plugin, 'q/state') ?? '', /无权订阅/);
+  assert.equal(subscriptionDenialOf(plugin, 'agent/providers'), null);
+  assert.equal(subscriptionDenialOf(plugin, 'agent/provider/openai'), null);
+  assert.match(
+    subscriptionDenialOf(plugin, 'agent/modelsConfig') ?? '',
+    /无权订阅/,
+  );
+  assert.match(
+    subscriptionDenialOf(plugin, 'agent/provider/openai/credential') ?? '',
+    /无权订阅/,
+  );
+  // 其他工作区的资源不行。
+  assert.match(
+    subscriptionDenialOf(plugin, 'workspace/other/resources') ?? '',
+    /其他工作区/,
+  );
+  // 外部网页不订阅任何资源。
+  const web = { ...plugin, viewType: 'web' as const, pluginId: undefined };
+  assert.match(subscriptionDenialOf(web, 'p/state') ?? '', /网页视图无权订阅/);
+});
+
+test('视图来源权限：同插件域、宿主白名单与插件 URL 校验', () => {
+  const origin = {
+    type: 'view' as const,
+    viewId: 'v1',
+    viewType: 'page' as const,
+    workspaceId: 'ws',
+    pluginId: 'p',
+  };
+  assert.equal(
+    evaluateOriginPermission(
+      origin,
+      entry({ address: { domain: 'p', resource: 'p' } }),
+    ),
+    null,
+  );
+  assert.match(
+    evaluateOriginPermission(
+      origin,
+      entry({ address: { domain: 'q', resource: 'q' }, action: 'write' }),
+    )?.message ?? '',
+    /插件视图无权调用命令/,
+  );
+  assert.equal(
+    evaluateOriginPermission(
+      origin,
+      entry({
+        address: { domain: 'shell', resource: 'native' },
+        action: 'saveFile',
+      }),
+    ),
+    null,
+  );
+  // 打开自己的插件页允许；跨插件 URL 与危险协议拒。
+  const views = entry({
+    address: { domain: 'shell', resource: 'ws/views' },
+    action: 'open',
+  });
+  assert.equal(
+    evaluateOriginPermission(origin, views, { url: 'plugin://p/doc/1' }),
+    null,
+  );
+  assert.notEqual(
+    evaluateOriginPermission(origin, views, { url: 'plugin://q/doc/1' }),
+    null,
+  );
+  assert.notEqual(
+    evaluateOriginPermission(origin, views, { url: 'file:///etc/passwd' }),
+    null,
+  );
+});
+
+test('工作区归属：不得跨工作区操作资源', () => {
+  const foreign = entry({
+    address: { domain: 'agent', resource: 'other/sessions' },
+    action: 'list',
+  });
+  assert.match(
+    evaluateWorkspaceScope(
+      { type: 'view', viewId: 'v1', viewType: 'page', workspaceId: 'ws' },
+      foreign,
+    )?.message ?? '',
+    /其他工作区/,
+  );
+  assert.equal(
+    evaluateWorkspaceScope({ type: 'service', id: 'svc' }, foreign),
+    null,
+  );
 });

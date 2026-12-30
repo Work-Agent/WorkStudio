@@ -130,16 +130,61 @@ export function grantWithin(scope: GrantScope, maxGrant: GrantScope): boolean {
 }
 
 /**
- * 一条命令当前的访问结果。
+ * 一条命令能否进入 Agent 可调用面（技能暴露门）。
  *
- * 系统命令完全沿用旧规则（缺省开放、显式 false 拒绝）；插件命令先过技能门，
- * 再看 expose 三态、常驻 grant 与一次性 grant。可见性与可执行性分开：
- * 技能激活后，除显式 deny 外的插件命令都进入命令表，执行与否由授权决定。
+ * 只看暴露策略与活跃 owner，不看 grant：技能激活不等于授权。
  */
-export function commandAccessOf(
+export function evaluateSkillExposure(
+  entry: CommandEntry,
+  activeOwners: readonly string[],
+): { exposed: boolean; reason?: 'not-exposed' | 'skill-inactive' } {
+  if (entry.ownerType !== 'plugin') {
+    return entry.agentExposed === false
+      ? { exposed: false, reason: 'not-exposed' }
+      : { exposed: true };
+  }
+  if ((entry.agentExposure ?? 'deny') === 'deny') {
+    return { exposed: false, reason: 'not-exposed' };
+  }
+  if (!activeOwners.includes(entry.owner)) {
+    return { exposed: false, reason: 'skill-inactive' };
+  }
+  return { exposed: true };
+}
+
+/**
+ * 执行授权门：常驻 grant / 免授权暴露 / 一次性 grant。
+ *
+ * 可见性与可执行性分开：`peek` 不消费一次性授权。
+ */
+export function evaluateGrantRequirement(
+  entry: CommandEntry,
+  options: CommandAccessOptions,
+): { granted: boolean; reason?: 'needs-grant' } {
+  const maxGrant = entry.maxGrant ?? 'always';
+  const standing = options.grants?.standingOf(entry, options.workspaceId);
+  if (standing && grantWithin(standing, maxGrant)) {
+    return { granted: true };
+  }
+  if (entry.agentExposure === 'allow' && maxGrant === 'always') {
+    return { granted: true };
+  }
+  // once 只参与 dispatch：help 投影不能顺手消费掉用户的授权。
+  if (options.mode === 'dispatch' && options.grants) {
+    const fingerprint = commandInputFingerprint(entry, options.input ?? {});
+    if (options.grants.takeOnce(entry, fingerprint, options.workspaceId)) {
+      return { granted: true };
+    }
+  }
+  return { granted: false, reason: 'needs-grant' };
+}
+
+/** 组合暴露门与授权门得到最终访问结果（出口形状不变）。 */
+export function evaluateCommandAuthorization(
   entry: CommandEntry,
   options: CommandAccessOptions,
 ): CommandAccess {
+  const maxGrant = entry.maxGrant ?? 'always';
   if (entry.ownerType !== 'plugin') {
     return entry.agentExposed === false
       ? {
@@ -150,41 +195,17 @@ export function commandAccessOf(
         }
       : { visible: true, allowed: true, maxGrant: 'always' };
   }
-
-  const maxGrant = entry.maxGrant ?? 'always';
-  if ((entry.agentExposure ?? 'deny') === 'deny') {
+  const exposure = evaluateSkillExposure(entry, options.activeOwners);
+  if (!exposure.exposed) {
     return {
       visible: false,
       allowed: false,
-      reason: 'not-exposed',
+      reason: exposure.reason ?? 'not-exposed',
       maxGrant,
     };
   }
-  if (!options.activeOwners.includes(entry.owner)) {
-    return {
-      visible: false,
-      allowed: false,
-      reason: 'skill-inactive',
-      maxGrant,
-    };
-  }
-
-  const standing = options.grants?.standingOf(entry, options.workspaceId);
-  if (standing && grantWithin(standing, maxGrant)) {
-    return { visible: true, allowed: true, maxGrant };
-  }
-  if (entry.agentExposure === 'allow' && maxGrant === 'always') {
-    return { visible: true, allowed: true, maxGrant };
-  }
-
-  // once 只参与 dispatch：help 投影不能顺手消费掉用户的授权。
-  if (options.mode === 'dispatch' && options.grants) {
-    const fingerprint = commandInputFingerprint(entry, options.input ?? {});
-    if (options.grants.takeOnce(entry, fingerprint, options.workspaceId)) {
-      return { visible: true, allowed: true, maxGrant };
-    }
-  }
-
+  const grant = evaluateGrantRequirement(entry, options);
+  if (grant.granted) return { visible: true, allowed: true, maxGrant };
   return {
     // 技能激活后，除显式 deny 外的插件命令都可见；执行仍按授权判断。
     visible: true,
@@ -192,6 +213,19 @@ export function commandAccessOf(
     reason: 'needs-grant',
     maxGrant,
   };
+}
+
+/**
+ * 一条命令当前的访问结果。
+ *
+ * 系统命令沿用旧规则（缺省开放、显式 false 拒绝）；插件命令先过技能门，
+ * 再看 expose 三态、常驻 grant 与一次性 grant。内部决策拆为纯函数，出口形状不变。
+ */
+export function commandAccessOf(
+  entry: CommandEntry,
+  options: CommandAccessOptions,
+): CommandAccess {
+  return evaluateCommandAuthorization(entry, options);
 }
 
 /**
