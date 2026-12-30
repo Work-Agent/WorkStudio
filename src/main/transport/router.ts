@@ -58,6 +58,11 @@ export class TransportRouter {
     this.workspace.allowRead(workspaceId, paths);
   }
 
+  /** 技能目录：整目录只读放开（读 references / examples）。 */
+  setReadDirs(workspaceId: string, dirs: readonly string[]): void {
+    this.workspace.setReadDirs(workspaceId, dirs);
+  }
+
   /** 域注册自己的传输适配器；同一域可覆盖旧实现（热更新）。 */
   register(
     domain: string,

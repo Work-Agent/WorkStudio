@@ -165,6 +165,48 @@ test('可见性：插件技能需激活，disabled 一律剔除，内置恒可�
   }
 });
 
+test('可选元数据：version / tags / capabilities 缺省不影响加载', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-skills-'));
+  try {
+    const dir = join(root, 'plugin-a', 'meta');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'SKILL.md');
+    writeFileSync(
+      file,
+      [
+        '---',
+        'name: excel-analysis',
+        'description: excel',
+        'version: 1.2.0',
+        'metadata:',
+        '  tags:',
+        '    - excel',
+        '    - analytics',
+        '  capabilities: [excel.read, excel.export]',
+        '---',
+        '',
+        '## 提问建议',
+        '',
+        '只在必要时提问。',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    const skills = new SkillsManager();
+    skills.registerLoaded([skill('excel-analysis', file)], [], () => ({
+      id: 'plugin-a',
+      label: '插件A',
+    }));
+    const info = skills.getSkillInfos()[0]!;
+    assert.equal(info.version, '1.2.0');
+    assert.deepEqual(info.tags, ['excel', 'analytics']);
+    assert.deepEqual(info.capabilities, ['excel.read', 'excel.export']);
+    assert.equal(info.askGuide, 'ok');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('提问建议块：只注入可见且带 ok 节的技能', () => {
   const root = mkdtempSync(join(tmpdir(), 'ws-skills-'));
   try {

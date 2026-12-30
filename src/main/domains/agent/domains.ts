@@ -1901,6 +1901,10 @@ export interface SkillInfo {
   description: string;
   pluginId?: string;
   path?: string;
+  /** 可选 frontmatter 元数据：缺省不影响目录。 */
+  version?: string;
+  tags?: string[];
+  capabilities?: string[];
 }
 
 export interface SkillSourceInfo {
@@ -2055,6 +2059,11 @@ export function defineSkillsResource(
         name: skill.name,
         description: skill.description,
         ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
+        ...(skill.version ? { version: skill.version } : {}),
+        ...(skill.tags?.length ? { tags: skill.tags } : {}),
+        ...(skill.capabilities?.length
+          ? { capabilities: skill.capabilities }
+          : {}),
         enabled: !stateOf().disabled.has(skill.name),
         active: stateOf().active.has(skill.name),
       })),
@@ -2153,6 +2162,11 @@ export function defineSkillsResource(
             description: skill.description,
             ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
             ...(skill.path ? { path: skill.path } : {}),
+            ...(skill.version ? { version: skill.version } : {}),
+            ...(skill.tags.length > 0 ? { tags: skill.tags } : {}),
+            ...(skill.capabilities.length > 0
+              ? { capabilities: skill.capabilities }
+              : {}),
           }));
         resource.publish();
         return stateOf().catalog;

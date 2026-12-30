@@ -1235,11 +1235,23 @@ export class AgentModule implements DomainModule {
         description: skill.description,
         ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
         ...(skill.path ? { path: skill.path } : {}),
+        ...(skill.version ? { version: skill.version } : {}),
+        ...(skill.tags.length > 0 ? { tags: skill.tags } : {}),
+        ...(skill.capabilities.length > 0
+          ? { capabilities: skill.capabilities }
+          : {}),
         askGuide: skill.askGuide,
       }));
     this.tools.allowRead(
       id,
       this.skills.catalog.flatMap((skill) => (skill.path ? [skill.path] : [])),
+    );
+    // 技能目录整目录只读放开：references / examples 可按需 read（越界仍拒）。
+    this.tools.setReadDirs(
+      id,
+      this.skills.catalog.flatMap((skill) =>
+        skill.path ? [dirname(skill.path)] : [],
+      ),
     );
     this.skills.sources = this.plugins?.skillSources(id) ?? [];
     this.applyDefaultSkills();

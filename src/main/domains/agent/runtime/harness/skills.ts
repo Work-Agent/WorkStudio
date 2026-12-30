@@ -4,6 +4,7 @@
  * 装载走 pi 官方链（additionalSkillPaths + ResourceLoader），本模块只做激活语义：
  *   插件技能只有被选中才注入；非插件（内置）技能始终注入；disabled 一律剔除。
  */
+import { readFileSync } from 'node:fs';
 import type {
   ResourceDiagnostic,
   Skill,
@@ -27,7 +28,71 @@ export interface SkillInfoView {
   builtin: boolean;
   /** 插件技能是否带「提问建议」；非插件技能为 none（不参与闸门）。 */
   askGuide: AskGuideStatus;
+  /** 可选元数据：缺省不报错，不影响加载。 */
+  version?: string;
+  tags: string[];
+  capabilities: string[];
   enabled?: boolean;
+}
+
+interface SkillMeta {
+  version?: string;
+  tags: string[];
+  capabilities: string[];
+}
+
+/** 取可选 frontmatter 元数据（version / tags / capabilities）；缺省或异常一律空。 */
+function readSkillMeta(filePath: string | undefined): SkillMeta {
+  const empty: SkillMeta = { tags: [], capabilities: [] };
+  if (!filePath) return empty;
+  let markdown: string;
+  try {
+    markdown = readFileSync(filePath, 'utf-8');
+  } catch {
+    return empty;
+  }
+  const normalized = markdown.replace(/\r\n?/g, '\n');
+  if (!normalized.startsWith('---')) return empty;
+  const end = normalized.indexOf('\n---', 3);
+  if (end < 0) return empty;
+  const lines = normalized.slice(3, end).split('\n');
+  const meta: SkillMeta = { tags: [], capabilities: [] };
+  let listKey: 'tags' | 'capabilities' | null = null;
+  const unquote = (value: string): string =>
+    value.replace(/^["']|["']$/g, '').trim();
+  for (const line of lines) {
+    const item = /^\s*-\s+(.+)$/.exec(line);
+    if (item && listKey) {
+      const value = unquote(item[1] ?? '');
+      if (value) meta[listKey].push(value);
+      continue;
+    }
+    const pair = /^\s*([\w-]+):\s*(.*)$/.exec(line);
+    if (!pair) continue;
+    const key = pair[1] ?? '';
+    const value = (pair[2] ?? '').trim();
+    if (key === 'tags' || key === 'capabilities') {
+      if (!value) {
+        listKey = key;
+      } else {
+        listKey = null;
+        if (value.startsWith('[') && value.endsWith(']')) {
+          meta[key] = value
+            .slice(1, -1)
+            .split(',')
+            .map((entry) => unquote(entry))
+            .filter(Boolean);
+        }
+      }
+      continue;
+    }
+    listKey = null;
+    if (key === 'version' && value) {
+      const version = unquote(value);
+      if (version) meta.version = version;
+    }
+  }
+  return meta;
 }
 
 export class SkillsManager {
@@ -80,6 +145,7 @@ export class SkillsManager {
         ? readAskGuide(s.filePath)
         : ({ status: 'missing', text: '' } as const);
       if (isPlugin) this.guides.set(s.name, guide);
+      const meta = readSkillMeta(s.filePath);
       return {
         name: s.name,
         description: s.description ?? '',
@@ -91,6 +157,9 @@ export class SkillsManager {
         manualOnly: s.disableModelInvocation === true,
         builtin: false,
         askGuide: isPlugin ? guide.status : 'none',
+        ...(meta.version ? { version: meta.version } : {}),
+        tags: meta.tags,
+        capabilities: meta.capabilities,
       };
     });
     this.pluginSkillNames.clear();

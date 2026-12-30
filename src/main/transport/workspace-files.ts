@@ -49,6 +49,8 @@ export class WorkspaceFiles implements ResourceAdapter {
   private roots: string[];
   /** 用户显式附加的工作区外文件：只放开这些路径的读取。 */
   private readonly allowed = new Map<string, Set<string>>();
+  /** 只读放开的目录集（技能目录）：目录内可读，越界/符号链外逃仍拒。 */
+  private readonly allowedDirs = new Map<string, Set<string>>();
 
   constructor(
     root: string,
@@ -60,6 +62,7 @@ export class WorkspaceFiles implements ResourceAdapter {
 
   forgetWorkspace(id: string): void {
     this.allowed.delete(id);
+    this.allowedDirs.delete(id);
   }
 
   /** 登记附件路径：工作区外文件只有被用户附加过才可读。 */
@@ -67,6 +70,19 @@ export class WorkspaceFiles implements ResourceAdapter {
     const allowed = this.allowed.get(workspaceId) ?? new Set<string>();
     for (const path of paths) allowed.add(resolve(path));
     this.allowed.set(workspaceId, allowed);
+  }
+
+  /** 整目录只读放开（技能目录）：替换旧集合，路径限制在目录内。 */
+  setReadDirs(workspaceId: string, dirs: readonly string[]): void {
+    this.allowedDirs.set(workspaceId, new Set(dirs.map((dir) => resolve(dir))));
+  }
+
+  /** 命中的允许目录；只认目录内路径。 */
+  private allowedDirOf(workspaceId: string, absolute: string): string | null {
+    const dirs = this.allowedDirs.get(workspaceId);
+    if (!dirs) return null;
+    for (const dir of dirs) if (isWithin(dir, absolute)) return dir;
+    return null;
   }
 
   /** 工作区切换：只换根，不重建适配器。 */
@@ -354,7 +370,13 @@ export class WorkspaceFiles implements ResourceAdapter {
       ? isWithin(scope.path, absolute) ||
         (this.sitesDir && isWithin(this.sitesDir(scope.id), absolute))
       : this.roots.some((root) => isWithin(root, absolute));
-    if (!known && !(scope && this.allowed.get(scope.id)?.has(absolute))) {
+    const allowedDir =
+      scope && access === 'read' ? this.allowedDirOf(scope.id, absolute) : null;
+    if (
+      !known &&
+      !(scope && this.allowed.get(scope.id)?.has(absolute)) &&
+      !allowedDir
+    ) {
       throw new CallFailure('denied', `路径不在工作区：${ref}`);
     }
     return absolute;
@@ -366,6 +388,35 @@ export class WorkspaceFiles implements ResourceAdapter {
     if (!scope || !isLocalRef(ref)) return;
     const path = this.pathOf(ref, access);
     if (access === 'read' && this.allowed.get(scope.id)?.has(path)) return;
+    const allowedRoot =
+      access === 'read' ? this.allowedDirOf(scope.id, path) : null;
+    if (allowedRoot) {
+      // 目录内路径：以该目录为根校验真实路径，防符号链逃到目录外。
+      const actualAllowed = await realpath(allowedRoot).catch(() => null);
+      if (!actualAllowed) {
+        throw new CallFailure('denied', `路径不在允许目录：${ref}`);
+      }
+      let current = path;
+      while (true) {
+        try {
+          const resolved = await realpath(current);
+          if (!isWithin(actualAllowed, resolved)) {
+            throw new CallFailure('denied', `路径不在允许目录：${ref}`);
+          }
+          return;
+        } catch (error) {
+          if (
+            (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+            current === dirname(current) ||
+            current === resolve(allowedRoot)
+          )
+            throw error;
+          if (await lstat(current).catch(() => null))
+            throw new CallFailure('denied', '目标链接不可用');
+          current = dirname(current);
+        }
+      }
+    }
     const sites = this.sitesDir?.(scope.id);
     const root =
       access === 'read' && sites && isWithin(sites, path) ? sites : scope.path;

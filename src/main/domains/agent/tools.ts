@@ -235,6 +235,11 @@ export class ToolSurface implements ResourceAccess {
     this.transport.allowRead(workspaceId, paths);
   }
 
+  /** 技能目录整目录只读放开：只限技能自己的目录内。 */
+  setReadDirs(workspaceId: string, dirs: readonly string[]): void {
+    this.transport.setReadDirs(workspaceId, dirs);
+  }
+
   /**
    * 打开：人看到的就是助手打开的那个页面，两种交互共用同一入口。
    * `workspaceId` 是发起会话的工作区——窗口与工作区 1:1，不能用「当前焦点窗口」猜。
