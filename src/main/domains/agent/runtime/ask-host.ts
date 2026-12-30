@@ -15,6 +15,7 @@ import type {
   AskStatus,
   PendingAsk,
 } from '../../../../shared/types.ts';
+import type { AskMetricInput } from './agent-metrics.ts';
 
 /** 默认等待上限：防止 turn 永久挂在等人上。 */
 export const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -127,6 +128,8 @@ interface Pending {
 export interface AskHostOptions {
   /** 卡片出现 / 结算后通知宿主重发快照（会话资源）。 */
   onChange: (workspaceId: string) => void;
+  /** 结构化运行事件：只含事件名、技能 id、原因与耗时，不含题干与答案。 */
+  onEvent?: (input: AskMetricInput) => void;
 }
 
 export interface AskOpenOptions {
@@ -154,6 +157,10 @@ export class AskHost {
   private seq = 0;
 
   constructor(private readonly options: AskHostOptions) {}
+
+  private emit(input: AskMetricInput): void {
+    this.options.onEvent?.(input);
+  }
 
   private muteKey(
     workspaceId: string,
@@ -218,45 +225,52 @@ export class AskHost {
     try {
       normalized = normalizeRequest(request);
     } catch {
+      this.emit({ event: 'rejected', reason: 'invalid' });
       return Promise.reject(
         new AskRejectedError('invalid', 'ask-invalid：请求无法规范化'),
       );
     }
     const problem = validateAskRequest(normalized);
     if (problem) {
+      this.emit({
+        event: 'rejected',
+        reason: 'invalid',
+        ...(options.scope?.skillId ? { skillId: options.scope.skillId } : {}),
+      });
       return Promise.reject(new AskRejectedError('invalid', problem));
     }
+    const skillId = options.scope?.skillId;
+    const reject = (reason: AskRejectReason, message: string) => {
+      this.emit({ event: 'rejected', reason, ...(skillId ? { skillId } : {}) });
+      return Promise.reject(new AskRejectedError(reason, message));
+    };
     const turnId = options.turnId;
     if (turnId) {
       this.beginTurn(workspaceId, turnId);
       const turn = this.turns.get(workspaceId);
       if (turn && turn.askCount >= 1) {
-        return Promise.reject(
-          new AskRejectedError(
-            'turn-ask-limit',
-            'ask-rejected：本轮已发起过一次提问，先用已有答案或技能默认值继续',
-          ),
+        return reject(
+          'turn-ask-limit',
+          'ask-rejected：本轮已发起过一次提问，先用已有答案或技能默认值继续',
         );
       }
     }
     if (this.byWorkspace.has(workspaceId)) {
-      return Promise.reject(
-        new AskRejectedError(
-          'pending-conflict',
-          'ask-busy：同一会话已有待答卡',
-        ),
-      );
+      return reject('pending-conflict', 'ask-busy：同一会话已有待答卡');
     }
     const skips = this.skips.get(this.muteKey(workspaceId, options.scope)) ?? 0;
     if (skips >= ASK_SKIP_LIMIT) {
-      return Promise.reject(
-        new AskRejectedError(
-          'muted',
-          `ask-muted：该域本轮已连续跳过 ${skips} 次，改用技能默认值`,
-        ),
+      return reject(
+        'muted',
+        `ask-muted：该域本轮已连续跳过 ${skips} 次，改用技能默认值`,
       );
     }
     if (options.signal?.aborted) {
+      this.emit({
+        event: 'cancelled',
+        ...(skillId ? { skillId } : {}),
+        waitMs: 0,
+      });
       return Promise.resolve({ status: 'cancelled', answers: [] });
     }
     const id = `ask-${workspaceId}-${++this.seq}`;
@@ -293,6 +307,10 @@ export class AskHost {
         const turn = this.turns.get(workspaceId);
         if (turn) turn.askCount += 1;
       }
+      this.emit({
+        event: 'opened',
+        ...(skillId ? { skillId } : {}),
+      });
       this.options.onChange(workspaceId);
     });
   }
@@ -363,6 +381,11 @@ export class AskHost {
     } else if (status === 'answered') {
       this.skips.delete(key);
     }
+    this.emit({
+      event: status,
+      ...(entry.scope.skillId ? { skillId: entry.scope.skillId } : {}),
+      waitMs: Math.max(0, Date.now() - entry.createdAt),
+    });
     this.options.onChange(entry.workspaceId);
     entry.resolve({ status, answers });
   }

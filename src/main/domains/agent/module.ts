@@ -75,6 +75,8 @@ import {
   AskRejectedError,
   validateAskRequest,
 } from './runtime/ask-host.ts';
+import { AskMetrics, SkillMetrics } from './runtime/agent-metrics.ts';
+import { renderSkillPromptContexts } from './runtime/harness/skills.ts';
 import {
   PermissionHost,
   type PermissionOpenInput,
@@ -163,10 +165,21 @@ export class AgentModule implements DomainModule {
     const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
     if (id) this.permissions.cancel(id);
   }
+  /** Skill / Ask 运行指标：只存计数与耗时，对外走只读资源。 */
+  private readonly askMetrics = new AskMetrics();
+  private readonly skillMetrics = new SkillMetrics();
   /** Ask Card：待答卡与结算（一次一卡、fail-closed）。 */
   private readonly asks = new AskHost({
     onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
+    onEvent: (input) => {
+      this.askMetrics.record(input);
+      this.publishMetrics();
+    },
   });
+
+  private publishMetrics(): void {
+    this.registry?.domainOf('agent')?.resourceOf('runtimeMetrics')?.publish();
+  }
   /** 命令授权卡：与 Ask Card 分开，只确认执行。 */
   private readonly permissions = new PermissionHost({
     onChange: (workspaceId) => this.sessionResources?.publish(workspaceId),
@@ -461,8 +474,21 @@ export class AgentModule implements DomainModule {
     request: AskRequest,
     options: { signal?: AbortSignal; sessionKey?: string } = {},
   ): Promise<AskAnswer> {
+    const rejected = (
+      reason: 'invalid' | 'not-allowed',
+      message: string,
+      skillId?: string | null,
+    ): AskRejectedError => {
+      this.askMetrics.record({
+        event: 'rejected',
+        reason,
+        ...(skillId ? { skillId } : {}),
+      });
+      this.publishMetrics();
+      return new AskRejectedError(reason, message);
+    };
     const problem = validateAskRequest(request);
-    if (problem) throw new AskRejectedError('invalid', problem);
+    if (problem) throw rejected('invalid', problem);
     const skills = this.app?.skillsFor(workspaceId);
     const about = request.about;
     const domain = about?.domain;
@@ -470,30 +496,32 @@ export class AgentModule implements DomainModule {
     if (about?.skill) {
       skill = about.skill;
       if (!skills?.isVisible(skill)) {
-        throw new AskRejectedError(
+        throw rejected(
           'not-allowed',
           `ask-not-allowed：技能 ${skill} 未激活或不存在`,
+          skill,
         );
       }
     } else if (domain) {
       skill = skills?.skillOfDomain(domain) ?? null;
       if (!skill) {
-        throw new AskRejectedError(
+        throw rejected(
           'not-allowed',
           `ask-not-allowed：插件 ${domain} 没有已激活的技能`,
         );
       }
     } else {
-      throw new AskRejectedError(
+      throw rejected(
         'not-allowed',
         'ask-not-allowed：缺少 about.skill 或 about.domain',
       );
     }
     const guide = skill ? skills?.askGuideOf(skill) : null;
     if (!guide || guide.status !== 'ok') {
-      throw new AskRejectedError(
+      throw rejected(
         'not-allowed',
         `ask-not-allowed：技能 ${skill} 缺少「提问建议」节`,
+        skill,
       );
     }
     const turnId = options.sessionKey
@@ -652,10 +680,34 @@ export class AgentModule implements DomainModule {
     ) {
       return;
     }
-    await applyActiveSkills(this.skills, next, {
-      host: () => this.host(),
-      onChanged: () => this.cancelSkillPermissions(),
-    });
+    const started = Date.now();
+    const nextSet = new Set(next);
+    try {
+      await applyActiveSkills(this.skills, next, {
+        host: () => this.host(),
+        onChanged: () => this.cancelSkillPermissions(),
+      });
+    } catch (error) {
+      this.skillMetrics.record({ event: 'activation_failed' });
+      this.publishMetrics();
+      throw error;
+    }
+    const durationMs = Date.now() - started;
+    for (const name of nextSet) {
+      if (!current.has(name)) {
+        this.skillMetrics.record({
+          event: 'activated',
+          skillId: name,
+          durationMs,
+        });
+      }
+    }
+    for (const name of current) {
+      if (!nextSet.has(name)) {
+        this.skillMetrics.record({ event: 'deactivated', skillId: name });
+      }
+    }
+    this.publishMetrics();
     this.registry?.domainOf('agent')?.resourceOf('skills')?.publish();
   }
 
@@ -771,6 +823,25 @@ export class AgentModule implements DomainModule {
       () => this.host(),
       () => this.cancelSkillPermissions(),
     );
+    const metricsResource = registry.define('agent').resource('runtimeMetrics');
+    metricsResource.snapshot(() => ({
+      ask: this.askMetrics.snapshot(),
+      skills: this.skillMetrics.snapshot(),
+    }));
+    metricsResource.command('reset', {
+      summary: '重置 Skill / Ask 运行指标',
+      args: {},
+      agentExposed: false,
+      run: () => {
+        this.askMetrics.reset();
+        this.skillMetrics.reset();
+        metricsResource.publish();
+        return {
+          ask: this.askMetrics.snapshot(),
+          skills: this.skillMetrics.snapshot(),
+        };
+      },
+    });
     defineCommandGrantsResource(registry, this.commandGrants);
     defineToolsResource(registry, this.tools);
     definePromptsResource(registry, this.prompts, () => this.host());
@@ -1227,6 +1298,7 @@ export class AgentModule implements DomainModule {
     if (!app) return;
     const id = callingWorkspace()?.id ?? this.currentWorkspaceId;
     if (!id) return;
+    const started = Date.now();
     this.skills.catalog = app
       .skillsFor(id)
       .getSkillInfos()
@@ -1254,6 +1326,25 @@ export class AgentModule implements DomainModule {
       ),
     );
     this.skills.sources = this.plugins?.skillSources(id) ?? [];
+    const manager = app.skillsFor(id);
+    this.skillMetrics.record({
+      event: 'resource_loaded',
+      durationMs: Date.now() - started,
+    });
+    const failed = manager
+      .getDiagnostics()
+      .filter((row) => row.type === 'error').length;
+    if (failed > 0) {
+      for (let index = 0; index < failed; index += 1) {
+        this.skillMetrics.record({
+          event: 'resource_load_failed',
+          failureCode: 'diagnostics',
+        });
+      }
+    }
+    this.skillMetrics.recordPromptContextChars(
+      renderSkillPromptContexts(manager.promptContexts()).length,
+    );
     this.applyDefaultSkills();
     this.registry?.define('agent').resource('skills').publish();
   }

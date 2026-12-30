@@ -373,3 +373,61 @@ test('disposeWorkspace：清理待答卡、跳过计数与 Turn State', async ()
   hostInstance.answer('ws', { id: card.id, status: 'answered', answers: [] });
   assert.equal((await again).status, 'answered');
 });
+
+test('运行事件：只记事件名、技能 id、原因与耗时，不记题干答案', async () => {
+  const events: Array<{
+    event: string;
+    skillId?: string;
+    reason?: string;
+    waitMs?: number;
+  }> = [];
+  const hostInstance = new AskHost({
+    onChange: () => {},
+    onEvent: (input) => events.push(input),
+  });
+
+  // 打开 → skipped（计数进 skillId 分桶）。
+  const first = hostInstance.open('ws', request(), {
+    turnId: 't1',
+    scope: { skillId: 'demo' },
+  });
+  const card = hostInstance.pendingOf('ws')!;
+  hostInstance.answer('ws', { id: card.id, status: 'skipped', answers: [] });
+  await first;
+
+  // Turn 限制拒绝 → rejected(turn-ask-limit)。
+  await assert.rejects(
+    hostInstance.open('ws', request(), {
+      turnId: 't1',
+      scope: { skillId: 'demo' },
+    }),
+    (error) => reasonOf(error) === 'turn-ask-limit',
+  );
+
+  // 校验失败 → rejected(invalid)，不创建待答卡。
+  await assert.rejects(
+    hostInstance.open(
+      'ws',
+      { ...request(), timeoutMs: 0 },
+      {
+        scope: { skillId: 'demo' },
+      },
+    ),
+    (error) => reasonOf(error) === 'invalid',
+  );
+
+  assert.deepEqual(
+    events.map((entry) => entry.event),
+    ['opened', 'skipped', 'rejected', 'rejected'],
+  );
+  assert.equal(events[0]?.skillId, 'demo');
+  assert.equal(events[1]?.skillId, 'demo');
+  assert.equal(events[2]?.reason, 'turn-ask-limit');
+  assert.equal(events[3]?.reason, 'invalid');
+  assert.equal(typeof events[1]?.waitMs, 'number');
+  assert.equal(
+    JSON.stringify(events).includes('分析范围'),
+    false,
+    '指标不得包含题干等业务内容',
+  );
+});

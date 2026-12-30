@@ -87,5 +87,24 @@ export default defineCase({
       return result.ok === false;
     });
     if (!rejected) throw new Error('应答不存在的待答卡应当失败');
+
+    // 5. 运行指标可读：Skill / Ask 结构化计数（不记题干与答案）。
+    const metrics = await ctx.evaluate(async () => {
+      const state = (await window.workStudio.subscribe(
+        'agent',
+        'runtimeMetrics',
+      )) as {
+        ask?: { opened?: number; rejected?: number };
+        skills?: { events?: { resource_loaded?: number } };
+      } | null;
+      return Boolean(
+        state?.ask &&
+        typeof state.ask.opened === 'number' &&
+        typeof state.ask.rejected === 'number' &&
+        state.skills?.events &&
+        typeof state.skills.events.resource_loaded === 'number',
+      );
+    });
+    if (!metrics) throw new Error('运行指标快照缺少 ask / skills 计数');
   },
 });
