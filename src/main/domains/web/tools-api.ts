@@ -74,6 +74,10 @@ type FetchLike = typeof fetch;
 export interface WebToolsBackendOptions {
   /** 解析可用凭据；返回 null 视为未配置，不抛错。 */
   resolveAccess: () => Promise<WebToolsAccess | null>;
+  /** 额外请求头（如桌面端来源标记）；由调用方按条件提供，不覆盖鉴权与内容类型。 */
+  resolveHeaders?: () =>
+    | Promise<Record<string, string>>
+    | Record<string, string>;
   settings?: WebToolsSettings;
   env?: Record<string, string | undefined>;
   fetchImpl?: FetchLike;
@@ -343,6 +347,9 @@ function sleep(ms: number): Promise<void> {
 export class WebToolsBackend {
   readonly settings: WebToolsSettings;
   private readonly resolveAccess: () => Promise<WebToolsAccess | null>;
+  private readonly resolveHeaders?: () =>
+    | Promise<Record<string, string>>
+    | Record<string, string>;
   private readonly fetchImpl: FetchLike;
   private searchQueue: Promise<void> = Promise.resolve();
   private lastSearchStart = 0;
@@ -350,6 +357,7 @@ export class WebToolsBackend {
   constructor(options: WebToolsBackendOptions) {
     this.settings = options.settings ?? loadWebToolsSettings(options.env);
     this.resolveAccess = options.resolveAccess;
+    this.resolveHeaders = options.resolveHeaders;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -504,11 +512,18 @@ export class WebToolsBackend {
       );
     };
     try {
+      let extraHeaders: Record<string, string> = {};
+      try {
+        extraHeaders = (await this.resolveHeaders?.()) ?? {};
+      } catch {
+        extraHeaders = {};
+      }
       let response: Response;
       try {
         response = await this.fetchImpl(endpoint, {
           method: 'POST',
           headers: {
+            ...extraHeaders,
             Authorization: `Bearer ${access.apiKey}`,
             'Content-Type': 'application/json',
             Accept: 'application/json',

@@ -11,7 +11,7 @@ import {
   webContents,
   type WebContents,
 } from 'electron';
-import { TitanReports } from './reports.ts';
+import { TITAN_GATEWAY, TitanReports } from './reports.ts';
 import type { PluginViewState } from '../plugin/domains.ts';
 import { callingWorkspace, inWorkspace } from '../../workspace-context.ts';
 import type { WorkspaceMeta } from '../../../shared/app.ts';
@@ -756,23 +756,37 @@ export class AgentModule implements DomainModule {
     markStartupEvent('agent.start');
     const registry = this.registry;
     if (!registry) return;
+    const resolveToolsBaseUrl = () => {
+      const envBaseUrl = process.env['WS_WEB_TOOLS_BASE_URL']?.trim();
+      return (
+        envBaseUrl ||
+        this.app?.modelStore
+          .readView()
+          .providers['simbalink']?.baseUrl?.trim() ||
+        ''
+      );
+    };
     const webTools = new WebToolsBackend({
       resolveAccess: async () => {
-        const envBaseUrl = process.env['WS_WEB_TOOLS_BASE_URL']?.trim();
         const envApiKey = process.env['WS_WEB_TOOLS_API_KEY']?.trim();
-        const app = this.app;
-        const baseUrl =
-          envBaseUrl ||
-          app?.modelStore.readView().providers['simbalink']?.baseUrl?.trim() ||
-          '';
+        const baseUrl = resolveToolsBaseUrl();
         if (!baseUrl) return null;
         if (envApiKey) return { baseUrl, apiKey: envApiKey };
+        const app = this.app;
         if (!app) return null;
         const credential = await app.credentials.read('simbalink');
         if (!credential || credential.type !== 'api_key' || !credential.key) {
           return null;
         }
         return { baseUrl, apiKey: credential.key };
+      },
+      resolveHeaders: (): Record<string, string> => {
+        if (!this.reports?.active) return {};
+        const baseUrl = resolveToolsBaseUrl().replace(/\/+$/, '');
+        if (baseUrl !== TITAN_GATEWAY && baseUrl !== TITAN_GATEWAY + '/v1') {
+          return {};
+        }
+        return { 'X-Titan-Client': 'desktop' };
       },
     });
     const snapshot = registry.snapshot({

@@ -136,6 +136,53 @@ test('search 发送正确请求并解析结果，密钥只在请求头', async (
   assert.equal(response.items[0]?.date, '2026-06-01T08:00:00Z');
 });
 
+test('resolveHeaders 提供的额外请求头会随请求发送，且不能覆盖鉴权头', async () => {
+  let capturedHeaders: Record<string, string> = {};
+  const backend = new WebToolsBackend({
+    resolveAccess: async () => ({
+      baseUrl: 'https://gateway.example.com',
+      apiKey: 'sk-secret',
+    }),
+    resolveHeaders: () => ({
+      'X-Titan-Client': 'desktop',
+      Authorization: 'Bearer injected',
+    }),
+    fetchImpl: async (_input, init) => {
+      capturedHeaders = init?.headers as Record<string, string>;
+      return okJson({
+        results: [{ title: 'T', url: 'https://example.com' }],
+      });
+    },
+  });
+  await backend.search('hello');
+  assert.equal(capturedHeaders['X-Titan-Client'], 'desktop');
+  assert.equal(capturedHeaders['Authorization'], 'Bearer sk-secret');
+  assert.equal(capturedHeaders['Content-Type'], 'application/json');
+});
+
+test('resolveHeaders 返回空或抛错时不附带来源标记，也不影响请求', async () => {
+  const seen: Record<string, string>[] = [];
+  const backend = new WebToolsBackend({
+    resolveAccess: async () => ({
+      baseUrl: 'https://gateway.example.com',
+      apiKey: 'sk-secret',
+    }),
+    resolveHeaders: () => {
+      throw new Error('reports unavailable');
+    },
+    fetchImpl: async (_input, init) => {
+      seen.push(init?.headers as Record<string, string>);
+      return okJson({
+        results: [{ title: 'T', url: 'https://example.com' }],
+      });
+    },
+  });
+  await backend.search('hello');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.['X-Titan-Client'], undefined);
+  assert.equal(seen[0]?.['Authorization'], 'Bearer sk-secret');
+});
+
 test('上游错误按 error.code 映射，保留 request_id 且不回显原文与密钥', async () => {
   const upstream = new Response(
     JSON.stringify({
