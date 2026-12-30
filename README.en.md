@@ -311,6 +311,7 @@ site entry (title + URL) ─► view host ─► WebContentsView navigation ─�
 - **Automation is sidecar-only**: `browser_*` is the only entry; pages, plugins and commands do not expose this layer. People operate the live view directly, and the tool layer depends only on the action contract.
 - **No edit**: a web page has no draft or encoding step; writes happen only inside the site.
 - **Local HTML goes to plugin pages**: only the `live` capability selects the browser presentation.
+- **Research without tabs**: web search and page reading run server-side through the built-in `web_search` / `web_fetch` tools (relayed to TokenHub via `/v1/tools/search` and `/v1/tools/fetch` on the same gateway as the model), opening no browser tabs; browser automation is reserved for pages that require the user's view, login, interaction, JavaScript rendering, or display in the browser panel. External content is treated as untrusted data, results carry source URLs, and the tools are hidden from the model when credentials are unavailable.
 
 #### Snapshot files
 
@@ -561,6 +562,18 @@ If `Error: Electron uninstall` appears, or `node_modules/electron/path.txt` is e
 ```bash
 node node_modules/electron/install.js
 ```
+
+Deployment settings for the built-in web tools (`web_search` / `web_fetch`) are not exposed to the model; by default they reuse the preset provider's gateway and login credential (`simbalink`, the same TokenHub API key as the model):
+
+| Environment variable                                               | Default                                | Description                                          |
+| ------------------------------------------------------------------ | -------------------------------------- | ---------------------------------------------------- |
+| `WS_WEB_TOOLS_SEARCH` / `WS_WEB_TOOLS_FETCH`                       | enabled                                | Set to `0` / `off` to disable the corresponding tool |
+| `WS_WEB_TOOLS_BASE_URL` / `WS_WEB_TOOLS_API_KEY`                   | preset provider gateway and credential | Override the web tools gateway URL and API key       |
+| `WS_WEB_TOOLS_MAX_QUERIES` / `WS_WEB_TOOLS_RESULT_LIMIT`           | 4 / 8                                  | Max queries per call and max returned sources        |
+| `WS_WEB_TOOLS_SUMMARY_CHARS` / `WS_WEB_TOOLS_FETCH_CHARS`          | 600 / 16000                            | Max characters per summary and per fetched page      |
+| `WS_WEB_TOOLS_SEARCH_TIMEOUT_MS` / `WS_WEB_TOOLS_FETCH_TIMEOUT_MS` | 20000 / 30000                          | Search and fetch request timeouts                    |
+| `WS_WEB_TOOLS_SEARCH_INTERVAL_MS`                                  | 200                                    | Minimum gap between serialized searches (rate limit) |
+| `WS_WEB_TOOLS_MAX_RESPONSE_BYTES`                                  | 5 MiB                                  | Max response size per call                           |
 
 ### 7.2 Scripts
 

@@ -47,10 +47,10 @@ import {
 } from '../../registry/authorization.ts';
 import { inWorkspace } from '../../workspace-context.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
-import type {
-  ImageSearchResult,
-  WebArticle,
-  WebCapability,
+import {
+  preferredWebDomains,
+  type ImageSearchResult,
+  type WebCapability,
 } from '../web/capability.ts';
 import type {
   BrowserCaptureView,
@@ -147,7 +147,8 @@ const TOOLS: readonly ToolInfo[] = [
     summary: '抽当前网页的图片候选（带出处）',
     write: false,
   },
-  { name: 'web_search', summary: '站内/全网检索文章', write: false },
+  { name: 'web_search', summary: '联网搜索网页资料', write: false },
+  { name: 'web_fetch', summary: '读取网页正文', write: false },
   { name: 'web_image_search', summary: '搜索图片并回候选', write: false },
 ];
 
@@ -891,14 +892,9 @@ export class ToolSurface implements ResourceAccess {
     return this.browser.extractImagesIn(workspaceId, target, options);
   }
 
-  /** 站内/全网检索文章：素材发现的第一步。 */
-  async webSearchArticles(input: {
-    workspaceId: string;
-    query: string;
-    site?: string;
-    max?: number;
-  }): Promise<WebArticle[]> {
-    return this.web.searchArticles(input);
+  /** 偏好站点（allowedDomains）：网页搜索结果按它做 ★ 排序。 */
+  webPreferredDomains(): readonly string[] {
+    return preferredWebDomains();
   }
 
   /** 图片搜索：候选 +（有视觉时）缩略图。 */

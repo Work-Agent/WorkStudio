@@ -148,7 +148,9 @@ export function conversationActivity(
       } else if (block.toolName.startsWith('browser_')) {
         progress = '正在浏览网页…';
       } else if (block.toolName === 'web_search') {
-        progress = '正在查找网页…';
+        progress = '正在搜索网页…';
+      } else if (block.toolName === 'web_fetch') {
+        progress = '正在读取网页…';
       }
     }
   }

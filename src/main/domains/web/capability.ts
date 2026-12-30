@@ -72,6 +72,11 @@ export function configureWebSearch(provider: () => WebSearchPreferences): void {
   webSearchSettings = provider;
 }
 
+/** 当前偏好站点（allowedDomains）：网页搜索用它们做 ★ 排序权重。 */
+export function preferredWebDomains(): readonly string[] {
+  return webSearchSettings().allowedDomains;
+}
+
 /** 搜索引擎：模板来自偏好；环境变量优先，便于临时切到内网搜索。 */
 function searchUrl(
   kind: 'image' | 'web',

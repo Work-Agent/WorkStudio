@@ -310,6 +310,7 @@ sites/<domain>/*.md（已是 Markdown）─► 站点集合：域 → 逻辑路�
 - **自动化只给侧车**：`browser_*` 是唯一入口，页面、插件、命令都不暴露这层能力；人直接操作实时视图，工具层只依赖操作型契约。
 - **没有 edit**：网页没有草稿与编码环节，写入只发生在站点内部。
 - **本地 HTML 走插件页面**：只有 `live` 能力才选择浏览器表现层。
+- **调研不占标签**：联网搜索与网页正文读取由内置 `web_search` / `web_fetch` 在服务端完成（经模型同一中转网关的 `/v1/tools/search`、`/v1/tools/fetch` 转发到 TokenHub），不新开浏览器标签；浏览器自动化只用于需要用户看见、登录、交互、必须 JS 渲染或要在浏览器面板展示的页面。外部内容按不可信数据处理，结果附来源 URL，凭据不可用时工具对模型隐藏。
 
 #### 快照文件
 
@@ -560,6 +561,18 @@ export https_proxy=http://127.0.0.1:7890 ELECTRON_GET_USE_PROXY=true   # 代理
 ```bash
 node node_modules/electron/install.js
 ```
+
+内置网页工具（`web_search` / `web_fetch`）的部署级配置，不向模型暴露；不配置时沿用预置供应商的网关与登录凭据（`simbalink`，TokenHub API Key 与模型共用）：
+
+| 环境变量                                                           | 默认                 | 说明                           |
+| ------------------------------------------------------------------ | -------------------- | ------------------------------ |
+| `WS_WEB_TOOLS_SEARCH` / `WS_WEB_TOOLS_FETCH`                       | 开启                 | 设为 `0` / `off` 关闭对应工具  |
+| `WS_WEB_TOOLS_BASE_URL` / `WS_WEB_TOOLS_API_KEY`                   | 预置供应商网关与凭据 | 覆盖网页工具网关地址与 API Key |
+| `WS_WEB_TOOLS_MAX_QUERIES` / `WS_WEB_TOOLS_RESULT_LIMIT`           | 4 / 8                | 单次查询词上限与返回来源上限   |
+| `WS_WEB_TOOLS_SUMMARY_CHARS` / `WS_WEB_TOOLS_FETCH_CHARS`          | 600 / 16000          | 单条摘要与网页正文截断字符数   |
+| `WS_WEB_TOOLS_SEARCH_TIMEOUT_MS` / `WS_WEB_TOOLS_FETCH_TIMEOUT_MS` | 20000 / 30000        | 搜索与抓取请求超时             |
+| `WS_WEB_TOOLS_SEARCH_INTERVAL_MS`                                  | 200                  | 搜索串行最小间隔（限速）       |
+| `WS_WEB_TOOLS_MAX_RESPONSE_BYTES`                                  | 5 MiB                | 单次响应大小上限               |
 
 ### 7.2 常用脚本
 

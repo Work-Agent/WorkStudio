@@ -88,6 +88,7 @@ import { SessionListCoordinator } from './runtime/session-list-coordinator.ts';
 import { buildSessionTrace, traceRevision } from './runtime/session-trace.ts';
 import { PiPackageService } from './runtime/package-service.ts';
 import { createAgentToolsExtension } from './runtime/tools-extension.ts';
+import { WebToolsBackend } from '../web/tools-api.ts';
 import {
   applyActiveSkills,
   createExtensionsState,
@@ -755,6 +756,25 @@ export class AgentModule implements DomainModule {
     markStartupEvent('agent.start');
     const registry = this.registry;
     if (!registry) return;
+    const webTools = new WebToolsBackend({
+      resolveAccess: async () => {
+        const envBaseUrl = process.env['WS_WEB_TOOLS_BASE_URL']?.trim();
+        const envApiKey = process.env['WS_WEB_TOOLS_API_KEY']?.trim();
+        const app = this.app;
+        const baseUrl =
+          envBaseUrl ||
+          app?.modelStore.readView().providers['simbalink']?.baseUrl?.trim() ||
+          '';
+        if (!baseUrl) return null;
+        if (envApiKey) return { baseUrl, apiKey: envApiKey };
+        if (!app) return null;
+        const credential = await app.credentials.read('simbalink');
+        if (!credential || credential.type !== 'api_key' || !credential.key) {
+          return null;
+        }
+        return { baseUrl, apiKey: credential.key };
+      },
+    });
     const snapshot = registry.snapshot({
       domain: 'workspace',
       resource: 'registry',
@@ -792,6 +812,7 @@ export class AgentModule implements DomainModule {
               step.label = label;
               this.sessionResources?.publish(workspaceId, session);
             },
+            webTools,
           ),
           createTurnContextExtension(turnContext),
         ],
