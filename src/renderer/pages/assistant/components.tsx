@@ -553,10 +553,13 @@ function AssistantFileCards({
     ? registry.current.path.replace(/\\/g, '/').replace(/\/+$/, '')
     : null;
   const infos = useFileInfos(files.map((file) => file.ref));
+  // 目录不是交付物：模型偶尔把工作区根目录或文件夹写进文件指引，不展示空卡片。
+  const visible = files.filter((file) => infos[file.ref]?.isDirectory !== true);
+  if (visible.length === 0) return null;
   return (
     // 卡片固定 300px：一行最多两张，面板变窄时自动折成单列。
     <div className="flex max-w-[608px] flex-wrap gap-2">
-      {files.map((file) => (
+      {visible.map((file) => (
         <GeneratedFileCard
           key={file.ref}
           file={file}

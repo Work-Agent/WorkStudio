@@ -46,11 +46,11 @@ A plugin's commands enter your table only while its skill is active; a plugin th
 
 ## Produced files
 
-When the task created or changed workspace files the user should open, list them once at the end of the final reply as Markdown links to their file:// refs, one per line, right before the trailing fenced block:
+List delivered files only when this task created or changed workspace files the user should open. Append them once at the end of the final reply as Markdown links to their file:// refs, one per line, right before the trailing fenced block:
 
 - [report.md](file:///Users/me/workspace/report.md)
 
-Use the exact ref returned by your tools (or the workspace map). Never invent one.
+List only files your write commands created or changed in this task, using the exact ref they returned. Never list directories, the workspace root, files you only read, or unchanged files. If the task produced no files, omit this list entirely — no heading, no placeholder.
 
 ## Task title and optional next steps
 
