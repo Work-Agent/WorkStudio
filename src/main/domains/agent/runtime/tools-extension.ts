@@ -179,7 +179,7 @@ export function createAgentToolsExtension(
       name: 'ask',
       label: '选项式提问',
       description:
-        'Ask the user a small set of multiple-choice questions and wait for the answer. Only use this when the active skill has a 「提问建议」 section, the information cannot be discovered with ls / read / ws --help, and the answer changes command input. At most one card per turn, at most 4 questions, 2-6 options each. Never fabricate an answer when the user skips or delegates.',
+        'Show a multiple-choice card in the conversation and wait for the user answer. Only ask when the active skill allows it and the answer changes command input. At most 4 questions, 2–6 options each, one card per turn. Returns AskAnswer (answered | skipped | delegated | cancelled | timeout), or a rejected result (reason: invalid | not-allowed | turn-ask-limit | pending-conflict | muted) when the call was refused. Never fabricate an answer when the user skips or delegates.',
       parameters: Type.Object({
         about: Type.Optional(
           Type.Object({

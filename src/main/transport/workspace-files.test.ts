@@ -100,3 +100,27 @@ test('技能目录 allowlist：目录内可读，越界与符号链接外逃仍�
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('技能目录读取上限：超过 1MB 的资源直接省略', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'ws-files-'));
+  try {
+    const workspace = join(base, 'workspace');
+    const skillDir = join(base, 'plugin-data', 'skills', 'demo');
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(skillDir, { recursive: true });
+    const big = join(skillDir, 'references', 'big.md');
+    mkdirSync(join(skillDir, 'references'), { recursive: true });
+    writeFileSync(big, 'a'.repeat(1024 * 1024 + 16), 'utf-8');
+    const files = new WorkspaceFiles(workspace);
+    files.setReadDirs('ws', [skillDir]);
+    await withWorkspace(workspace, async () => {
+      const items = await files.read(pathToFileURL(big).toString());
+      assert.equal(items.length, 1);
+      assert.equal(items[0]?.truncated, true);
+      assert.match(String(items[0]?.note ?? ''), /技能资源超过/);
+      assert.equal(items[0]?.text, undefined);
+    });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});

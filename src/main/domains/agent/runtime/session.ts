@@ -22,6 +22,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { ResourceRoot } from '../../../transport/resource.ts';
 import type { SkillsManager } from './harness/skills.ts';
+import { renderSkillPromptContexts } from './harness/skills.ts';
 
 /** 会话上下文里的资源地图文件名；虚拟文件，不落盘。 */
 const RESOURCE_MAP_FILE = 'AGENTS.md';
@@ -119,12 +120,13 @@ export class AgentSession {
             })),
           };
         },
-        appendSystemPromptOverride: (base) => [
-          ...input.skills.filterAppendSystemPrompt(base),
-          // 技能「提问建议」进上下文：提问授权与选项语义只在这里，
-          // 不依赖模型去读技能文件（技能目录在工作区外）。
-          ...input.skills.askGuideBlocks(),
-        ],
+        appendSystemPromptOverride: (base) => {
+          // 结构化 Skill 上下文：只列可见技能与其提问策略入口（不再注入全文、不再用标题正则切分）。
+          const block = renderSkillPromptContexts(
+            input.skills.promptContexts(),
+          );
+          return block ? [...base, block] : [...base];
+        },
         agentsFilesOverride: () => ({
           agentsFiles: [
             {

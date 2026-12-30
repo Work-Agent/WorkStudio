@@ -42,6 +42,8 @@ import type {
 
 const MAX_ITEMS = 500;
 const MAX_GREP_BYTES = 4 * 1024 * 1024;
+/** 技能目录等只读放开目录的单次读取上限：超长资源直接省略，避免把上下文挤爆。 */
+const MAX_ALLOWED_DIR_READ_BYTES = 1024 * 1024;
 
 export class WorkspaceFiles implements ResourceAdapter {
   private root: string;
@@ -247,6 +249,19 @@ export class WorkspaceFiles implements ResourceAdapter {
     const info = await stat(path).catch(() => null);
     if (!info?.isFile())
       throw new CallFailure('not_found', `文件不存在：${ref}`);
+    const scope = callingWorkspace();
+    const allowedDir = scope ? this.allowedDirOf(scope.id, path) : null;
+    if (allowedDir && info.size > MAX_ALLOWED_DIR_READ_BYTES) {
+      return [
+        {
+          locator: ref,
+          title: basename(path),
+          bytes: info.size,
+          truncated: true,
+          note: `技能资源超过 ${Math.round(MAX_ALLOWED_DIR_READ_BYTES / 1024)}KB，已省略内容`,
+        },
+      ];
+    }
     const bytes = await readFile(path);
     // 图像不走文本解码：PNG 被当 utf-8 切片是有损的，这里先认字节。
     const mime = imageMimeOf(bytes);

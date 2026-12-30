@@ -5,16 +5,13 @@
  *   插件技能只有被选中才注入；非插件（内置）技能始终注入；disabled 一律剔除。
  */
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import type {
   ResourceDiagnostic,
   Skill,
 } from '@earendil-works/pi-coding-agent';
 import type { AskGuideStatus } from '../../../../../shared/types.ts';
-import {
-  readAskGuide,
-  renderAskGuideBlock,
-  type AskGuide,
-} from './ask-guide.ts';
+import { readAskGuide, type AskGuide } from './ask-guide.ts';
 
 export interface SkillInfoView {
   name: string;
@@ -208,25 +205,36 @@ export class SkillsManager {
   }
 
   /**
-   * 提问建议进系统提示：只注入生效中、且带该节的插件技能。
-   * 不依赖 `read` 技能文件（技能目录在工作区外，读工具够不到）。
+   * 结构化技能上下文：只列当前可见技能，逐技能给出提问策略入口与授权状态。
+   *
+   * 不注入「提问建议」全文：正文与参考资料由模型按需 read（技能目录已允许）。
    */
-  askGuideBlocks(): string[] {
-    const blocks: string[] = [];
+  promptContexts(): SkillPromptContext[] {
+    const contexts: SkillPromptContext[] = [];
     for (const info of this.infos) {
       if (!this.isVisible(info.name)) continue;
-      const guide = this.guides.get(info.name);
-      if (!guide || guide.status !== 'ok' || !guide.text) continue;
-      blocks.push(renderAskGuideBlock(info.name, guide));
+      const isPlugin = info.pluginId !== 'builtin';
+      const guide = isPlugin ? this.guides.get(info.name) : undefined;
+      const askPolicy: SkillPromptContext['askPolicy'] = !isPlugin
+        ? 'none'
+        : guide?.status === 'ok'
+          ? 'available'
+          : 'forbidden';
+      const content =
+        askPolicy === 'available'
+          ? '提问授权：可用。调用 ask 前用 read 读该技能文件的「## 提问建议」节，遵守其中的条件、默认值与不要问清单。'
+          : askPolicy === 'forbidden'
+            ? '提问授权：禁止（缺少「## 提问建议」节，ask 会被拒）；缺参数改用技能默认值并在回复里说明。'
+            : '非插件技能不参与提问授权：不要以它为 about 调用 ask。';
+      contexts.push({
+        skillId: info.name,
+        version: info.version ?? '',
+        path: info.path ? pathToFileURL(info.path).href : '',
+        askPolicy,
+        content,
+      });
     }
-    return blocks;
-  }
-
-  /** 插件技能按需注入；内置技能保持官方默认。 */
-  filterAppendSystemPrompt(base: string[]): string[] {
-    return base
-      .map((block) => this.filterBlock(block))
-      .filter((block): block is string => Boolean(block));
+    return contexts;
   }
 
   /** 技能是否进入当前会话：disabled 一律剔除；插件技能必须已被选中。 */
@@ -247,16 +255,30 @@ export class SkillsManager {
       diagnostics,
     };
   }
+}
 
-  private filterBlock(block: string): string {
-    const sections = block.split(/(?=## Skill: |### |## )/).filter(Boolean);
-    if (sections.length <= 1) return block;
-    const kept = sections.filter((section) => {
-      const match = section.match(/^##+ .*?\b([\w-]+)\b/);
-      const name = match?.[1];
-      if (!name || !this.pluginSkillNames.has(name)) return true;
-      return this.active.has(name);
-    });
-    return kept.join('');
+/** 结构化技能 Prompt 上下文：Runtime 按技能 id 生成，不再用标题正则切分。 */
+export interface SkillPromptContext {
+  skillId: string;
+  version: string;
+  path: string;
+  askPolicy: 'available' | 'forbidden' | 'none';
+  content: string;
+}
+
+/** 把结构化上下文渲染为系统提示的一段（无可见技能时返回空串）。 */
+export function renderSkillPromptContexts(
+  contexts: readonly SkillPromptContext[],
+): string {
+  if (contexts.length === 0) return '';
+  const lines = ['## 激活技能与提问策略', ''];
+  for (const context of contexts) {
+    lines.push(
+      `### 技能 ${context.skillId}${context.version ? `（v${context.version}）` : ''}`,
+    );
+    if (context.path) lines.push(`位置：${context.path}`);
+    lines.push(context.content);
+    lines.push('');
   }
+  return lines.join('\n').trimEnd();
 }
