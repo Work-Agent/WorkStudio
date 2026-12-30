@@ -155,6 +155,9 @@ export interface ClickOutcome {
 
 type Rect = { x: number; y: number; width: number; height: number };
 
+export type ZoomAction = 'in' | 'out' | 'reset';
+type ZoomTarget = 'shell' | 'view' | 'logs';
+
 /** 首屏结束后再观望一会儿：SPA 常在首屏之后才跳去统一登录页。 */
 const REDIRECT_GRACE_MS = 600;
 
@@ -246,6 +249,10 @@ export class ShellHost {
   /** 业务主动关窗（移除工作区 / 退出清理）：不走收进托盘。 */
   private readonly closingWindows = new WeakSet<BrowserWindow>();
   private revealHandler: ((workspaceId: string) => unknown) | null = null;
+  /** 内容视图当前缩放；壳层固定 1，不被缩放。 */
+  private appearanceZoom = 1;
+  /** 滚轮 / 菜单的缩放请求统一交给 shell 域改写并持久化。 */
+  private zoomRequestHandler: ((action: ZoomAction) => void) | null = null;
 
   private static viewKey(windowId: string, viewId: string): string {
     return `${windowId}\u0000${viewId}`;
@@ -326,6 +333,7 @@ export class ShellHost {
       },
     });
     hardenWebContents(win.webContents);
+    this.configureZoom(win.webContents, 'logs');
     recoverFromRendererCrash(win.webContents, 'logs');
     // 独立窗口同样是视图来源：不登记就没有命令与订阅权限。
     this.options.origins.register(String(win.webContents.id), {
@@ -373,6 +381,7 @@ export class ShellHost {
       },
     });
     shellView.setBackgroundColor(this.backgroundColor());
+    this.configureZoom(shellView.webContents, 'shell');
     hardenWebContents(shellView.webContents);
     recoverFromRendererCrash(shellView.webContents, `shell:${workspaceId}`);
     const content = new View();
@@ -462,12 +471,17 @@ export class ShellHost {
       const id = this.displayed.get(window);
       if (id) this.activateWindow(id);
     });
-    window.on('resize', () => {
+    const relayout = (): void => {
       const id = this.displayed.get(window);
       if (!id) return;
       for (const listener of this.windowResizedListeners) listener(id);
       this.resizeWindow(id);
-    });
+    };
+    window.on('resize', relayout);
+    // 最小化 / 隐藏时原生子视图会被清成 0×0，Windows 恢复窗口不会补发 resize；
+    // 不重排的话壳层与内容视图停在 0×0，窗口只剩底色和系统按钮。
+    window.on('restore', relayout);
+    window.on('show', relayout);
     window.on('closed', () => {
       const closed = this.displayed.get(window);
       this.displayed.delete(window);
@@ -760,6 +774,7 @@ export class ShellHost {
         ...(dev ? { webSecurity: false } : {}),
       },
     });
+    this.configureZoom(view.webContents, 'view');
     if (input.type === 'web') view.webContents.setUserAgent(chromeUserAgent());
     const record: ViewRecord = {
       id,
@@ -975,6 +990,16 @@ export class ShellHost {
   /** 点击通知时若主窗口已被销毁，交给宿主按工作区重开。 */
   setRevealHandler(handler: (workspaceId: string) => unknown): void {
     this.revealHandler = handler;
+  }
+
+  /** 滚轮 / 菜单缩放请求的接收方：由 shell 域更新外观状态并持久化。 */
+  setZoomRequestHandler(handler: ((action: ZoomAction) => void) | null): void {
+    this.zoomRequestHandler = handler;
+  }
+
+  /** 菜单与快捷键触发的缩放（内容视图生效，壳层保持 1）。 */
+  requestZoom(action: ZoomAction): void {
+    this.zoomRequestHandler?.(action);
   }
 
   /** 退出前放行窗口关闭：否则后台驻留的 close 拦截会把退出挡回去。 */
@@ -1226,6 +1251,7 @@ export class ShellHost {
     zoom: number,
     source?: 'light' | 'dark' | 'system',
   ): void {
+    this.appearanceZoom = zoom;
     nativeTheme.themeSource = source ?? theme;
     const effective = this.effectiveTheme();
     const background = effective === 'dark' ? '#1a1c1d' : '#f4f4f5';
@@ -1247,6 +1273,11 @@ export class ShellHost {
     }
     for (const entry of this.windows.values()) {
       entry.shell.setBackgroundColor(background);
+      if (!entry.shell.webContents.isDestroyed())
+        entry.shell.webContents.setZoomFactor(1);
+    }
+    if (this.logWindow && !this.logWindow.isDestroyed()) {
+      this.logWindow.webContents.setZoomFactor(zoom);
     }
     for (const entry of this.views.values()) {
       if (entry.view.webContents.isDestroyed()) continue;
@@ -1892,6 +1923,24 @@ export class ShellHost {
       viewId: `shell:${workspaceId}`,
       viewType: 'shell',
       workspaceId,
+    });
+  }
+
+  /**
+   * 缩放由应用统一管理：禁止 Chromium 按同源自动缩放（否则 work:// 页面会把壳层
+   * 一起缩放并持久化到 profile），内容视图跟随外观缩放，壳层固定 1。
+   */
+  private configureZoom(wc: WebContents, kind: ZoomTarget): void {
+    if (wc.isDestroyed()) return;
+    wc.setZoomMode('manual');
+    wc.setZoomFactor(kind === 'shell' ? 1 : this.appearanceZoom);
+    if (kind === 'shell' || kind === 'logs') return;
+    let lastAt = 0;
+    wc.on('zoom-changed', (_event, direction) => {
+      const now = Date.now();
+      if (now - lastAt < 80) return;
+      lastAt = now;
+      this.zoomRequestHandler?.(direction === 'in' ? 'in' : 'out');
     });
   }
 

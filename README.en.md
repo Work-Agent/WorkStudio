@@ -499,7 +499,7 @@ Settings does not touch resource routing: no `ResourceAdapter`, no `Claim` — o
 | Resource diagnostics       | Use the sidebar's source state, counts and errors; reveal registry details on demand                                                                                                                                                                                                               |
 | Storage, About and updates | Common locations and version status first; advanced paths on demand                                                                                                                                                                                                                                |
 
-Appearance is an app preference that survives workspace changes and restarts. The shell, built-in pages, assistant and editors stay in sync. Websites and document previews retain their own colors; third-party pages can still receive light/dark themes.
+Appearance is an app preference that survives workspace changes and restarts. The shell, built-in pages, assistant and editors stay in sync. Websites and document previews retain their own colors; third-party pages can still receive light/dark themes. Zoom applies as a persisted percentage to content views while the shell layout stays unscaled; Ctrl+wheel and the View menu adjust it and Ctrl+0 restores 100%.
 
 ## 6. State and communication
 

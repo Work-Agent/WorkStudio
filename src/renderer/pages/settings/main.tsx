@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import type { DomainUpdate } from '@work-studio/sdk';
 import { settingsTitle } from '../../../shared/pages.ts';
+import { ZOOM_STEPS } from '../../../shared/appearance.ts';
 import { PRODUCT_NAME } from '../../../shared/product.ts';
 import type { ProviderInfoView } from '../../../shared/types.ts';
 import { PluginRegistryView } from './PluginRegistryView.tsx';
@@ -392,6 +393,11 @@ function AppearanceCard() {
     { id: 'dark', label: '深色' },
     { id: 'system', label: '跟随系统' },
   ] as const;
+  const zoomOptions = useMemo(() => {
+    const list = new Set<number>(ZOOM_STEPS);
+    list.add(appearance.zoom);
+    return [...list].sort((left, right) => left - right);
+  }, [appearance.zoom]);
   return (
     <Panel>
       <Section title="主题">
@@ -419,14 +425,16 @@ function AppearanceCard() {
             }
             className="rounded border border-zinc-200 bg-white px-2 py-1 text-[12px] dark:border-[#303436] dark:bg-[#1c1e1f]"
           >
-            {[75, 80, 90, 100, 110, 125, 150].map((zoom) => (
+            {zoomOptions.map((zoom) => (
               <option key={zoom} value={zoom}>
                 {zoom}%
               </option>
             ))}
           </select>
+          <Button onClick={() => update({ zoom: 1 })}>恢复 100%</Button>
           <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            对文档 / 网页内容页生效
+            对文档 / 网页等内容视图生效，壳层保持原尺寸；Ctrl+滚轮可缩放，Ctrl+0
+            恢复
           </span>
         </div>
       </Section>
