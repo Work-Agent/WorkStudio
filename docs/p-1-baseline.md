@@ -8,15 +8,15 @@
 
 ## 结论摘要
 
-| 工单 | 核查对象 | 决策 | 后续阶段 |
-| --- | --- | --- | --- |
-| ARCH-001 | Skill ResourceLoader 与现有加载机制 | 复用 pi loader，扩展宿主 `SkillsManager`，不新建独立 Skill Registry | P0 / P3 |
-| ARCH-002 | Skill Activation 与 Session 生命周期 | 保留 `applyActiveSkills` 唯一写入点，补齐目录级资源读取授权与状态口径 | P0 |
-| ARCH-003 | Plugin Registry 与命令注册 | 保留现有注册与暴露三态，`activeOwners` 明确为暴露门 | P2 |
-| ARCH-004 | Authorization 与 Grant | 拆分 `commandAccessOf` 内部纯函数，顺序冻结，订阅权限逐字段审查 | P2 |
-| ARCH-005 | Ask Tool / AskHost / IPC | 保留 AskHost 核心，补 fail-closed、Turn 级限制、AbortSignal、校验加固 | P1 |
-| ARCH-006 | Prompt 构建与 Skill 注入 | 保留注入链路；`askGuideBlocks()` 与正则过滤在 P3 且先解决正文可读性 | P3 |
-| ARCH-007 | 现有测试与兼容性 | 建立回归基线：补 unit 测试脚本与 Ask / Authorization 单测 | P0 前置 |
+| 工单     | 核查对象                             | 决策                                                                  | 后续阶段 |
+| -------- | ------------------------------------ | --------------------------------------------------------------------- | -------- |
+| ARCH-001 | Skill ResourceLoader 与现有加载机制  | 复用 pi loader，扩展宿主 `SkillsManager`，不新建独立 Skill Registry   | P0 / P3  |
+| ARCH-002 | Skill Activation 与 Session 生命周期 | 保留 `applyActiveSkills` 唯一写入点，补齐目录级资源读取授权与状态口径 | P0       |
+| ARCH-003 | Plugin Registry 与命令注册           | 保留现有注册与暴露三态，`activeOwners` 明确为暴露门                   | P2       |
+| ARCH-004 | Authorization 与 Grant               | 拆分 `commandAccessOf` 内部纯函数，顺序冻结，订阅权限逐字段审查       | P2       |
+| ARCH-005 | Ask Tool / AskHost / IPC             | 保留 AskHost 核心，补 fail-closed、Turn 级限制、AbortSignal、校验加固 | P1       |
+| ARCH-006 | Prompt 构建与 Skill 注入             | 保留注入链路；`askGuideBlocks()` 与正则过滤在 P3 且先解决正文可读性   | P3       |
+| ARCH-007 | 现有测试与兼容性                     | 建立回归基线：补 unit 测试脚本与 Ask / Authorization 单测             | P0 前置  |
 
 ---
 
@@ -24,18 +24,18 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 技能目录来源 | `src/main/plugin/manager.ts#skillSources`：插件清单静态 `skills` 目录 + `lifecycle.runtimeSkillPaths` 运行时目录；两者都要求目录内存在 `SKILL.md`，运行时目录还必须在插件 `dataDir` 内 |
-| 传入 pi | `src/main/domains/agent/module.ts:798`（`additionalSkillPaths`、`skillOwner`）→ `runtime/session-agent.ts:887-903`（保存同一数组引用、`additionalSkillPaths`、`skillOwner`）→ `runtime/session.ts:83-135` |
-| pi 装载 | `node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js:624-645`：`loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })`，结果交 `skillsOverride`；`agentDir` 为 App 数据根（`runtime/agent-app.ts:166`） |
-| 宿主抽取 | `runtime/harness/skills.ts#registerLoaded`：按 `skillOwner` 归因插件、读 `## 提问建议`、生成装载诊断 |
-| 过滤 | `harness/skills.ts#filterSkills` → `isVisible`：`disabled` 一律剔除；插件技能必须在 `active` |
-| 路径改写 | `runtime/session.ts:110-120`：`filePath` 转为 `file://` |
-| 元数据消费 | pi 解析 frontmatter（`name` / `description` / `disableModelInvocation`）；宿主只额外使用 `path`、`sourceInfo.scope/source`；`version` / `tags` / `capabilities` / `ask_policy` 目前未被消费 |
-| 重载 | `session-agent.ts:746-765`：`reloadResources()` 原地 `splice` `skillPaths` 后 `session.reload()`；流式中置 `pendingReload` |
-| 重建 | `session-agent.ts:769-792`：`rebuildForSkills()` 重建 runtime 并保留会话文件 |
-| 缓存 | pi 每次 reload 重新读盘；宿主无技能资源缓存层 |
+| 环节         | 证据                                                                                                                                                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 技能目录来源 | `src/main/plugin/manager.ts#skillSources`：插件清单静态 `skills` 目录 + `lifecycle.runtimeSkillPaths` 运行时目录；两者都要求目录内存在 `SKILL.md`，运行时目录还必须在插件 `dataDir` 内                                                    |
+| 传入 pi      | `src/main/domains/agent/module.ts:798`（`additionalSkillPaths`、`skillOwner`）→ `runtime/session-agent.ts:887-903`（保存同一数组引用、`additionalSkillPaths`、`skillOwner`）→ `runtime/session.ts:83-135`                                 |
+| pi 装载      | `node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js:624-645`：`loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })`，结果交 `skillsOverride`；`agentDir` 为 App 数据根（`runtime/agent-app.ts:166`） |
+| 宿主抽取     | `runtime/harness/skills.ts#registerLoaded`：按 `skillOwner` 归因插件、读 `## 提问建议`、生成装载诊断                                                                                                                                      |
+| 过滤         | `harness/skills.ts#filterSkills` → `isVisible`：`disabled` 一律剔除；插件技能必须在 `active`                                                                                                                                              |
+| 路径改写     | `runtime/session.ts:110-120`：`filePath` 转为 `file://`                                                                                                                                                                                   |
+| 元数据消费   | pi 解析 frontmatter（`name` / `description` / `disableModelInvocation`）；宿主只额外使用 `path`、`sourceInfo.scope/source`；`version` / `tags` / `capabilities` / `ask_policy` 目前未被消费                                               |
+| 重载         | `session-agent.ts:746-765`：`reloadResources()` 原地 `splice` `skillPaths` 后 `session.reload()`；流式中置 `pendingReload`                                                                                                                |
+| 重建         | `session-agent.ts:769-792`：`rebuildForSkills()` 重建 runtime 并保留会话文件                                                                                                                                                              |
+| 缓存         | pi 每次 reload 重新读盘；宿主无技能资源缓存层                                                                                                                                                                                             |
 
 ### 差异分析
 
@@ -63,19 +63,19 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 状态载体 | `domains/agent/domains.ts:1901-1923`：`SkillsState { active, disabled, catalog, sources, picked }`，按工作区存于 `module.ts:147-153` |
-| 唯一写入点 | `domains.ts:1996-2022#applyActiveSkills`：改 `active`/`picked` → `skillsRef().setActive` → `reloadResources()` → `onChanged`（撤销等待中的授权卡） |
-| 入口 1 | `agent/skills setActive`（`domains.ts:2065-2090`）；CLI 只接受逗号串，空名由 tool 拒绝 |
-| 入口 2 | `session.prompt` 的 `activeSkills`：`domains.ts:561-570#applyPromptSkills`，在 `promptSession` 发送前调用（`domains.ts:672`）；UI 发送时带 `selectedSkills`（`renderer/pages/assistant/main.tsx:801`） |
-| 启用/禁用 | `agent/skills setEnabled`（`domains.ts:2091-2121`）：禁用时同步 `setDisabled` + `setActive`，并 `reloadResources` |
-| 默认值 | `module.ts:1224-1238#applyDefaultSkills`：`picked === false` 时插件技能全选，之后不再覆盖 |
-| 目录同步 | `module.ts:1155-1177#syncSkills`：catalog 投影、技能路径 allowRead、`applyDefaultSkills`、发布快照 |
-| 插件热更新 | `module.ts:402-425#refreshSkillsForPlugin`：重新 `reloadResources` |
-| 运行时重载边界 | `session-agent.ts:746-765`：流式中置 `pendingReload`，回合结束重放（由 `runtime` 在轮末调用）；`rebuildForSkills` 用于目录增删 |
-| 清理 | 工作区移除：`module.ts:1051-1054` 清 `skillsByWorkspace` 与 `app.forgetSkills`；dispose：`module.ts:1370` 附近全清 |
-| 会话上下文 | `session-agent.ts:211-213#skillsRef`；`expandSkillCommand`（`session-agent.ts:487-505`）展开 `/skill:<name>` |
+| 环节           | 证据                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 状态载体       | `domains/agent/domains.ts:1901-1923`：`SkillsState { active, disabled, catalog, sources, picked }`，按工作区存于 `module.ts:147-153`                                                                   |
+| 唯一写入点     | `domains.ts:1996-2022#applyActiveSkills`：改 `active`/`picked` → `skillsRef().setActive` → `reloadResources()` → `onChanged`（撤销等待中的授权卡）                                                     |
+| 入口 1         | `agent/skills setActive`（`domains.ts:2065-2090`）；CLI 只接受逗号串，空名由 tool 拒绝                                                                                                                 |
+| 入口 2         | `session.prompt` 的 `activeSkills`：`domains.ts:561-570#applyPromptSkills`，在 `promptSession` 发送前调用（`domains.ts:672`）；UI 发送时带 `selectedSkills`（`renderer/pages/assistant/main.tsx:801`） |
+| 启用/禁用      | `agent/skills setEnabled`（`domains.ts:2091-2121`）：禁用时同步 `setDisabled` + `setActive`，并 `reloadResources`                                                                                      |
+| 默认值         | `module.ts:1224-1238#applyDefaultSkills`：`picked === false` 时插件技能全选，之后不再覆盖                                                                                                              |
+| 目录同步       | `module.ts:1155-1177#syncSkills`：catalog 投影、技能路径 allowRead、`applyDefaultSkills`、发布快照                                                                                                     |
+| 插件热更新     | `module.ts:402-425#refreshSkillsForPlugin`：重新 `reloadResources`                                                                                                                                     |
+| 运行时重载边界 | `session-agent.ts:746-765`：流式中置 `pendingReload`，回合结束重放（由 `runtime` 在轮末调用）；`rebuildForSkills` 用于目录增删                                                                         |
+| 清理           | 工作区移除：`module.ts:1051-1054` 清 `skillsByWorkspace` 与 `app.forgetSkills`；dispose：`module.ts:1370` 附近全清                                                                                     |
+| 会话上下文     | `session-agent.ts:211-213#skillsRef`；`expandSkillCommand`（`session-agent.ts:487-505`）展开 `/skill:<name>`                                                                                           |
 
 ### 差异分析
 
@@ -88,13 +88,13 @@
 
 - 冻结状态集与映射（不新增 `Suspended` 运行时状态）：
 
-  | 目标状态 | 现有实现口径 |
-  | --- | --- |
-  | Discovered / Available | 已装载且未激活：`catalog` 中存在、`active` 不含 |
-  | Active | 插件技能在 `active` 且不在 `disabled`；非插件技能恒可见（不进 `active`） |
-  | Disabled | 在 `disabled`（优先于 active；禁用时同时移出 active） |
-  | Unavailable | 未进入 `catalog` 且 `diagnostics` 有 error（加载失败、path 不存在） |
-  | Suspended | 本轮不引入；临时停用通过 `setActive` 缩减会话集实现 |
+  | 目标状态               | 现有实现口径                                                             |
+  | ---------------------- | ------------------------------------------------------------------------ |
+  | Discovered / Available | 已装载且未激活：`catalog` 中存在、`active` 不含                          |
+  | Active                 | 插件技能在 `active` 且不在 `disabled`；非插件技能恒可见（不进 `active`） |
+  | Disabled               | 在 `disabled`（优先于 active；禁用时同时移出 active）                    |
+  | Unavailable            | 未进入 `catalog` 且 `diagnostics` 有 error（加载失败、path 不存在）      |
+  | Suspended              | 本轮不引入；临时停用通过 `setActive` 缩减会话集实现                      |
 
 - 保留 `applyActiveSkills` 唯一写入点、`picked` 语义、默认全开策略。
 - `SkillsManager` 的 `disabled` 在每次 `syncSkills` 时从 `SkillsState` 全量对齐，消除新建实例不同步。
@@ -112,15 +112,15 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 命令注册 | `src/main/plugin/manager.ts:337-420`：`exposureOf`（`expose.agent` true/false/缺省）、`normalizeMaxGrant`（非法按 `once`）、`ownerHasSkills`（清单技能目录存在 `SKILL.md` 即算有技能，**只看静态目录，不含运行时技能目录**） |
-| SDK 构建期约束 | `packages/sdk/src/build.ts:110-116`：`expose.agent === true` 要求插件有技能；`agent === false` 不得声明 `maxGrant` |
-| 命令表投影 | `src/main/domains/agent/tools.ts:282-310#commandList`：过滤 `workspaceManagement`、工作区越界、`commandAccessOf(..., mode: 'peek')` |
-| 执行入口 | `tools.ts:400-440#bash` → `registry.dispatchCommand`；`needs-grant` 走 `authorizeAndRetry`（`tools.ts:465-556`） |
-| 技能门数据源 | `tools.ts:195#bindSkillOwners` 由 `module.ts:245` 绑定为 `app.skillsFor(id).activeOwners()`；`contextOf`（`tools.ts:445-465`）把 `origin.skills` 注入命令上下文 |
-| 拒绝文案 | `registry/authorization.ts:79-97`：`skill-inactive` 区分 `ownerHasSkills === false`（插件没有技能）与“先启用技能”提示 |
-| 当前引用关系 | 一个技能归属唯一 `pluginId`（`skillOwner` 路径前缀）；`activeOwners()` 返回可见技能所属插件 id 集合；**不校验具体技能名与命令的对应关系**，激活该插件任一技能即可见全部该插件命令 |
+| 环节           | 证据                                                                                                                                                                                                                         |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 命令注册       | `src/main/plugin/manager.ts:337-420`：`exposureOf`（`expose.agent` true/false/缺省）、`normalizeMaxGrant`（非法按 `once`）、`ownerHasSkills`（清单技能目录存在 `SKILL.md` 即算有技能，**只看静态目录，不含运行时技能目录**） |
+| SDK 构建期约束 | `packages/sdk/src/build.ts:110-116`：`expose.agent === true` 要求插件有技能；`agent === false` 不得声明 `maxGrant`                                                                                                           |
+| 命令表投影     | `src/main/domains/agent/tools.ts:282-310#commandList`：过滤 `workspaceManagement`、工作区越界、`commandAccessOf(..., mode: 'peek')`                                                                                          |
+| 执行入口       | `tools.ts:400-440#bash` → `registry.dispatchCommand`；`needs-grant` 走 `authorizeAndRetry`（`tools.ts:465-556`）                                                                                                             |
+| 技能门数据源   | `tools.ts:195#bindSkillOwners` 由 `module.ts:245` 绑定为 `app.skillsFor(id).activeOwners()`；`contextOf`（`tools.ts:445-465`）把 `origin.skills` 注入命令上下文                                                              |
+| 拒绝文案       | `registry/authorization.ts:79-97`：`skill-inactive` 区分 `ownerHasSkills === false`（插件没有技能）与“先启用技能”提示                                                                                                        |
+| 当前引用关系   | 一个技能归属唯一 `pluginId`（`skillOwner` 路径前缀）；`activeOwners()` 返回可见技能所属插件 id 集合；**不校验具体技能名与命令的对应关系**，激活该插件任一技能即可见全部该插件命令                                            |
 
 ### 差异分析
 
@@ -151,16 +151,16 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 准入判定 | `src/main/registry/command.ts:135-190#commandAccessOf`：单函数内混排系统/插件、暴露、技能门、常驻 grant、一次性 grant、可见性 |
-| 拒绝与文案 | `registry/authorization.ts:47-100#commandDenialOf`：工作区归属 → 工具来源限制（工作区管理、`commandAccessOf dispatch`）→ 视图来源（同插件域、`shell/native` 白名单、`shell/views open` 插件 URL、`title/closeSelf`） |
-| 订阅鉴权 | `authorization.ts:154-180#subscriptionDenialOf`：插件只能订阅自身域；外部网页无订阅；内容页仅自身 ref 与 `workspace/<ws>/<ref>`；`shell/appearance` 放行；`agent/providers` 与 `agent/provider/*` 对所有插件放行 |
-| Grant 存储 | `registry/grant-store.ts`：`session` 内存按 `workspaceId + command` 键、`always` 持久化到用户设置、`once` 按输入指纹且 TTL 5 分钟（先消费后校验）；`always` 载入 fail-closed |
-| 签名与版本失效 | `CommandEntry.commandSignature` / `pluginVersion`；`grant-store.ts#matches` 校验签名与版本；`authorizeAndRetry` 等卡期间签名变化则拒绝（`tools.ts:524-541`） |
-| 可信来源 | `origin.skills` 只来自宿主闭包（`tools.ts#contextOf`）；`origin.type` / `viewType` / `pluginId` 由宿主构造 |
-| 二次校验 | 每次 `dispatchCommand` 内部调用 `commandDenialOf`（含 `mode: 'dispatch'`），不信任之前的 `command_list` 结果 |
-| 权限卡 | `runtime/permission-host.ts`；`answerPermission` 仅助手页可应答（`domains.ts:1186-1200`） |
+| 环节           | 证据                                                                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 准入判定       | `src/main/registry/command.ts:135-190#commandAccessOf`：单函数内混排系统/插件、暴露、技能门、常驻 grant、一次性 grant、可见性                                                                                        |
+| 拒绝与文案     | `registry/authorization.ts:47-100#commandDenialOf`：工作区归属 → 工具来源限制（工作区管理、`commandAccessOf dispatch`）→ 视图来源（同插件域、`shell/native` 白名单、`shell/views open` 插件 URL、`title/closeSelf`） |
+| 订阅鉴权       | `authorization.ts:154-180#subscriptionDenialOf`：插件只能订阅自身域；外部网页无订阅；内容页仅自身 ref 与 `workspace/<ws>/<ref>`；`shell/appearance` 放行；`agent/providers` 与 `agent/provider/*` 对所有插件放行     |
+| Grant 存储     | `registry/grant-store.ts`：`session` 内存按 `workspaceId + command` 键、`always` 持久化到用户设置、`once` 按输入指纹且 TTL 5 分钟（先消费后校验）；`always` 载入 fail-closed                                         |
+| 签名与版本失效 | `CommandEntry.commandSignature` / `pluginVersion`；`grant-store.ts#matches` 校验签名与版本；`authorizeAndRetry` 等卡期间签名变化则拒绝（`tools.ts:524-541`）                                                         |
+| 可信来源       | `origin.skills` 只来自宿主闭包（`tools.ts#contextOf`）；`origin.type` / `viewType` / `pluginId` 由宿主构造                                                                                                           |
+| 二次校验       | 每次 `dispatchCommand` 内部调用 `commandDenialOf`（含 `mode: 'dispatch'`），不信任之前的 `command_list` 结果                                                                                                         |
+| 权限卡         | `runtime/permission-host.ts`；`answerPermission` 仅助手页可应答（`domains.ts:1186-1200`）                                                                                                                            |
 
 ### 差异分析
 
@@ -172,7 +172,6 @@
 ### 决策结论
 
 - 权限判断顺序冻结如下（后续 P2 只做内部分解，不改变顺序）：
-
   1. 来源可信：`origin` 由宿主构造，`origin.skills` 由 `activeOwners()` 注入，模型与插件不可传入。
   2. 工作区归属：`outsideWorkspace` 命中 → 拒绝。
   3. 来源类型分叉：`tool` 禁 `workspaceManagement`；`view` 按同插件域/白名单；`service` 保持既有能力。
@@ -200,18 +199,18 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 契约类型 | `src/shared/types.ts:698-746`：`AskRequest.about { skill?, domain? }`、`AskStatus`（5 类，无 `rejected`）、`AskAnswer`、`PendingAsk`、`AskGuideStatus` |
-| 硬校验 | `runtime/ask-host.ts:22-58#validateAskRequest`：题数 1–4、题 `id/title` 必填且 id 唯一、选项 2–6、选项 `value/label` 必填；**未校验** `timeoutMs`（`NaN`/负数/0 → `timeoutMs > 0` 为假 → 不建定时器，等于无限等待）、`title`/`id` 长度、`about`、重复打开 |
-| Host 状态 | `ask-host.ts:100-195`：`byId` + `byWorkspace`（工作区单 pending）、`skips`（`workspaceId\|domain ?? skill` 连续跳过 2 次静默）、`open/answer/cancel/cancelAll/settle`；`settle` 幂等、清 timer、按 status 更新 skip |
-| 缺少的能力 | 无 `AbortSignal`、无 Turn 级计数、无 `disposeWorkspace`（只有 `cancel`/`cancelAll`）、无请求深拷贝（`open` 直接保存调用方 `request` 对象） |
-| 闸门 | `domains/agent/module.ts:454-481#openAsk`：`validateAskRequest` → `about.skill` 优先，否则用 `about.domain` 反查 `skillOfDomain`（无可见技能 → `ask-not-allowed`）→ `askGuideOf(skill)` 必须 `ok` → `asks.open` |
-| 闸门缺口 | `about` 缺失时 `skill` 为 `null`，直接进入 `asks.open`（**fail-open**）；显式 `about.skill` 不校验 `isVisible`（`askGuideOf` 不看激活/禁用） |
-| Tool 层 | `runtime/tools-extension.ts:160-200`：`ask` 工具 schema（`about`、`questions`、`skippable`、`allowDelegate`、`timeoutMs`），description 重复整套提问规则 |
-| 取消链路 | 中止回合：`domains.ts:713-716` 先 `asks.cancel(workspaceId)` 再 `agent.abort()`；切会话/发新消息：`domains.ts:657` reset 跳过计数；工作区移除：`module.ts:1085` `asks.cancel`；模块 dispose：`module.ts:1370` `asks.cancelAll` |
-| IPC | 应答：`agent/<ws>/sessions answerAsk`（`domains.ts:1166-1184`，args `id/status/answers(JSON)`，`status` 只允许 `answered|skipped|delegated`）；快照含 `pendingAsk`（`domains.ts:610`）；`onChange` 触发 `sessionResources.publish`（`module.ts:163-165`） |
-| UI | `renderer/pages/assistant/AssessmentRequest.tsx`、`choice-card.tsx`、`messages.ts` 等消费 `pendingAsk` 并调用 `answerAsk` |
+| 环节       | 证据                                                                                                                                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 契约类型   | `src/shared/types.ts:698-746`：`AskRequest.about { skill?, domain? }`、`AskStatus`（5 类，无 `rejected`）、`AskAnswer`、`PendingAsk`、`AskGuideStatus`                                                                                                    |
+| 硬校验     | `runtime/ask-host.ts:22-58#validateAskRequest`：题数 1–4、题 `id/title` 必填且 id 唯一、选项 2–6、选项 `value/label` 必填；**未校验** `timeoutMs`（`NaN`/负数/0 → `timeoutMs > 0` 为假 → 不建定时器，等于无限等待）、`title`/`id` 长度、`about`、重复打开 |
+| Host 状态  | `ask-host.ts:100-195`：`byId` + `byWorkspace`（工作区单 pending）、`skips`（`workspaceId\|domain ?? skill` 连续跳过 2 次静默）、`open/answer/cancel/cancelAll/settle`；`settle` 幂等、清 timer、按 status 更新 skip                                       |
+| 缺少的能力 | 无 `AbortSignal`、无 Turn 级计数、无 `disposeWorkspace`（只有 `cancel`/`cancelAll`）、无请求深拷贝（`open` 直接保存调用方 `request` 对象）                                                                                                                |
+| 闸门       | `domains/agent/module.ts:454-481#openAsk`：`validateAskRequest` → `about.skill` 优先，否则用 `about.domain` 反查 `skillOfDomain`（无可见技能 → `ask-not-allowed`）→ `askGuideOf(skill)` 必须 `ok` → `asks.open`                                           |
+| 闸门缺口   | `about` 缺失时 `skill` 为 `null`，直接进入 `asks.open`（**fail-open**）；显式 `about.skill` 不校验 `isVisible`（`askGuideOf` 不看激活/禁用）                                                                                                              |
+| Tool 层    | `runtime/tools-extension.ts:160-200`：`ask` 工具 schema（`about`、`questions`、`skippable`、`allowDelegate`、`timeoutMs`），description 重复整套提问规则                                                                                                  |
+| 取消链路   | 中止回合：`domains.ts:713-716` 先 `asks.cancel(workspaceId)` 再 `agent.abort()`；切会话/发新消息：`domains.ts:657` reset 跳过计数；工作区移除：`module.ts:1085` `asks.cancel`；模块 dispose：`module.ts:1370` `asks.cancelAll`                            |
+| IPC        | 应答：`agent/<ws>/sessions answerAsk`（`domains.ts:1166-1184`，args `id/status/answers(JSON)`，`status` 只允许 `answered                                                                                                                                  | skipped | delegated`）；快照含 `pendingAsk`（`domains.ts:610`）；`onChange`触发`sessionResources.publish`（`module.ts:163-165`） |
+| UI         | `renderer/pages/assistant/AssessmentRequest.tsx`、`choice-card.tsx`、`messages.ts` 等消费 `pendingAsk` 并调用 `answerAsk`                                                                                                                                 |
 
 ### 差异分析
 
@@ -250,17 +249,17 @@
 
 ### 现状证据
 
-| 环节 | 证据 |
-| --- | --- |
-| 主提示 | `runtime/harness/prompts.ts`：`## Tools` 写 “Six tools, nothing else:”（:20-22）只列 ls/find/read/grep/open/bash，无 `ask`；`## Asking the user`（:37 起）又描述 `ask` 工具与规则；`## Skills` 描述技能与命令关系 |
-| 技能清单渲染 | pi `core/skills.js:278-310#formatSkillsForPrompt`：XML `<available_skills><skill>…`，只含 `name/description/location`，不含正文 |
-| 追加提示 | `runtime/session.ts:119-127#appendSystemPromptOverride`：`filterAppendSystemPrompt(base)` + `askGuideBlocks()`；`base` 来自 pi append prompt 文件（`resource-loader.js:482-490`），WorkStudio 未配置该文件时为空 |
-| 正则过滤 | `harness/skills.ts:178-190#filterBlock`：按 `## Skill: ` / `### ` / `## ` 标题切分。pi 的技能段是 XML，二者格式不匹配 → 该过滤对技能清单实际不生效（真正过滤已在 `skillsOverride`） |
-| 资源地图 | `runtime/session.ts:128-136#agentsFilesOverride`：虚拟 `AGENTS.md`（`renderResourceMap`） |
-| 动态注入 1 | `tools-extension.ts:352-361#before_agent_start`：每轮追加本地时间 |
-| 动态注入 2 | `tools-extension.ts:369-386#context_with_system`：每请求追加标签快照（不进 transcript） |
-| 动态注入 3 | `runtime/turn-context-extension.ts`：插件 `beforeTurn` 上下文 → `module.ts:1180-1215#collectTurnContext` |
-| 技能正文 | `/skill:<name>` 由宿主展开为 `<skill>` 块（`session-agent.ts:487-505`）；其余情况模型用 `read` 读 `file://` 技能文件（受 `allowRead` 限制，见 ARCH-001） |
+| 环节         | 证据                                                                                                                                                                                                              |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 主提示       | `runtime/harness/prompts.ts`：`## Tools` 写 “Six tools, nothing else:”（:20-22）只列 ls/find/read/grep/open/bash，无 `ask`；`## Asking the user`（:37 起）又描述 `ask` 工具与规则；`## Skills` 描述技能与命令关系 |
+| 技能清单渲染 | pi `core/skills.js:278-310#formatSkillsForPrompt`：XML `<available_skills><skill>…`，只含 `name/description/location`，不含正文                                                                                   |
+| 追加提示     | `runtime/session.ts:119-127#appendSystemPromptOverride`：`filterAppendSystemPrompt(base)` + `askGuideBlocks()`；`base` 来自 pi append prompt 文件（`resource-loader.js:482-490`），WorkStudio 未配置该文件时为空  |
+| 正则过滤     | `harness/skills.ts:178-190#filterBlock`：按 `## Skill: ` / `### ` / `## ` 标题切分。pi 的技能段是 XML，二者格式不匹配 → 该过滤对技能清单实际不生效（真正过滤已在 `skillsOverride`）                               |
+| 资源地图     | `runtime/session.ts:128-136#agentsFilesOverride`：虚拟 `AGENTS.md`（`renderResourceMap`）                                                                                                                         |
+| 动态注入 1   | `tools-extension.ts:352-361#before_agent_start`：每轮追加本地时间                                                                                                                                                 |
+| 动态注入 2   | `tools-extension.ts:369-386#context_with_system`：每请求追加标签快照（不进 transcript）                                                                                                                           |
+| 动态注入 3   | `runtime/turn-context-extension.ts`：插件 `beforeTurn` 上下文 → `module.ts:1180-1215#collectTurnContext`                                                                                                          |
+| 技能正文     | `/skill:<name>` 由宿主展开为 `<skill>` 块（`session-agent.ts:487-505`）；其余情况模型用 `read` 读 `file://` 技能文件（受 `allowRead` 限制，见 ARCH-001）                                                          |
 
 ### 差异分析
 
@@ -290,14 +289,14 @@
 
 ### 现状证据
 
-| 类别 | 现状 |
-| --- | --- |
-| 单元测试 | 13 个 `*.test.ts`（`node:test` + `node:assert/strict`）：附件、会话扫描/列表、web 工具、本地文件、插件契约、shared 工具函数；**没有** skills / ask-host / authorization / grant-store 的单测 |
-| 单测入口 | 根 `package.json` 只有 `test:e2e*` 脚本，**无 `pnpm test` / unit 脚本**；`pnpm verify` = typecheck + sdk:typecheck + lint + sdk:build + build |
-| CI | `.github/workflows` 仅 `plugin-mirror.yml`、`release.yml` 生效；`ci.yml.disabled`、`linux-package.yml.disabled` |
-| e2e | 18 个 spec + `e2e/cases`；与本事相关：`agent.ask`（提问建议目录/诊断/闸门/幂等应答）、`plugin.skills`（技能目录与默认激活） |
-| 命令/权限 | 无针对 `commandAccessOf` / `authorization.ts` / `grant-store` 的单测（逻辑集中在插件安装 e2e 与手工验证） |
-| 兼容性风险 | 技能目录 allowlist 放开需保持工作区越界拒绝（`workspace-files` 现有安全检查）；Ask Schema 变更影响 `shared/types.ts`、渲染层 `AssessmentRequest.tsx`、e2e `agent.ask` |
+| 类别       | 现状                                                                                                                                                                                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 单元测试   | 13 个 `*.test.ts`（`node:test` + `node:assert/strict`）：附件、会话扫描/列表、web 工具、本地文件、插件契约、shared 工具函数；**没有** skills / ask-host / authorization / grant-store 的单测 |
+| 单测入口   | 根 `package.json` 只有 `test:e2e*` 脚本，**无 `pnpm test` / unit 脚本**；`pnpm verify` = typecheck + sdk:typecheck + lint + sdk:build + build                                                |
+| CI         | `.github/workflows` 仅 `plugin-mirror.yml`、`release.yml` 生效；`ci.yml.disabled`、`linux-package.yml.disabled`                                                                              |
+| e2e        | 18 个 spec + `e2e/cases`；与本事相关：`agent.ask`（提问建议目录/诊断/闸门/幂等应答）、`plugin.skills`（技能目录与默认激活）                                                                  |
+| 命令/权限  | 无针对 `commandAccessOf` / `authorization.ts` / `grant-store` 的单测（逻辑集中在插件安装 e2e 与手工验证）                                                                                    |
+| 兼容性风险 | 技能目录 allowlist 放开需保持工作区越界拒绝（`workspace-files` 现有安全检查）；Ask Schema 变更影响 `shared/types.ts`、渲染层 `AssessmentRequest.tsx`、e2e `agent.ask`                        |
 
 ### 差异分析
 
@@ -325,27 +324,27 @@
 
 > 以下条目为 P-1 冻结结论；后续 P0–P4 不随意改动，确需变更时记录原因与影响范围。
 
-| 冻结项 | 冻结内容 |
-| --- | --- |
-| Skill 生命周期与状态 | 复用 pi ResourceLoader + `SkillsManager`；运行时状态口径：Active = 插件技能在 `active` 且不在 `disabled`，Available = 已装载未激活，Disabled = `disabled`，Unavailable = 装载失败进诊断，Suspended 不引入；保留 `picked` 语义与 `applyActiveSkills` 唯一写入点 |
-| Skill 与命令暴露 | `activeOwners` 是插件命令暴露门（`visible`/`allowed` 门禁），不是授权凭证；技能↔插件多对一归属、命令暴露按插件 owner 粒度；停用不中断已在执行的命令；系统命令与插件命令策略独立 |
-| Ask 请求/响应/取消/终态 | Host 终态 = `answered \| skipped \| delegated \| cancelled \| timeout`；`rejected` 只在 Tool Result（校验失败、闸门拒绝、Turn 限制、pending-conflict、ask-muted），不创建 Pending、不经 `settle`；`requestId`、`workspaceId`、`turnId`、解析后的 `skillId` 由 Runtime 可信注入；`about` 缺失或解析不到技能 fail-closed；`timeoutMs` ∈ [1000, 3_600_000]，缺省 600000，无“无超时”入口；取消链路 Turn → AbortSignal → AskHost `settle('cancelled')`，幂等先到先结算 |
-| Turn 与 Workspace 交互限制 | 硬约束：同 Turn 最多 1 次 Ask（`AskTurnState.askCount`），同 Workspace 最多 1 张 Pending；Skip 计数按 `workspaceId + skillId`（无 skill 退化为 domain）；`delegated/cancelled/timeout` 不计数，`answered` 清零、`skipped` 递增，`ASK_SKIP_LIMIT = 2`；Turn 结束释放 Turn State，Workspace 关闭 `disposeWorkspace` 清理三类状态 |
-| Authorization 判断顺序 | 可信 origin → 工作区归属 → 来源类型分叉 → 系统命令直通 → 插件 `deny` → 技能暴露门（`skill-inactive`）→ 常驻 grant → 免授权暴露 → 一次性 grant（仅 dispatch）→ `needs-grant`（授权卡批准后重试一次）；`commandAccessOf` 内部分解为纯函数不改变出口与顺序；`once` TTL 5 分钟、签名/版本失效规则不变 |
-| Prompt 与 Skill 资源加载边界 | 不新增 Skill Loader；`skillsOverride` 为装载/过滤/归因/提问建议抽取的唯一入口；`askGuideBlocks()` 与 `filterAppendSystemPrompt` 保留至 P3，P3 前置条件为技能目录 allowlist 放开（含 references/examples 可读）与结构化 Skill Context；Prompt 不承担权限与状态判断 |
+| 冻结项                       | 冻结内容                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skill 生命周期与状态         | 复用 pi ResourceLoader + `SkillsManager`；运行时状态口径：Active = 插件技能在 `active` 且不在 `disabled`，Available = 已装载未激活，Disabled = `disabled`，Unavailable = 装载失败进诊断，Suspended 不引入；保留 `picked` 语义与 `applyActiveSkills` 唯一写入点                                                                                                                                                                                                    |
+| Skill 与命令暴露             | `activeOwners` 是插件命令暴露门（`visible`/`allowed` 门禁），不是授权凭证；技能↔插件多对一归属、命令暴露按插件 owner 粒度；停用不中断已在执行的命令；系统命令与插件命令策略独立                                                                                                                                                                                                                                                                                   |
+| Ask 请求/响应/取消/终态      | Host 终态 = `answered \| skipped \| delegated \| cancelled \| timeout`；`rejected` 只在 Tool Result（校验失败、闸门拒绝、Turn 限制、pending-conflict、ask-muted），不创建 Pending、不经 `settle`；`requestId`、`workspaceId`、`turnId`、解析后的 `skillId` 由 Runtime 可信注入；`about` 缺失或解析不到技能 fail-closed；`timeoutMs` ∈ [1000, 3_600_000]，缺省 600000，无“无超时”入口；取消链路 Turn → AbortSignal → AskHost `settle('cancelled')`，幂等先到先结算 |
+| Turn 与 Workspace 交互限制   | 硬约束：同 Turn 最多 1 次 Ask（`AskTurnState.askCount`），同 Workspace 最多 1 张 Pending；Skip 计数按 `workspaceId + skillId`（无 skill 退化为 domain）；`delegated/cancelled/timeout` 不计数，`answered` 清零、`skipped` 递增，`ASK_SKIP_LIMIT = 2`；Turn 结束释放 Turn State，Workspace 关闭 `disposeWorkspace` 清理三类状态                                                                                                                                    |
+| Authorization 判断顺序       | 可信 origin → 工作区归属 → 来源类型分叉 → 系统命令直通 → 插件 `deny` → 技能暴露门（`skill-inactive`）→ 常驻 grant → 免授权暴露 → 一次性 grant（仅 dispatch）→ `needs-grant`（授权卡批准后重试一次）；`commandAccessOf` 内部分解为纯函数不改变出口与顺序；`once` TTL 5 分钟、签名/版本失效规则不变                                                                                                                                                                 |
+| Prompt 与 Skill 资源加载边界 | 不新增 Skill Loader；`skillsOverride` 为装载/过滤/归因/提问建议抽取的唯一入口；`askGuideBlocks()` 与 `filterAppendSystemPrompt` 保留至 P3，P3 前置条件为技能目录 allowlist 放开（含 references/examples 可读）与结构化 Skill Context；Prompt 不承担权限与状态判断                                                                                                                                                                                                 |
 
 ## 准入自检（对应实现文档 §14.4）
 
-| 检查项 | 状态 | 说明 |
-| --- | --- | --- |
-| Skill 现状 | 通过 | ARCH-001：复用边界明确，缺口（references 不可读）已定位 |
-| Skill 状态 | 通过 | ARCH-002：状态口径与映射已冻结 |
-| Plugin 能力 | 通过 | ARCH-003：暴露三态与 owner 粒度语义冻结 |
-| Authorization | 通过 | ARCH-004：判断顺序与矩阵冻结，订阅字段过滤列入 P2 |
-| Ask Contract | 通过 | ARCH-005：Schema、`rejected` 归属、取消与终态协议冻结 |
-| Ask 生命周期 | 通过 | Turn/Workspace/Skip 三类状态分离与清理规则冻结 |
-| Prompt | 通过（改造待 P3） | 冲突已定位（六工具声明 vs `ask`），P3 前置条件明确 |
-| 测试 | **部分通过** | 缺单测脚本与四组核心单测；P0 需先建立基线 |
-| 工单 | 通过 | P0 工单可按本记录拆分，验收标准已给出 |
+| 检查项        | 状态              | 说明                                                    |
+| ------------- | ----------------- | ------------------------------------------------------- |
+| Skill 现状    | 通过              | ARCH-001：复用边界明确，缺口（references 不可读）已定位 |
+| Skill 状态    | 通过              | ARCH-002：状态口径与映射已冻结                          |
+| Plugin 能力   | 通过              | ARCH-003：暴露三态与 owner 粒度语义冻结                 |
+| Authorization | 通过              | ARCH-004：判断顺序与矩阵冻结，订阅字段过滤列入 P2       |
+| Ask Contract  | 通过              | ARCH-005：Schema、`rejected` 归属、取消与终态协议冻结   |
+| Ask 生命周期  | 通过              | Turn/Workspace/Skip 三类状态分离与清理规则冻结          |
+| Prompt        | 通过（改造待 P3） | 冲突已定位（六工具声明 vs `ask`），P3 前置条件明确      |
+| 测试          | **部分通过**      | 缺单测脚本与四组核心单测；P0 需先建立基线               |
+| 工单          | 通过              | P0 工单可按本记录拆分，验收标准已给出                   |
 
 结论：**除“测试基线”一项外全部通过。允许按 P0 拆分工单启动 Skill 元数据/状态与测试基线，先补齐 `pnpm test:unit` 与四组单测后再进入 P1 Ask 编码；P2/P3 以本冻结记录为准。**

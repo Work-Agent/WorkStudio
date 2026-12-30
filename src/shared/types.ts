@@ -738,7 +738,35 @@ export interface PendingAsk {
   request: AskRequest;
   createdAt: number;
   expiresAt: number | null;
+  /** Runtime 可信注入的范围（工作区 / 回合 / 技能）；旧卡片可缺省。 */
+  scope?: AskScope;
+  turnId?: string;
 }
+
+/** Ask 的作用域：由 Runtime 注入，不从模型输入取。 */
+export interface AskScope {
+  workspaceId: string;
+  turnId?: string;
+  skillId?: string;
+  domain?: string;
+}
+
+/** 请求未进入 Pending 的拒绝原因（只属 Tool Result，不进 Host 状态机）。 */
+export type AskRejectReason =
+  | 'invalid'
+  | 'not-allowed'
+  | 'turn-ask-limit'
+  | 'pending-conflict'
+  | 'muted';
+
+/** Ask 工具的结构化拒绝结果：不创建待答卡。 */
+export interface AskRejected {
+  status: 'rejected';
+  reason: AskRejectReason;
+  message: string;
+}
+
+export type AskToolResult = AskAnswer | AskRejected;
 
 /** 技能「提问建议」状态：ok 有该节，missing 缺失（该域禁问），none 非插件技能。 */
 export type AskGuideStatus = 'ok' | 'missing' | 'none';

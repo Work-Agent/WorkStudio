@@ -382,6 +382,8 @@ export interface AskPort {
   cancel(workspaceId: string): void;
   /** 新一轮开始：清掉跳过计数。 */
   reset(workspaceId: string): void;
+  /** 回合结束：释放该回合的 Ask 计数。 */
+  endTurn(workspaceId: string, turnId?: string): void;
 }
 
 /** 命令授权卡的结算端口：宿主实现（runtime/permission-host.ts）。 */
@@ -671,6 +673,8 @@ export function defineSessionsResources(
     entry.task = task;
     publish(workspaceId, agent.sessionKey);
     let outcome: 'done' | 'failed' | null = null;
+    // 回合 id：Ask 的 Turn 级限制与授权卡按本轮隔离。
+    const turnId = `${key}#turn-${task.id}`;
     try {
       // 技能选择先落地：这一轮的 system prompt 需要技能文档。
       await applyPromptSkills(input);
@@ -678,6 +682,7 @@ export function defineSessionsResources(
         text,
         ...(input.newSession === true ? { newSession: true } : {}),
         ...(images ? { images } : {}),
+        turnId,
       });
       if (task.status === 'running') {
         task.status = agent.getSnapshot().isStreaming ? 'unconfirmed' : 'done';
@@ -692,6 +697,8 @@ export function defineSessionsResources(
       outcome = 'failed';
       throw error;
     } finally {
+      // 回合结束：释放本轮的 Ask Turn State（已建卡由取消 / 超时自行结算）。
+      asks?.endTurn(workspaceId, turnId);
       // 刷新列表投影：首条消息写入的会话名与最新预览要回到会话标签上。
       state.items = await port.listItems(workspaceId).catch(() => state.items);
       publish(workspaceId, agent.sessionKey);

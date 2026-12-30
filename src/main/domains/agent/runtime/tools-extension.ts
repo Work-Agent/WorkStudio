@@ -11,7 +11,12 @@ import {
   type InlineExtension,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import type { AskAnswer, AskRequest } from '../../../../shared/types.ts';
+import type {
+  AskAnswer,
+  AskRejected,
+  AskRequest,
+} from '../../../../shared/types.ts';
+import { AskRejectedError } from './ask-host.ts';
 import type { PluginView } from '@work-studio/sdk';
 import type { BrowserTabsView } from '../../browser/capability.ts';
 import type {
@@ -30,7 +35,10 @@ export function createAgentToolsExtension(
   /** 会话绑定的工作区：工具打开的页面/网页落在它自己的窗口里。 */
   workspaceId: string,
   /** Ask Card：受技能「提问建议」闸门约束的选项式提问。 */
-  ask: (request: AskRequest) => Promise<AskAnswer>,
+  ask: (
+    request: AskRequest,
+    options?: { signal?: AbortSignal },
+  ) => Promise<AskAnswer>,
   /** 会话地址键：授权卡与网页操作按它结算。 */
   sessionKey?: () => string,
   /** 助手会话的真实 id：插件命令据此定位当前对话的会话轨迹。 */
@@ -200,9 +208,25 @@ export function createAgentToolsExtension(
         allowDelegate: Type.Optional(Type.Boolean()),
         timeoutMs: Type.Optional(Type.Number()),
       }),
-      execute: async (_id, input) => {
-        const answer = await ask(input as AskRequest);
-        return text(answer, answer);
+      execute: async (_id, input, signal) => {
+        try {
+          const answer = await ask(
+            input as AskRequest,
+            signal ? { signal } : {},
+          );
+          return text(answer, answer);
+        } catch (error) {
+          // 请求未进入 Pending：以结构化 rejected 回给模型，不伪装成卡片结果。
+          if (error instanceof AskRejectedError) {
+            const rejected: AskRejected = {
+              status: 'rejected',
+              reason: error.reason,
+              message: error.message,
+            };
+            return text(rejected, rejected);
+          }
+          throw error;
+        }
       },
     }),
     defineTool({

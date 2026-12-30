@@ -26,7 +26,7 @@
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
-    "verify": "pnpm typecheck && pnpm sdk:typecheck && pnpm lint && pnpm sdk:build && pnpm build",
+    "verify": "pnpm typecheck && pnpm sdk:typecheck && pnpm lint && pnpm test:unit && pnpm sdk:build && pnpm build",
     "test:e2e": "playwright test",
     "test:e2e:full": "pnpm build && playwright test",
     "test:e2e:last": "playwright test --last-failed",
@@ -40,7 +40,8 @@
     "postinstall": "install-electron",
     "sdk:build": "pnpm --filter @work-studio/sdk build",
     "sdk:typecheck": "pnpm --filter @work-studio/sdk typecheck",
-    "test:e2e:real": "pnpm build && playwright test --config playwright.real.config.ts"
+    "test:e2e:real": "pnpm build && playwright test --config playwright.real.config.ts",
+    "test:unit": "node --experimental-transform-types --test \"src/**/*.test.ts\""
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.2.0",

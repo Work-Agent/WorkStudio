@@ -123,16 +123,16 @@ flowchart TD
 
 ### 1.2 架构边界说明
 
-| 交互关系 | 允许的职责 |
-| --- | --- |
-| Agent → Skill Runtime | 匹配、激活、获取 Skill Context |
-| Skill → Plugin | 引用和指导使用 Plugin 能力 |
-| Skill → Ask | 提供提问条件、参数要求和默认值 |
-| Agent → Ask | 发起结构化信息收集 |
-| Agent → Plugin | 选择并调用命令 |
-| Plugin → Authorization | 请求权限判断 |
-| Authorization → Plugin | 返回允许、拒绝或需要 Grant |
-| Ask → Agent | 返回回答、跳过、委托、取消或超时结果 |
+| 交互关系               | 允许的职责                           |
+| ---------------------- | ------------------------------------ |
+| Agent → Skill Runtime  | 匹配、激活、获取 Skill Context       |
+| Skill → Plugin         | 引用和指导使用 Plugin 能力           |
+| Skill → Ask            | 提供提问条件、参数要求和默认值       |
+| Agent → Ask            | 发起结构化信息收集                   |
+| Agent → Plugin         | 选择并调用命令                       |
+| Plugin → Authorization | 请求权限判断                         |
+| Authorization → Plugin | 返回允许、拒绝或需要 Grant           |
+| Ask → Agent            | 返回回答、跳过、委托、取消或超时结果 |
 
 这里要注意：Skill 不直接调用 Plugin Executor，也不直接调用 Ask Host。实际调用由 Agent Runtime 编排。
 
@@ -196,12 +196,12 @@ skills/
 
 其中：
 
-| 文件         | 职责                  | 加载时机 |
-| ---------- | ------------------- | ---- |
-| SKILL.md   | 技能描述、适用场景、工作流程、关键规则 | 激活后  |
-| references | 详细领域知识              | 按需读取 |
-| examples   | 示例和参考输出             | 按需读取 |
-| scripts    | 可执行辅助程序（如宿主支持）      | 显式调用 |
+| 文件       | 职责                                   | 加载时机 |
+| ---------- | -------------------------------------- | -------- |
+| SKILL.md   | 技能描述、适用场景、工作流程、关键规则 | 激活后   |
+| references | 详细领域知识                           | 按需读取 |
+| examples   | 示例和参考输出                         | 按需读取 |
+| scripts    | 可执行辅助程序（如宿主支持）           | 显式调用 |
 
 不建议把所有领域知识全部写进 `SKILL.md`。
 
@@ -327,14 +327,14 @@ Agent 根据任务选择 Skill，Runtime 检查：
 
 这里建议采用混合策略：
 
-| 场景           | 推荐方式                |
-| ------------ | ------------------- |
-| 用户明确指定 Skill | 直接匹配并检查激活条件         |
+| 场景               | 推荐方式                 |
+| ------------------ | ------------------------ |
+| 用户明确指定 Skill | 直接匹配并检查激活条件   |
 | 任务意图明确       | Matcher 推荐，Agent 决策 |
-| 多个 Skill 适配  | Agent 综合任务选择        |
-| 任务不明确        | 先澄清，不盲目激活           |
-| Skill 被禁用    | 不允许自动激活             |
-| Skill 不可用    | 提供原因，不伪装成已激活        |
+| 多个 Skill 适配    | Agent 综合任务选择       |
+| 任务不明确         | 先澄清，不盲目激活       |
+| Skill 被禁用       | 不允许自动激活           |
+| Skill 不可用       | 提供原因，不伪装成已激活 |
 
 **核心判断：匹配是推荐，激活是 Runtime 状态变更。**
 
@@ -458,11 +458,11 @@ flowchart TD
   L2 --> Work
 ```
 
-| 加载层级 | 加载内容 | 主要目的 |
-| --- | --- | --- |
-| L0 | Metadata | 发现和匹配 |
-| L1 | SKILL.md | 任务指导 |
-| L2 | References / Examples | 补充领域知识 |
+| 加载层级 | 加载内容              | 主要目的     |
+| -------- | --------------------- | ------------ |
+| L0       | Metadata              | 发现和匹配   |
+| L1       | SKILL.md              | 任务指导     |
+| L2       | References / Examples | 补充领域知识 |
 
 建议额外设置资源加载约束：
 
@@ -478,11 +478,11 @@ flowchart TD
 
 ### 3.1 三个对象必须彻底分离
 
-| 对象            | 负责什么             | 不负责什么            |
-| ------------- | ---------------- | ---------------- |
-| Plugin        | 提供命令、订阅、资源和执行实现  | 不决定 Agent 是否应该使用 |
-| Skill         | 提供业务知识、任务策略和能力选择 | 不授予命令权限          |
-| Authorization | 决定当前调用是否有权限执行    | 不决定业务任务应该选择哪个命令  |
+| 对象          | 负责什么                         | 不负责什么                     |
+| ------------- | -------------------------------- | ------------------------------ |
+| Plugin        | 提供命令、订阅、资源和执行实现   | 不决定 Agent 是否应该使用      |
+| Skill         | 提供业务知识、任务策略和能力选择 | 不授予命令权限                 |
+| Authorization | 决定当前调用是否有权限执行       | 不决定业务任务应该选择哪个命令 |
 
 建议采用以下关系：
 
@@ -513,7 +513,7 @@ commandAccessOf(entry, {
   workspaceId,
   input,
   mode: 'dispatch',
-})
+});
 ```
 
 让 Skill 激活状态影响 Plugin 命令的访问。
@@ -558,13 +558,13 @@ if (!access.allowed) {
 
 例如：
 
-| Skill 状态  | Grant 状态 | 结果         |
-| --------- | -------- | ---------- |
-| 未激活       | 已授权      | 不暴露给 Agent |
-| 已激活       | 未授权      | 需要用户授权     |
-| 已激活       | 已授权      | 可以执行       |
-| 已激活       | 已拒绝      | 拒绝执行       |
-| Skill 不存在 | 已授权      | 不允许通过      |
+| Skill 状态   | Grant 状态 | 结果           |
+| ------------ | ---------- | -------------- |
+| 未激活       | 已授权     | 不暴露给 Agent |
+| 已激活       | 未授权     | 需要用户授权   |
+| 已激活       | 已授权     | 可以执行       |
+| 已激活       | 已拒绝     | 拒绝执行       |
+| Skill 不存在 | 已授权     | 不允许通过     |
 
 这里还有一个非常重要的安全要求：
 
@@ -609,11 +609,11 @@ interface PluginCommandDefinition {
 建议将其内部逻辑拆成可独立测试的纯函数：
 
 ```typescript
-evaluateSkillExposure()
-evaluateGrantRequirement()
-evaluateWorkspaceScope()
-evaluateOriginPermission()
-evaluateCommandAuthorization()
+evaluateSkillExposure();
+evaluateGrantRequirement();
+evaluateWorkspaceScope();
+evaluateOriginPermission();
+evaluateCommandAuthorization();
 ```
 
 最终仍由一个统一的 `commandAccessOf()` 组合返回结果。
@@ -738,15 +738,15 @@ Ask 是本次重构的另一个重点。
 
 尤其需要区分：
 
-| 需求              | 应使用什么机制                      |
-| --------------- | ---------------------------- |
-| 用户缺少文件路径        | Ask                          |
-| 用户没有指定输出格式      | Ask 或 Skill 默认值              |
-| 需要用户选择图表类型      | Ask                          |
-| 需要用户补充数据范围      | Ask                          |
-| 删除文件需要用户授权      | Authorization / Confirmation |
-| 用户需要查看执行结果      | Agent Response               |
-| Agent 不知道下一步怎么做 | Skill / Agent 自主决策           |
+| 需求                     | 应使用什么机制               |
+| ------------------------ | ---------------------------- |
+| 用户缺少文件路径         | Ask                          |
+| 用户没有指定输出格式     | Ask 或 Skill 默认值          |
+| 需要用户选择图表类型     | Ask                          |
+| 需要用户补充数据范围     | Ask                          |
+| 删除文件需要用户授权     | Authorization / Confirmation |
+| 用户需要查看执行结果     | Agent Response               |
+| Agent 不知道下一步怎么做 | Skill / Agent 自主决策       |
 
 **参数收集与操作授权必须是两条独立链路。**
 
@@ -783,12 +783,12 @@ Skill 定义什么时候问、问什么、默认值是什么。
 
 在生成 PPT 之前，优先检查以下参数：
 
-| 参数 | 是否必须 | 默认值 |
-|---|---|---|
-| 输出主题 | 否 | 根据内容自动确定 |
-| 页面比例 | 否 | 16:9 |
-| 目标页数 | 否 | 根据内容规划 |
-| 风格 | 否 | 商务简洁 |
+| 参数     | 是否必须 | 默认值           |
+| -------- | -------- | ---------------- |
+| 输出主题 | 否       | 根据内容自动确定 |
+| 页面比例 | 否       | 16:9             |
+| 目标页数 | 否       | 根据内容规划     |
+| 风格     | 否       | 商务简洁         |
 
 只有当缺失参数会显著影响最终结果时才提问。
 
@@ -876,20 +876,20 @@ interface AskOption {
 
 建议增加以下约束：
 
-| 校验项            | 建议规则                |
-| -------------- | ------------------- |
-| questions      | 1–4 个               |
-| question.id    | 非空、唯一、长度限制          |
-| question.title | trim 后非空，长度限制       |
-| options        | 必须为数组               |
-| options        | 2–6 个               |
-| option.value   | 非空、唯一               |
-| option.label   | trim 后非空            |
-| timeoutMs      | 有限整数，处于允许范围         |
-| defaultValue   | 必须属于该题 options      |
+| 校验项         | 建议规则                   |
+| -------------- | -------------------------- |
+| questions      | 1–4 个                     |
+| question.id    | 非空、唯一、长度限制       |
+| question.title | trim 后非空，长度限制      |
+| options        | 必须为数组                 |
+| options        | 2–6 个                     |
+| option.value   | 非空、唯一                 |
+| option.label   | trim 后非空                |
+| timeoutMs      | 有限整数，处于允许范围     |
+| defaultValue   | 必须属于该题 options       |
 | requestId      | 唯一且不可复用             |
 | turnId         | 必须与当前 Agent Turn 匹配 |
-| scope          | 由 Runtime 可信注入      |
+| scope          | 由 Runtime 可信注入        |
 
 特别是 `timeoutMs`。
 
@@ -986,10 +986,7 @@ Ask Tool 的取消和 AskHost 的取消必须统一。
 建议：
 
 ```typescript
-async function executeAsk(
-  request: AskRequest,
-  signal: AbortSignal,
-) {
+async function executeAsk(request: AskRequest, signal: AbortSignal) {
   return askHost.open(request, {
     signal,
   });
@@ -1002,11 +999,7 @@ AskHost 内部：
 signal.addEventListener(
   'abort',
   () => {
-    settle(
-      requestId,
-      'cancelled',
-      [],
-    );
+    settle(requestId, 'cancelled', []);
   },
   { once: true },
 );
@@ -1027,7 +1020,7 @@ signal.addEventListener(
 不建议只依赖：
 
 ```typescript
-domain ?? skill
+domain ?? skill;
 ```
 
 因为两个 Skill 可能共享一个 Domain，从而相互影响静默状态。
@@ -1113,11 +1106,11 @@ Agent 可以自行确定：
 
 建议 Skill 使用三种参数策略：
 
-| 策略          | 含义       |
-| ----------- | -------- |
-| required    | 缺失时必须补充  |
+| 策略        | 含义             |
+| ----------- | ---------------- |
+| required    | 缺失时必须补充   |
 | defaultable | 缺失时使用默认值 |
-| optional    | 缺失时忽略    |
+| optional    | 缺失时忽略       |
 
 Ask 只处理必要且允许询问的参数。
 
@@ -1227,21 +1220,17 @@ stateDiagram-v2
 
 Ask Tool Result 在 Host 终态之外额外可能有 `rejected`，表示请求未进入 Pending（校验失败、Turn 限制、pending-conflict 等）。
 
-| 层次 | 状态集合 |
-| --- | --- |
+| 层次                 | 状态集合                                                  |
+| -------------------- | --------------------------------------------------------- |
 | AskHost 交互生命周期 | Pending、Answered、Skipped、Delegated、Cancelled、Timeout |
-| Ask Tool Result | 上述终态 + `rejected`（请求未进入 Pending 的错误返回） |
+| Ask Tool Result      | 上述终态 + `rejected`（请求未进入 Pending 的错误返回）    |
 
 建议将 Host 终态的共同处理统一到 `settle()`（`rejected` 不经过 `settle()`）。
 
 例如：
 
 ```typescript
-settle(
-  requestId,
-  status,
-  answers,
-);
+settle(requestId, status, answers);
 ```
 
 统一处理：
@@ -1318,14 +1307,14 @@ flowchart TD
 
 建议明确以下语义：
 
-| 状态 | Agent 行为 | 是否计入 Skip |
-| --- | --- | --- |
-| answered | 使用用户答案 | 否，清零 |
-| skipped | 使用默认值 | 是 |
-| delegated | 自主决策 | 否 |
-| cancelled | 根据取消原因处理 | 否 |
-| timeout | 使用超时回退策略 | 否 |
-| rejected | 处理协议或运行错误 | 否 |
+| 状态      | Agent 行为         | 是否计入 Skip |
+| --------- | ------------------ | ------------- |
+| answered  | 使用用户答案       | 否，清零      |
+| skipped   | 使用默认值         | 是            |
+| delegated | 自主决策           | 否            |
+| cancelled | 根据取消原因处理   | 否            |
+| timeout   | 使用超时回退策略   | 否            |
+| rejected  | 处理协议或运行错误 | 否            |
 
 ## 五、SYSTEM_PROMPT 与 Skill Prompt 优化
 
@@ -1428,7 +1417,7 @@ Interaction Tools:
 不要再通过：
 
 ```typescript
-filterAppendSystemPrompt()
+filterAppendSystemPrompt();
 ```
 
 依赖 `## Skill:`、`###` 等 Markdown 标题去判断 Prompt 所属 Skill。
@@ -1522,10 +1511,7 @@ interface SkillRegistry {
 
   get(skillId: string): SkillMetadata | undefined;
 
-  getResource(
-    skillId: string,
-    resourcePath: string,
-  ): Promise<SkillResource>;
+  getResource(skillId: string, resourcePath: string): Promise<SkillResource>;
 
   list(): SkillMetadata[];
 }
@@ -1540,18 +1526,11 @@ interface SkillRuntime {
     context: ActivationContext,
   ): Promise<ActivationResult>;
 
-  deactivate(
-    skillId: string,
-    context: ActivationContext,
-  ): Promise<void>;
+  deactivate(skillId: string, context: ActivationContext): Promise<void>;
 
-  getActiveSkills(
-    workspaceId: string,
-  ): ActiveSkill[];
+  getActiveSkills(workspaceId: string): ActiveSkill[];
 
-  buildContext(
-    workspaceId: string,
-  ): Promise<SkillContext>;
+  buildContext(workspaceId: string): Promise<SkillContext>;
 }
 ```
 
@@ -1561,9 +1540,7 @@ interface SkillRuntime {
 interface PluginRegistry {
   listCommands(): PluginCommandDefinition[];
 
-  getCommand(
-    commandId: string,
-  ): PluginCommandDefinition | undefined;
+  getCommand(commandId: string): PluginCommandDefinition | undefined;
 
   resolveCommand(
     pluginId: string,
@@ -1596,10 +1573,7 @@ interface AskRuntime {
     },
   ): Promise<AskResult>;
 
-  answer(
-    requestId: string,
-    answers: AskAnswer[],
-  ): void;
+  answer(requestId: string, answers: AskAnswer[]): void;
 
   skip(requestId: string): void;
 
@@ -1619,20 +1593,20 @@ interface AskRuntime {
 
 建议将以下内容纳入架构不变量，后续所有工单都以此为准。
 
-| 编号   | 不变量                                    |
-| ---- | -------------------------------------- |
-| S-01 | Skill 激活不等于命令授权                        |
-| S-02 | 模型不能自行伪造 Active Skill 身份               |
-| S-03 | Plugin 命令必须在 Dispatch 处重新进行权限判断        |
-| S-04 | Skill 只能引用能力，不能直接授予权限                  |
+| 编号 | 不变量                                            |
+| ---- | ------------------------------------------------- |
+| S-01 | Skill 激活不等于命令授权                          |
+| S-02 | 模型不能自行伪造 Active Skill 身份                |
+| S-03 | Plugin 命令必须在 Dispatch 处重新进行权限判断     |
+| S-04 | Skill 只能引用能力，不能直接授予权限              |
 | S-05 | Workspace 之间的 Skill、Ask 和 Grant 状态不能串用 |
-| S-06 | 外部 Plugin View 不能调用未授权的宿主能力            |
-| S-07 | Ask 参数必须经过 Runtime 校验                  |
-| S-08 | Ask 不能代替敏感操作确认                         |
-| S-09 | Ask 的所有终态必须幂等                          |
-| S-10 | Agent Turn 结束必须清理对应 Ask 状态             |
-| S-11 | Skill 资源只能在其授权资源范围内读取                  |
-| S-12 | Plugin 命令和订阅必须根据可信 origin 检查           |
+| S-06 | 外部 Plugin View 不能调用未授权的宿主能力         |
+| S-07 | Ask 参数必须经过 Runtime 校验                     |
+| S-08 | Ask 不能代替敏感操作确认                          |
+| S-09 | Ask 的所有终态必须幂等                            |
+| S-10 | Agent Turn 结束必须清理对应 Ask 状态              |
+| S-11 | Skill 资源只能在其授权资源范围内读取              |
+| S-12 | Plugin 命令和订阅必须根据可信 origin 检查         |
 
 尤其是插件 View 相关部分：
 
@@ -1693,15 +1667,15 @@ type AskEvent =
 
 建议统计：
 
-| 指标                | 目的              |
-| ----------------- | --------------- |
-| Ask 调用次数          | 判断 Agent 是否过度提问 |
-| Ask 回答率           | 判断提问是否有效        |
-| Ask 跳过率           | 判断提问是否必要        |
-| Ask 委托率           | 判断默认策略是否足够      |
-| Ask 超时率           | 判断交互体验          |
-| 每个 Skill 的 Ask 次数 | 识别提问过多的 Skill   |
-| Ask 平均等待时间        | 评估交互效率          |
+| 指标                   | 目的                    |
+| ---------------------- | ----------------------- |
+| Ask 调用次数           | 判断 Agent 是否过度提问 |
+| Ask 回答率             | 判断提问是否有效        |
+| Ask 跳过率             | 判断提问是否必要        |
+| Ask 委托率             | 判断默认策略是否足够    |
+| Ask 超时率             | 判断交互体验            |
+| 每个 Skill 的 Ask 次数 | 识别提问过多的 Skill    |
+| Ask 平均等待时间       | 评估交互效率            |
 
 这些数据能帮助后续优化 Skill，而不是仅凭 Prompt 调整。
 
@@ -1733,7 +1707,7 @@ type AskEvent =
 
 重点覆盖：
 
-| Skill    | Grant   | 预期          |
+| Skill    | Grant   | 预期        |
 | -------- | ------- | ----------- |
 | Inactive | Granted | Denied      |
 | Active   | Missing | Needs Grant |
@@ -1833,42 +1807,42 @@ flowchart TD
 
 最后补充一张关系矩阵，防止后续实现时再次发生职责混淆。
 
-| 能力 / 职责 | Skill | Plugin | Ask | Authorization |
-| --- | --- | --- | --- | --- |
-| 业务知识 | 负责 | | | |
-| 任务工作流 | 负责 | | | |
-| 命令定义 | | 负责 | | |
-| 命令执行 | | 负责 | | |
-| 参数收集策略 | 负责 | | | |
-| 参数交互 | | | 负责 | |
-| Ask 生命周期 | | | 负责 | |
-| 能力暴露策略 | 参与 | 声明 | | 校验 |
-| 用户授权 | | | | 负责 |
-| Workspace 隔离 | | | | 负责 |
-| 执行取消 | 执行配合 | | 交互配合 | |
-| 运行观测 | 提供事件 | 提供事件 | 提供事件 | 提供事件 |
+| 能力 / 职责    | Skill    | Plugin   | Ask      | Authorization |
+| -------------- | -------- | -------- | -------- | ------------- |
+| 业务知识       | 负责     |          |          |               |
+| 任务工作流     | 负责     |          |          |               |
+| 命令定义       |          | 负责     |          |               |
+| 命令执行       |          | 负责     |          |               |
+| 参数收集策略   | 负责     |          |          |               |
+| 参数交互       |          |          | 负责     |               |
+| Ask 生命周期   |          |          | 负责     |               |
+| 能力暴露策略   | 参与     | 声明     |          | 校验          |
+| 用户授权       |          |          |          | 负责          |
+| Workspace 隔离 |          |          |          | 负责          |
+| 执行取消       | 执行配合 |          | 交互配合 |               |
+| 运行观测       | 提供事件 | 提供事件 | 提供事件 | 提供事件      |
 
 ## 十三、建议纳入架构冻结的关键规则
 
 为了避免图示和代码实现产生偏差，建议将以下规则作为最终架构不变量：
 
-| 编号 | 规则 |
-| --- | --- |
+| 编号    | 规则                                                          |
+| ------- | ------------------------------------------------------------- |
 | ARCH-01 | Skill Registry 负责发现和管理 Skill，不负责执行 Plugin 命令。 |
-| ARCH-02 | Skill Runtime 是 Skill 激活状态的唯一可信管理入口。 |
-| ARCH-03 | Skill Metadata 与 Skill Instructions 分离加载。 |
-| ARCH-04 | Skill references 必须支持按需加载。 |
-| ARCH-05 | Plugin Registry 是命令定义的权威来源。 |
-| ARCH-06 | Skill Activation 只控制命令暴露，不授予执行权限。 |
-| ARCH-07 | Authorization 在 Dispatch 阶段重新检查权限。 |
-| ARCH-08 | Ask Policy 由 Skill 提供，Ask Runtime 负责强制执行协议。 |
-| ARCH-09 | Ask Host 负责交互生命周期，不负责业务提问决策。 |
-| ARCH-10 | Ask 的所有终态统一通过幂等结算入口。 |
-| ARCH-11 | Ask 必须同时遵守 Turn 级和 Workspace 级限制。 |
-| ARCH-12 | Ask 不能替代敏感操作的授权确认。 |
-| ARCH-13 | Workspace、Turn、Skill 三种 Scope 必须独立管理。 |
-| ARCH-14 | Prompt 只描述 Agent 行为，不承担权限控制。 |
-| ARCH-15 | 所有模块之间的身份和权限信息必须由可信 Runtime 注入。 |
+| ARCH-02 | Skill Runtime 是 Skill 激活状态的唯一可信管理入口。           |
+| ARCH-03 | Skill Metadata 与 Skill Instructions 分离加载。               |
+| ARCH-04 | Skill references 必须支持按需加载。                           |
+| ARCH-05 | Plugin Registry 是命令定义的权威来源。                        |
+| ARCH-06 | Skill Activation 只控制命令暴露，不授予执行权限。             |
+| ARCH-07 | Authorization 在 Dispatch 阶段重新检查权限。                  |
+| ARCH-08 | Ask Policy 由 Skill 提供，Ask Runtime 负责强制执行协议。      |
+| ARCH-09 | Ask Host 负责交互生命周期，不负责业务提问决策。               |
+| ARCH-10 | Ask 的所有终态统一通过幂等结算入口。                          |
+| ARCH-11 | Ask 必须同时遵守 Turn 级和 Workspace 级限制。                 |
+| ARCH-12 | Ask 不能替代敏感操作的授权确认。                              |
+| ARCH-13 | Workspace、Turn、Skill 三种 Scope 必须独立管理。              |
+| ARCH-14 | Prompt 只描述 Agent 行为，不承担权限控制。                    |
+| ARCH-15 | 所有模块之间的身份和权限信息必须由可信 Runtime 注入。         |
 
 ## 十四、评审结论与实施前置阶段（P-1）
 
@@ -1878,11 +1852,11 @@ flowchart TD
 
 ### 14.1 成熟度评估
 
-| 维度 | 评定 | 依据 |
-| --- | --- | --- |
-| 架构方向 | 基本成熟 | Skill、Plugin、Ask、Authorization 的职责边界已经明确 |
+| 维度     | 评定     | 依据                                                     |
+| -------- | -------- | -------------------------------------------------------- |
+| 架构方向 | 基本成熟 | Skill、Plugin、Ask、Authorization 的职责边界已经明确     |
 | 技术协议 | 需要冻结 | 部分接口和状态定义仍是建议性设计，尚未与现有代码完全对齐 |
-| 实施工单 | 需要细化 | 缺少精确的改造范围、依赖关系、兼容策略和验收条件 |
+| 实施工单 | 需要细化 | 缺少精确的改造范围、依赖关系、兼容策略和验收条件         |
 | 全面编码 | 暂不建议 | 直接执行可能导致重复造轮子、接口不兼容和不必要的架构扩张 |
 
 ### 14.2 尚需解决的 7 个问题
@@ -2030,15 +2004,15 @@ UI Pending Card
 2. 优先复用现有 ResourceLoader、AskHost、Authorization 和 Session 机制。
 3. 每个 ARCH 工单必须产出四要素：现状证据、差异分析、决策结论、验收标准。
 
-| 工单 | 核查内容 | 输出 |
-| --- | --- | --- |
-| ARCH-001 | Skill ResourceLoader 与现有加载机制 | Skill 现状与目标映射 |
-| ARCH-002 | Skill Activation 和 Session 生命周期 | 激活状态管理设计 |
-| ARCH-003 | Plugin Registry 与命令注册 | 命令暴露及执行边界 |
-| ARCH-004 | Authorization 和 Grant | 权限判断完整矩阵 |
-| ARCH-005 | Ask Tool / AskHost / IPC | Ask 生命周期与调用链 |
-| ARCH-006 | Prompt 构建和 Skill 注入 | Prompt 改造方案 |
-| ARCH-007 | 现有测试与兼容性 | 回归测试基线 |
+| 工单     | 核查内容                             | 输出                 |
+| -------- | ------------------------------------ | -------------------- |
+| ARCH-001 | Skill ResourceLoader 与现有加载机制  | Skill 现状与目标映射 |
+| ARCH-002 | Skill Activation 和 Session 生命周期 | 激活状态管理设计     |
+| ARCH-003 | Plugin Registry 与命令注册           | 命令暴露及执行边界   |
+| ARCH-004 | Authorization 和 Grant               | 权限判断完整矩阵     |
+| ARCH-005 | Ask Tool / AskHost / IPC             | Ask 生命周期与调用链 |
+| ARCH-006 | Prompt 构建和 Skill 注入             | Prompt 改造方案      |
+| ARCH-007 | 现有测试与兼容性                     | 回归测试基线         |
 
 每项都必须以代码和测试为依据，不能只根据注释或设计文档推断。
 
@@ -2048,28 +2022,28 @@ P-1 不能停留在代码盘点。每个 ARCH 工单必须回答：现有机制�
 
 P-1 结束时必须形成一份协议冻结记录，至少固定以下内容；后续 P0–P4 不得随意改变，确需调整时记录变更原因与影响范围：
 
-| 冻结项 | 内容 |
-| --- | --- |
-| Skill 生命周期与状态 | 各状态定义、状态来源与转换规则 |
-| Skill 与命令暴露 | Active Skill 与 Plugin 命令暴露关系、多 Skill / 多 Plugin 引用语义 |
-| Ask 协议 | 请求、响应、取消及终态协议，`rejected` 的归属 |
-| 交互限制 | Turn 与 Workspace 的交互限制 |
-| Authorization | 权限判断顺序与各门禁边界 |
-| Prompt 与资源加载 | Prompt 构建与 Skill 资源加载边界 |
+| 冻结项               | 内容                                                               |
+| -------------------- | ------------------------------------------------------------------ |
+| Skill 生命周期与状态 | 各状态定义、状态来源与转换规则                                     |
+| Skill 与命令暴露     | Active Skill 与 Plugin 命令暴露关系、多 Skill / 多 Plugin 引用语义 |
+| Ask 协议             | 请求、响应、取消及终态协议，`rejected` 的归属                      |
+| 交互限制             | Turn 与 Workspace 的交互限制                                       |
+| Authorization        | 权限判断顺序与各门禁边界                                           |
+| Prompt 与资源加载    | Prompt 构建与 Skill 资源加载边界                                   |
 
 ### 14.4 全面执行准入标准
 
-| 检查项 | 通过条件 |
-| --- | --- |
-| Skill 现状 | 已明确复用和新增边界 |
-| Skill 状态 | 生命周期和状态来源明确 |
-| Plugin 能力 | 命令暴露和授权职责明确 |
-| Authorization | 权限判断矩阵完整 |
-| Ask Contract | 输入、输出和错误状态冻结 |
-| Ask 生命周期 | 超时、取消、回答竞争行为明确 |
-| Prompt | 全局规则与 Skill 策略无冲突 |
-| 测试 | 有现有行为回归基线 |
-| 工单 | 每项有文件范围、验收标准和依赖 |
+| 检查项        | 通过条件                       |
+| ------------- | ------------------------------ |
+| Skill 现状    | 已明确复用和新增边界           |
+| Skill 状态    | 生命周期和状态来源明确         |
+| Plugin 能力   | 命令暴露和授权职责明确         |
+| Authorization | 权限判断矩阵完整               |
+| Ask Contract  | 输入、输出和错误状态冻结       |
+| Ask 生命周期  | 超时、取消、回答竞争行为明确   |
+| Prompt        | 全局规则与 Skill 策略无冲突    |
+| 测试          | 有现有行为回归基线             |
+| 工单          | 每项有文件范围、验收标准和依赖 |
 
 全部通过后，才适合进入连续编码阶段。
 
@@ -2150,51 +2124,51 @@ P-1 结束时必须形成一份协议冻结记录，至少固定以下内容；�
 
 ### 建议工单拆分
 
-| 工单 | 内容 | 阶段 |
-| --- | --- | --- |
-| ARCH-001 | Skill ResourceLoader 与现有加载机制核查 | P-1 |
-| ARCH-002 | Skill Activation 和 Session 生命周期核查 | P-1 |
-| ARCH-003 | Plugin Registry 与命令注册核查 | P-1 |
-| ARCH-004 | Authorization 和 Grant 核查 | P-1 |
-| ARCH-005 | Ask Tool / AskHost / IPC 核查 | P-1 |
-| ARCH-006 | Prompt 构建和 Skill 注入核查 | P-1 |
-| ARCH-007 | 现有测试与兼容性基线 | P-1 |
-| SKILL-001 | Skill Metadata 和 Registry 协议 | P0 |
-| SKILL-002 | Skill 生命周期与状态管理 | P0 |
-| SKILL-003 | Skill 渐进式加载 | P3 |
-| SKILL-004 | Skill Context 与 Prompt 重构 | P3 |
-| ASK-001 | Ask Contract 和 Schema 规范 | P1 |
-| ASK-002 | Ask Runtime 校验增强 | P1 |
-| ASK-003 | Turn 级限制、AbortSignal 与取消链路 | P1 |
-| ASK-004 | Skip / Delegate / Timeout 语义规范 | P1 |
-| ASK-005 | Ask Prompt 去重与 Skill Policy 整合 | P3 |
-| AUTH-001 | Skill Gate 与 Grant Gate 分离 | P2 |
-| AUTH-002 | Trusted Origin 和 Dispatch 权限验证 | P2 |
-| AUTH-003 | Plugin View / Subscription 安全审查 | P2 |
-| OBS-001 | Skill / Ask 运行观测 | P4 |
-| TEST-001 | Skill / Ask / Authorization 集成测试 | P4 |
+| 工单      | 内容                                     | 阶段 |
+| --------- | ---------------------------------------- | ---- |
+| ARCH-001  | Skill ResourceLoader 与现有加载机制核查  | P-1  |
+| ARCH-002  | Skill Activation 和 Session 生命周期核查 | P-1  |
+| ARCH-003  | Plugin Registry 与命令注册核查           | P-1  |
+| ARCH-004  | Authorization 和 Grant 核查              | P-1  |
+| ARCH-005  | Ask Tool / AskHost / IPC 核查            | P-1  |
+| ARCH-006  | Prompt 构建和 Skill 注入核查             | P-1  |
+| ARCH-007  | 现有测试与兼容性基线                     | P-1  |
+| SKILL-001 | Skill Metadata 和 Registry 协议          | P0   |
+| SKILL-002 | Skill 生命周期与状态管理                 | P0   |
+| SKILL-003 | Skill 渐进式加载                         | P3   |
+| SKILL-004 | Skill Context 与 Prompt 重构             | P3   |
+| ASK-001   | Ask Contract 和 Schema 规范              | P1   |
+| ASK-002   | Ask Runtime 校验增强                     | P1   |
+| ASK-003   | Turn 级限制、AbortSignal 与取消链路      | P1   |
+| ASK-004   | Skip / Delegate / Timeout 语义规范       | P1   |
+| ASK-005   | Ask Prompt 去重与 Skill Policy 整合      | P3   |
+| AUTH-001  | Skill Gate 与 Grant Gate 分离            | P2   |
+| AUTH-002  | Trusted Origin 和 Dispatch 权限验证      | P2   |
+| AUTH-003  | Plugin View / Subscription 安全审查      | P2   |
+| OBS-001   | Skill / Ask 运行观测                     | P4   |
+| TEST-001  | Skill / Ask / Authorization 集成测试     | P4   |
 
 ## 十六、最终建议：哪些保留，哪些重构，哪些不要做
 
 这是我认为最重要的落地判断。
 
-| 当前设计                 | 建议      | 原因                   |
-| -------------------- | ------- | -------------------- |
-| Pi ResourceLoader    | 保留      | 不需要重复造 Skill Loader  |
-| SKILL.md             | 保留      | 继续作为领域知识载体           |
-| Skill Activation     | 重构      | 明确状态与可信运行时管理         |
-| activeOwners         | 保留但明确语义 | 只控制能力暴露，不代表授权        |
-| commandAccessOf      | 拆分内部决策  | 降低权限判断耦合             |
-| askGuideBlocks       | 逐步替换    | 避免全量提问策略注入           |
-| AskHost              | 保留核心机制  | 幂等结算、超时、跳过机制有价值      |
-| Ask Schema           | 重构      | 增加 Scope、Turn 和更完整校验 |
-| Ask Tool Description | 精简      | 只保留工具协议              |
-| SYSTEM_PROMPT        | 重构      | 消除重复规则和工具数量冲突        |
-| 正则过滤 Skill Prompt    | 逐步退役    | 改用结构化 Context        |
-| Skill 全量加载           | 不做      | 保持渐进式加载              |
-| Skill 直接授权 Plugin    | 不做      | 破坏权限边界               |
-| Ask 替代操作审批           | 不做      | 参数收集与授权必须分离          |
-| 所有 Skill 都注入完整正文     | 不做      | 造成上下文膨胀              |
+| 当前设计                  | 建议           | 原因                           |
+| ------------------------- | -------------- | ------------------------------ |
+| Pi ResourceLoader         | 保留           | 不需要重复造 Skill Loader      |
+| SKILL.md                  | 保留           | 继续作为领域知识载体           |
+| Skill Activation          | 重构           | 明确状态与可信运行时管理       |
+| activeOwners              | 保留但明确语义 | 只控制能力暴露，不代表授权     |
+| commandAccessOf           | 拆分内部决策   | 降低权限判断耦合               |
+| askGuideBlocks            | 逐步替换       | 避免全量提问策略注入           |
+| AskHost                   | 保留核心机制   | 幂等结算、超时、跳过机制有价值 |
+| Ask Schema                | 重构           | 增加 Scope、Turn 和更完整校验  |
+| Ask Tool Description      | 精简           | 只保留工具协议                 |
+| SYSTEM_PROMPT             | 重构           | 消除重复规则和工具数量冲突     |
+| 正则过滤 Skill Prompt     | 逐步退役       | 改用结构化 Context             |
+| Skill 全量加载            | 不做           | 保持渐进式加载                 |
+| Skill 直接授权 Plugin     | 不做           | 破坏权限边界                   |
+| Ask 替代操作审批          | 不做           | 参数收集与授权必须分离         |
+| 所有 Skill 都注入完整正文 | 不做           | 造成上下文膨胀                 |
 
 ### 最终架构原则
 

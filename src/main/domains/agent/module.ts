@@ -70,7 +70,11 @@ import type { PluginManager } from '../../plugin/manager.ts';
 import type { CommandGrantStore } from '../../registry/grant-store.ts';
 import { AgentApp } from './runtime/agent-app.ts';
 import type { OpenAuthorizationPage } from './runtime/page-login.ts';
-import { AskHost, validateAskRequest } from './runtime/ask-host.ts';
+import {
+  AskHost,
+  AskRejectedError,
+  validateAskRequest,
+} from './runtime/ask-host.ts';
 import {
   PermissionHost,
   type PermissionOpenInput,
@@ -449,36 +453,61 @@ export class AgentModule implements DomainModule {
 
   /**
    * Ask Card 闸门：提问授权只来自技能「提问建议」。
-   * 缺该节 / 没有已激活技能 → fail-closed；形状与上限不合规也拒。
+   * 缺 about / 技能未激活 / 缺节 → fail-closed；形状与上限不合规也拒。
+   * 拒绝以 AskRejectedError 抛出，由 Ask 工具返回结构化 rejected（不建卡）。
    */
   private async openAsk(
     workspaceId: string,
     request: AskRequest,
+    options: { signal?: AbortSignal; sessionKey?: string } = {},
   ): Promise<AskAnswer> {
     const problem = validateAskRequest(request);
-    if (problem) throw new CallFailure('invalid', problem);
+    if (problem) throw new AskRejectedError('invalid', problem);
     const skills = this.app?.skillsFor(workspaceId);
-    const domain = request.about?.domain;
-    let skill = request.about?.skill ?? null;
-    if (!skill && domain) {
+    const about = request.about;
+    const domain = about?.domain;
+    let skill: string | null = null;
+    if (about?.skill) {
+      skill = about.skill;
+      if (!skills?.isVisible(skill)) {
+        throw new AskRejectedError(
+          'not-allowed',
+          `ask-not-allowed：技能 ${skill} 未激活或不存在`,
+        );
+      }
+    } else if (domain) {
       skill = skills?.skillOfDomain(domain) ?? null;
       if (!skill) {
-        throw new CallFailure(
-          'invalid',
+        throw new AskRejectedError(
+          'not-allowed',
           `ask-not-allowed：插件 ${domain} 没有已激活的技能`,
         );
       }
+    } else {
+      throw new AskRejectedError(
+        'not-allowed',
+        'ask-not-allowed：缺少 about.skill 或 about.domain',
+      );
     }
-    if (skill) {
-      const guide = skills?.askGuideOf(skill);
-      if (!guide || guide.status !== 'ok') {
-        throw new CallFailure(
-          'invalid',
-          `ask-not-allowed：技能 ${skill} 缺少「提问建议」节`,
-        );
-      }
+    const guide = skill ? skills?.askGuideOf(skill) : null;
+    if (!guide || guide.status !== 'ok') {
+      throw new AskRejectedError(
+        'not-allowed',
+        `ask-not-allowed：技能 ${skill} 缺少「提问建议」节`,
+      );
     }
-    return this.asks.open(workspaceId, request);
+    const turnId = options.sessionKey
+      ? (this.agents.get(workspaceId, options.sessionKey)?.currentTurnId() ??
+        undefined)
+      : undefined;
+    return this.asks.open(workspaceId, request, {
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(turnId ? { turnId } : {}),
+      scope: {
+        ...(skill ? { skillId: skill } : {}),
+        ...(domain ? { domain } : {}),
+      },
+    });
   }
 
   /** 授权卡：补齐插件名与当前激活技能，便于用户判断上下文。 */
@@ -719,6 +748,8 @@ export class AgentModule implements DomainModule {
         answer: (workspaceId, input) => this.asks.answer(workspaceId, input),
         cancel: (workspaceId) => this.asks.cancel(workspaceId),
         reset: (workspaceId) => this.asks.reset(workspaceId),
+        endTurn: (workspaceId, turnId) =>
+          this.asks.endTurn(workspaceId, turnId),
       },
       {
         pending: (workspaceId) => this.permissions.pendingOf(workspaceId),
@@ -812,7 +843,11 @@ export class AgentModule implements DomainModule {
           createAgentToolsExtension(
             this.tools,
             workspaceId,
-            (req) => this.openAsk(workspaceId, req),
+            (req, options) =>
+              this.openAsk(workspaceId, req, {
+                ...options,
+                sessionKey: sessionKey(),
+              }),
             sessionKey,
             sessionId,
             this.reports,
@@ -1082,7 +1117,7 @@ export class AgentModule implements DomainModule {
       this.registeredWorkspaces.delete(workspaceId);
       this.sessionLists.forget(workspaceId);
       this.permissions.cancel(workspaceId);
-      this.asks.cancel(workspaceId);
+      this.asks.disposeWorkspace(workspaceId);
       this.skillsByWorkspace.delete(workspaceId);
       this.restoredAttachments.delete(workspaceId);
       this.tools.forgetWorkspace(workspaceId);
@@ -1367,7 +1402,7 @@ export class AgentModule implements DomainModule {
     this.models.config = { providers: {} };
     this.modelResources = null;
     this.skillsByWorkspace.clear();
-    this.asks.cancelAll();
+    this.asks.disposeAll();
     this.permissions.cancelAll();
     this.tools.bindPermission(null);
     this.prompts.prompts = [];

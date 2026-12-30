@@ -103,6 +103,8 @@ export class SessionAgent {
   private readonly app: AgentApp;
   private runAccount?: string;
   private aborted = false;
+  /** 当前进行中的回合 id：Ask 的 Turn 级限制据此计数，回合结束清空。 */
+  private activeTurnId: string | null = null;
   private pendingReason = 'replace';
   private dialogHost: DialogHost | null = null;
   private editorText = '';
@@ -210,6 +212,11 @@ export class SessionAgent {
 
   skillsRef() {
     return this.app.skillsFor(this.workspaceId);
+  }
+
+  /** 当前进行中的回合 id；不在回合内时为 null。 */
+  currentTurnId(): string | null {
+    return this.activeTurnId;
   }
 
   resolveSessionsDir(): string {
@@ -339,6 +346,8 @@ export class SessionAgent {
     text: string;
     newSession?: boolean;
     images?: ImageAttachment[];
+    /** 宿主生成的回合 id：Ask / 授权卡等本轮状态按它隔离。 */
+    turnId?: string;
   }): Promise<void> {
     const isEmpty = this.session.messages.length === 0;
     if (params.newSession && !isEmpty) {
@@ -394,6 +403,7 @@ export class SessionAgent {
       }
     }
     try {
+      this.activeTurnId = params.turnId ?? null;
       await session.prompt(
         this.expandSkillCommand(params.text),
         images ? { images } : undefined,
@@ -434,6 +444,7 @@ export class SessionAgent {
       }
       this.runAccount = undefined;
       this.currentTurnContext = null;
+      this.activeTurnId = null;
       // 回合结束通知：会话文件已写完本轮消息，插件按需只读收集轨迹。
       try {
         this.options.afterTurn?.({
