@@ -41,9 +41,23 @@ export interface AppearanceSnapshot extends AppearanceSettings {
   effectiveTheme: 'light' | 'dark';
 }
 
+export const ZOOM_STEPS = [
+  50, 60, 70, 75, 80, 90, 100, 110, 125, 150, 175, 200,
+] as const;
+
 export function normalizeZoom(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 100;
   return Math.min(200, Math.max(50, Math.round(value)));
+}
+
+/** 滚轮 / 快捷键缩放：在标准档位之间上下移动，100% 始终是回落点。 */
+export function stepZoom(percent: number, direction: 'in' | 'out'): number {
+  if (direction === 'in') {
+    return ZOOM_STEPS.find((item) => item > percent) ?? ZOOM_STEPS.at(-1)!;
+  }
+  return (
+    [...ZOOM_STEPS].reverse().find((item) => item < percent) ?? ZOOM_STEPS[0]
+  );
 }
 
 export function normalizeAppearance(

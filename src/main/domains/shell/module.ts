@@ -15,7 +15,8 @@ import type { StorageLayout } from '../../platform/paths.ts';
 import type { AppearanceStore } from '../../platform/appearance.ts';
 import type { PluginFiles } from '../../plugin/files.ts';
 import type { Protocols } from '../../protocols.ts';
-import type { ShellHost } from './native.ts';
+import type { ShellHost, ZoomAction } from './native.ts';
+import { stepZoom } from '../../../shared/appearance.ts';
 import { createLog } from '../../log.ts';
 import type { DomainModule } from '../../registry/module.ts';
 import type { DomainRegistry } from '../../registry/registry.ts';
@@ -99,6 +100,33 @@ export class ShellModule implements DomainModule {
       this.appearance.zoom,
       this.appearance.source,
     );
+    options.host?.setZoomRequestHandler((action) => this.changeZoom(action));
+  }
+
+  /**
+   * 滚轮与菜单缩放：所有入口都写同一份外观状态，设置页看到的百分比与
+   * 实际内容视图一致，Ctrl+0 / 重置按钮总能回到 100%。
+   */
+  private changeZoom(action: ZoomAction): void {
+    const current = Math.round(this.appearance.zoom * 100);
+    const percent = action === 'reset' ? 100 : stepZoom(current, action);
+    const next = Math.min(2, Math.max(0.5, percent / 100));
+    if (next === this.appearance.zoom) return;
+    this.appearance.zoom = next;
+    this.options.appearance.write({
+      theme: this.appearance.source,
+      zoom: next * 100,
+    });
+    this.options.host?.applyAppearance(
+      this.appearance.theme,
+      next,
+      this.appearance.source,
+    );
+    this.registry?.define('shell').resourceOf('appearance')?.patch({
+      theme: this.appearance.theme,
+      source: this.appearance.source,
+      zoom: next,
+    });
   }
 
   /** 全部标签的摘要投影。 */

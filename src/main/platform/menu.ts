@@ -115,6 +115,22 @@ export function installApplicationMenu(
           click: () => host?.openLogsWindow(),
         },
         { type: 'separator' },
+        {
+          label: '放大内容',
+          accelerator: 'CmdOrCtrl+=',
+          click: () => host?.requestZoom('in'),
+        },
+        {
+          label: '缩小内容',
+          accelerator: 'CmdOrCtrl+-',
+          click: () => host?.requestZoom('out'),
+        },
+        {
+          label: '实际大小',
+          accelerator: 'CmdOrCtrl+0',
+          click: () => host?.requestZoom('reset'),
+        },
+        { type: 'separator' },
         { role: 'togglefullscreen', label: '进入全屏' },
       ],
     },
