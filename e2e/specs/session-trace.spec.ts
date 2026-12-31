@@ -287,7 +287,7 @@ test('会话 Trace 标签页：执行图、默认折叠、搜索与图节点联�
     await expect(settings.getByText('Trace 测试会话').first()).toBeVisible();
 
     await settings
-      .getByRole('button', { name: 'Trace', exact: true })
+      .getByRole('button', { name: '追踪', exact: true })
       .first()
       .click();
     const trace = await windowByUrl(fixture.app, /^work:\/\/studio\/trace/);
@@ -701,7 +701,7 @@ test('会话 Trace 动态上下文：分区与工具增删改、无变化注入�
     ).toBeVisible();
 
     await settings
-      .getByRole('button', { name: 'Trace', exact: true })
+      .getByRole('button', { name: '追踪', exact: true })
       .first()
       .click();
     const trace = await windowByUrl(fixture.app, /^work:\/\/studio\/trace/);

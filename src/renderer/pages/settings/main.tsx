@@ -843,7 +843,7 @@ function SessionsCard() {
                 });
               }}
             >
-              Trace
+              追踪
             </Button>
             <Button
               onClick={() => {
