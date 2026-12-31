@@ -34,6 +34,7 @@ export interface PluginViewState {
   version: string;
   stage: PluginInstalledStage;
   error?: string;
+  reason?: string;
   builtin: boolean;
   hasConfig: boolean;
   permissions?: PluginPermissionView[];
@@ -85,6 +86,7 @@ export function definePluginResources(
               ? 'error'
               : 'installed',
         ...(message ? { error: message } : {}),
+        ...(status.reason ? { reason: status.reason } : {}),
         builtin: builtinIds.has(item.id),
         hasConfig: Boolean(item.package?.settingsPage),
         ...(permissionViews ? { permissions: permissionViews } : {}),

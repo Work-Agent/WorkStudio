@@ -44,6 +44,8 @@ export interface PluginTask {
   total: number | null;
   message: string;
   error: string | null;
+  /** 失败原因码：CallFailure.code 或 exception。 */
+  reason: string | null;
   startedAt: number;
   finishedAt: number | null;
 }
@@ -270,6 +272,7 @@ export class PluginService {
       total: null,
       message: '正在解析来源',
       error: null,
+      reason: null,
       startedAt: Date.now(),
       finishedAt: null,
     };
@@ -351,6 +354,7 @@ export class PluginService {
         this.finishTask({
           status: 'cancelled',
           message: '安装已取消',
+          reason: 'canceled',
         });
         throw new CallFailure('failed', '安装已取消');
       }
@@ -358,6 +362,7 @@ export class PluginService {
         status: 'error',
         message: committed ? '插件已安装，但激活失败' : '安装失败',
         error: messageOf(error),
+        reason: error instanceof CallFailure ? error.code : 'exception',
       });
       throw error;
     } finally {
@@ -567,6 +572,7 @@ export class PluginService {
       ...this.task,
       ...patch,
       error: patch.error ?? null,
+      reason: patch.reason ?? null,
       finishedAt: Date.now(),
     };
     this.notify('task');

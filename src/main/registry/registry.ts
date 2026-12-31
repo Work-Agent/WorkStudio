@@ -7,7 +7,7 @@
  */
 
 import type { CallResult, ChangeType, DomainUpdate } from '../contract.ts';
-import { errorResult, failure } from '../contract.ts';
+import { CallFailure, errorResult, failure } from '../contract.ts';
 import { inWorkspace } from '../workspace-context.ts';
 import type { Address } from './address.ts';
 import { commandDenialOf } from './authorization.ts';
@@ -29,11 +29,18 @@ export interface Target {
 
 const EMPTY_SUBSCRIBERS: ReadonlySet<string> = new Set();
 
+export interface PluginCommandOutcome {
+  command: string;
+  failed: boolean;
+  reason?: string;
+  error?: unknown;
+}
+
 export class DomainRegistry {
   onPluginCommand?: (
     id: string,
     source: 'tool' | 'view',
-  ) => ((failed: boolean) => void) | undefined;
+  ) => ((outcome: PluginCommandOutcome) => void) | undefined;
   private readonly modules = new Map<string, DomainModule>();
   private readonly domains = new Map<string, Domain>();
   private readonly commands = new Map<string, CommandEntry>();
@@ -307,6 +314,7 @@ export class DomainRegistry {
         ? this.onPluginCommand?.(entry.owner, ctx.origin.type)
         : undefined;
     let result: CallResult;
+    let outcome: PluginCommandOutcome = { command: action, failed: false };
     try {
       const id =
         ctx.origin.type === 'service' ? undefined : ctx.origin.workspaceId;
@@ -321,8 +329,14 @@ export class DomainRegistry {
       };
     } catch (error) {
       result = errorResult(error);
+      outcome = {
+        command: action,
+        failed: true,
+        reason: error instanceof CallFailure ? error.code : 'exception',
+        error,
+      };
     }
-    finish?.(!result.ok);
+    finish?.(outcome);
     return result;
   }
 

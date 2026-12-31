@@ -6,6 +6,7 @@
  */
 
 import type { PluginContribution } from '@work-studio/sdk';
+import { CallFailure } from '../contract.ts';
 import type { Protocols } from '../protocols.ts';
 import type { PluginManager } from './manager.ts';
 import type { PluginPackage } from './manifest.ts';
@@ -21,11 +22,13 @@ export type PluginStage =
 export interface PluginStatus {
   stage: PluginStage | null;
   error: string | null;
+  reason: string | null;
 }
 
 export class PluginLifecycle {
   private readonly stages = new Map<string, PluginStage>();
   private readonly errors = new Map<string, string>();
+  private readonly reasons = new Map<string, string>();
 
   constructor(
     private readonly manager: PluginManager,
@@ -35,6 +38,7 @@ export class PluginLifecycle {
   async install(pkg: PluginPackage): Promise<void> {
     this.stages.set(pkg.manifest.id, 'install');
     this.errors.delete(pkg.manifest.id);
+    this.reasons.delete(pkg.manifest.id);
   }
 
   /** 校验清单身份与内容页；失败则拒绝装载。 */
@@ -64,8 +68,10 @@ export class PluginLifecycle {
       this.manager.touchResources(pkg.manifest.id);
       this.stages.set(pkg.manifest.id, 'activate');
       this.errors.delete(pkg.manifest.id);
+      this.reasons.delete(pkg.manifest.id);
     } catch (error) {
       this.errors.set(pkg.manifest.id, messageOf(error));
+      this.reasons.set(pkg.manifest.id, reasonOf(error));
       // 激活中途失败：先让插件释放已创建的运行时，再撤销注册。
       const scope = this.manager.scopeOf(pkg.manifest.id);
       if (scope) {
@@ -83,12 +89,14 @@ export class PluginLifecycle {
   ready(pluginId: string): void {
     this.stages.set(pluginId, 'ready');
     this.errors.delete(pluginId);
+    this.reasons.delete(pluginId);
   }
 
   /** 激活失败但包保留在 installed，供重载或卸载。 */
   fail(pluginId: string, error: unknown): void {
     const message = messageOf(error);
     this.errors.set(pluginId, message);
+    this.reasons.set(pluginId, reasonOf(error));
     this.stages.set(pluginId, 'activate');
   }
 
@@ -104,6 +112,7 @@ export class PluginLifecycle {
       this.protocols.unregisterPlugin(pluginId);
       this.stages.set(pluginId, 'deactivate');
       this.errors.delete(pluginId);
+      this.reasons.delete(pluginId);
     }
   }
 
@@ -113,6 +122,7 @@ export class PluginLifecycle {
     }
     this.stages.set(pluginId, 'uninstall');
     this.errors.delete(pluginId);
+    this.reasons.delete(pluginId);
   }
 
   stageOf(pluginId: string): PluginStage | null {
@@ -123,10 +133,15 @@ export class PluginLifecycle {
     return {
       stage: this.stages.get(pluginId) ?? null,
       error: this.errors.get(pluginId) ?? null,
+      reason: this.reasons.get(pluginId) ?? null,
     };
   }
 }
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof CallFailure ? error.code : 'exception';
 }

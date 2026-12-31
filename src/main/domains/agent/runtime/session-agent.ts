@@ -266,9 +266,18 @@ export class SessionAgent {
   private watchContextUsage(session: PiAgentSession): void {
     this.contextUsageOff?.();
     this.contextUsageCache = null;
+    const toolNames = new Map<string, string>();
     this.contextUsageOff = session.subscribe((event) => {
       switch (event.type) {
-        case 'tool_execution_end':
+        case 'tool_execution_start':
+          if (event.toolCallId && event.toolName) {
+            if (toolNames.size >= 64) toolNames.clear();
+            toolNames.set(event.toolCallId, event.toolName);
+          }
+          break;
+        case 'tool_execution_end': {
+          const tool = toolNames.get(event.toolCallId);
+          toolNames.delete(event.toolCallId);
           if (
             this.runAccount &&
             this.app.reports?.account === this.runAccount
@@ -276,10 +285,16 @@ export class SessionAgent {
             this.app.reports.count('tools');
             if (event.isError) {
               this.app.reports.count('toolFailures');
-              this.app.reports.issue('tool_failed');
+              this.app.reports.issue(
+                'tool_failed',
+                '',
+                undefined,
+                tool ? { command: tool } : undefined,
+              );
             }
           }
           break;
+        }
         case 'message_end':
         case 'turn_end':
         case 'compaction_end':

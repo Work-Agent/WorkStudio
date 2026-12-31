@@ -2,7 +2,10 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readJsonFile, writeJson } from '../../platform/json.ts';
 import type { PluginViewState } from '../plugin/domains.ts';
-import type { DomainRegistry } from '../../registry/registry.ts';
+import type {
+  DomainRegistry,
+  PluginCommandOutcome,
+} from '../../registry/registry.ts';
 import { CallFailure } from '../../contract.ts';
 
 export const TITAN_GATEWAY = 'https://titan-token.simbalink.cn';
@@ -49,11 +52,44 @@ type Failure = {
   code: Issue;
   plugin: string;
   pluginVersion: string;
+  /** 固定原因码，如 denied / invalid / exception / timeout。 */
+  reason?: string;
+  /** 插件命令动作名，不含参数。 */
+  command?: string;
+  /** 错误类名，如 TypeError / RangeError。 */
+  errorType?: string;
+  /** 系统错误码，如 ENOENT / EACCES。 */
+  errorCode?: string;
   frames: string[];
   count: number;
   last: number;
   pending: boolean;
 };
+const reasons = new Set([
+  'denied',
+  'invalid',
+  'not_found',
+  'unknown',
+  'failed',
+  'exception',
+  'timeout',
+  'network',
+  'canceled',
+]);
+const commandPattern = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+const errorTypePattern = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const errorCodePattern = /^[A-Z][A-Z0-9_]{1,31}$/;
+function errorMeta(error: unknown) {
+  if (!(error instanceof Error)) return { errorType: '', errorCode: '' };
+  const errorType =
+    error.name !== 'CallFailure' && errorTypePattern.test(error.name)
+      ? error.name
+      : '';
+  const raw = (error as { code?: unknown }).code;
+  const errorCode =
+    typeof raw === 'string' && errorCodePattern.test(raw) ? raw : '';
+  return { errorType, errorCode };
+}
 type PluginCalls = { agentCalls: number; pageCalls: number; failures: number };
 function daily() {
   return {
@@ -91,15 +127,23 @@ function sign(key: string, state: State) {
   return createHmac('sha256', key).update(JSON.stringify(state)).digest('hex');
 }
 
-// Only bundle coordinates survive. URLs, exception messages, function names and paths never enter the queue.
+// Only packaged file names and bundle coordinates survive. URLs, exception messages, function names and paths never enter the queue.
 export function diagnosticFrames(error: unknown): string[] {
   if (!(error instanceof Error)) return [];
   const frames: string[] = [];
   for (const line of error.stack?.split('\n').slice(1, 25) ?? []) {
     const match = line.match(
-      /[/\\](main|renderer|preload)[/\\](?:assets[/\\])?[\w.-]+\.js:(\d{1,8}):(\d{1,8})\)?$/,
+      /[/\\](main|renderer|preload)[/\\](?:assets[/\\])?([\w.-]+\.js):(\d{1,8}):(\d{1,8})\)?$/,
     );
-    if (match) frames.push(match.slice(1).join(':'));
+    if (match)
+      frames.push(match[1] + ':' + match[2] + ':' + match[3] + ':' + match[4]);
+    else {
+      const plugin = line.match(
+        /[/\\]plugins[/\\]installed[/\\][\w.-]+[/\\].*?([\w.-]+\.(?:m?js|cjs)):(\d{1,8}):(\d{1,8})\)?$/,
+      );
+      if (plugin)
+        frames.push('plugin:' + plugin[1] + ':' + plugin[2] + ':' + plugin[3]);
+    }
     if (frames.length === 8) break;
   }
   return frames;
@@ -179,9 +223,9 @@ export class TitanReports {
       const session = this.session;
       if (!session || !managed.has(id)) return;
       const started = Date.now();
-      return (failed) => {
+      return (outcome) => {
         if (session === this.session)
-          this.plugin(id, source, failed, Date.now() - started);
+          this.plugin(id, source, outcome, Date.now() - started);
       };
     };
     const stop = registry.onUpdate((update) => {
@@ -201,12 +245,22 @@ export class TitanReports {
           source: string;
           status: string;
           error?: string;
+          reason?: string;
         } | null;
         if (task?.status === 'error' && task.id !== this.lastTask) {
           this.lastTask = task.id;
+          const code = failureCode(task.error, 'plugin_install');
+          const reason =
+            code === 'plugin_timeout'
+              ? 'timeout'
+              : code === 'network'
+                ? 'network'
+                : task.reason;
           this.issue(
-            failureCode(task.error, 'plugin_install'),
+            code,
             task.source.startsWith('catalog:') ? task.source.slice(8) : '',
+            undefined,
+            reason ? { reason } : undefined,
           );
         }
       }
@@ -287,18 +341,28 @@ export class TitanReports {
   private inventory(force = false) {
     if (!this.session) return;
     if (force) this.issue('health');
-    const plugins = this.installed()
-      .filter((p) => managed.has(p.id) && versionPattern.test(p.version))
-      .map((p) => ({ plugin: p.id, stage: p.stage, version: p.version }));
+    const installed = this.installed().filter(
+      (p) => managed.has(p.id) && versionPattern.test(p.version),
+    );
+    const plugins = installed.map((p) => ({
+      plugin: p.id,
+      stage: p.stage,
+      version: p.version,
+    }));
     const serialized = JSON.stringify(plugins);
     if (!force && serialized === this.previous) return;
     const changed = serialized !== this.previous;
     this.previous = serialized;
     this.versions = new Map(plugins.map((p) => [p.plugin, p.version]));
     if (changed)
-      for (const p of plugins)
+      for (const p of installed)
         if (p.stage === 'error' || p.stage === 'broken')
-          this.issue('plugin_activate', p.plugin);
+          this.issue(
+            'plugin_activate',
+            p.id,
+            undefined,
+            p.reason ? { reason: p.reason } : undefined,
+          );
     this.schedule('devices');
   }
   private prune(s: State) {
@@ -340,7 +404,7 @@ export class TitanReports {
   plugin(
     plugin: string,
     source: 'tool' | 'view',
-    failed: boolean,
+    outcome: PluginCommandOutcome,
     elapsed: number,
   ) {
     if (!managed.has(plugin)) return;
@@ -353,17 +417,36 @@ export class TitanReports {
     });
     if (source === 'tool') counts.agentCalls++;
     else counts.pageCalls++;
-    if (failed) {
+    if (outcome.failed) {
       counts.failures++;
-      this.issue('plugin_command', plugin);
+      this.issue('plugin_command', plugin, outcome.error, {
+        reason: outcome.reason || 'failed',
+        command: outcome.command,
+      });
     }
-    if (elapsed >= 30000) this.issue('plugin_timeout', plugin);
+    if (elapsed >= 30000)
+      this.issue('plugin_timeout', plugin, outcome.error, {
+        reason: 'timeout',
+        command: outcome.command,
+      });
   }
-  issue(code: Issue, id = '', error?: unknown) {
+  issue(
+    code: Issue,
+    id = '',
+    error?: unknown,
+    detail?: { reason?: string; command?: string },
+  ) {
     const state = this.session?.state;
     if (!state) return;
     const plugin = managed.has(id) ? id : '',
       pluginVersion = this.versions.get(plugin) ?? '';
+    const reason =
+      detail?.reason && reasons.has(detail.reason) ? detail.reason : '';
+    const command =
+      detail?.command && commandPattern.test(detail.command)
+        ? detail.command
+        : '';
+    const { errorType, errorCode } = errorMeta(error);
     const frames = diagnosticFrames(error);
     const now = seconds();
     const day = dayOf(now * 1000);
@@ -374,6 +457,10 @@ export class TitanReports {
         x.plugin === plugin &&
         x.pluginVersion === pluginVersion &&
         x.version === this.system.version &&
+        (x.reason ?? '') === reason &&
+        (x.command ?? '') === command &&
+        (x.errorType ?? '') === errorType &&
+        (x.errorCode ?? '') === errorCode &&
         x.frames.join() === frames.join(),
     );
     if (!event) {
@@ -385,6 +472,10 @@ export class TitanReports {
         ...this.system,
         plugin,
         pluginVersion,
+        ...(reason ? { reason } : {}),
+        ...(command ? { command } : {}),
+        ...(errorType ? { errorType } : {}),
+        ...(errorCode ? { errorCode } : {}),
         frames,
         day,
         code,
@@ -504,6 +595,10 @@ export class TitanReports {
         arch: e.arch,
         plugin: e.plugin,
         pluginVersion: e.pluginVersion,
+        ...(e.reason ? { reason: e.reason } : {}),
+        ...(e.command ? { command: e.command } : {}),
+        ...(e.errorType ? { errorType: e.errorType } : {}),
+        ...(e.errorCode ? { errorCode: e.errorCode } : {}),
         frames: e.frames,
         count: e.count,
         last: e.last,
